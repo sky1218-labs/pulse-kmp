@@ -26,7 +26,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -140,6 +143,11 @@ fun PulseApp(
     }
 
     PulseTheme(darkTheme = appData.settings.darkMode ?: androidx.compose.foundation.isSystemInDarkTheme()) {
+      // Haptics master switch (v1.0.8): one composition local feeds
+      // every rememberPulseHaptics() in the tree.
+      androidx.compose.runtime.CompositionLocalProvider(
+          LocalPulseHapticsEnabled provides appData.settings.hapticsEnabled,
+      ) {
         Surface(Modifier.fillMaxSize(), color = pulsePalette.bg) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 AnimatedContent(
@@ -250,6 +258,7 @@ fun PulseApp(
                 UpdateFlowDialog(vm)
             }
         }
+      }
     }
 }
 
@@ -303,7 +312,7 @@ private fun MiniPlayer(
             .background(palette.glassBg)
             .border(1.dp, palette.glassBorder, shape)
             .pressScale(interaction, pressedScale = 0.99f)
-            .clickable(interactionSource = interaction, indication = null, onClick = openPlayer),
+            .clickable(interactionSource = interaction, indication = null) { haptics.tap(); openPlayer() },
     ) {
         Row(
             Modifier.fillMaxSize().padding(horizontal = PulseTokens.Space2),
@@ -351,6 +360,7 @@ private fun MiniPlayer(
 @Composable
 private fun UpdateFlowDialog(vm: AppViewModel) {
     val state by vm.updateState.collectAsStateWithLifecycle()
+    val haptics = rememberPulseHaptics()
     val context = androidx.compose.ui.platform.LocalContext.current
 
     // Once downloaded, hand straight to the system installer when the
@@ -368,7 +378,7 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
                 title = { Text(vm.t("checkForUpdates")) },
                 text = { Text(vm.t("scanning")) },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = { vm.resetUpdateState() }) {
+                    androidx.compose.material3.TextButton(onClick = { haptics.tap(); vm.resetUpdateState() }) {
                         Text(vm.t("updateLater"))
                     }
                 },
@@ -383,22 +393,28 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
                         Text("Pulse v" + st.info.version)
                         val notes = st.info.notes.trim()
                         if (notes.isNotEmpty()) {
-                            Text(
-                                notes.take(600),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = pulsePalette.textSecondary,
-                                modifier = Modifier.padding(top = PulseTokens.Space2),
-                            )
+                            // Full release notes, Markdown-rendered and
+                            // scrollable (v1.0.8) — previously a 600-char
+                            // plain-text excerpt that cut the changelog
+                            // off mid-sentence.
+                            Column(
+                                Modifier
+                                    .padding(top = PulseTokens.Space2)
+                                    .heightIn(max = 420.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                MarkdownView(notes)
+                            }
                         }
                     }
                 },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = { vm.startUpdateDownload() }) {
+                    androidx.compose.material3.TextButton(onClick = { haptics.confirm(); vm.startUpdateDownload() }) {
                         Text(vm.t("downloadUpdate"))
                     }
                 },
                 dismissButton = {
-                    androidx.compose.material3.TextButton(onClick = { vm.resetUpdateState() }) {
+                    androidx.compose.material3.TextButton(onClick = { haptics.tap(); vm.resetUpdateState() }) {
                         Text(vm.t("updateLater"))
                     }
                 },
@@ -430,6 +446,7 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
                     text = { Text(vm.t("updateNeedsPermission")) },
                     confirmButton = {
                         androidx.compose.material3.TextButton(onClick = {
+                            haptics.tap()
                             context.startActivity(vm.unknownSourcesIntent())
                         }) { Text(vm.t("updateOpenSettings")) }
                     },
@@ -447,12 +464,12 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
                 title = { Text(vm.t("updateAvailable")) },
                 text = { Text(st.message) },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = { vm.startUpdateDownload() }) {
+                    androidx.compose.material3.TextButton(onClick = { haptics.confirm(); vm.startUpdateDownload() }) {
                         Text(vm.t("downloadUpdate"))
                     }
                 },
                 dismissButton = {
-                    androidx.compose.material3.TextButton(onClick = { vm.resetUpdateState() }) {
+                    androidx.compose.material3.TextButton(onClick = { haptics.tap(); vm.resetUpdateState() }) {
                         Text(vm.t("updateLater"))
                     }
                 },
@@ -464,7 +481,7 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
                 title = { Text(vm.t("checkForUpdates")) },
                 text = { Text(vm.t("updateUpToDate")) },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = { vm.resetUpdateState() }) {
+                    androidx.compose.material3.TextButton(onClick = { haptics.tap(); vm.resetUpdateState() }) {
                         Text(vm.t("close"))
                     }
                 },

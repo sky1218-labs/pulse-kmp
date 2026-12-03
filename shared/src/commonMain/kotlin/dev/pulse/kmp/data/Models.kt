@@ -69,6 +69,15 @@ data class Settings(
     val resumePlaybackOnTrackTap: Boolean = true,
     /** When the app returns to foreground while playing, open the player page. */
     val navigateToPlayerOnResume: Boolean = false,
+    /** Light haptic feedback on taps/toggles/sliders (v1.0.8). Default on. */
+    val hapticsEnabled: Boolean = true,
+    /**
+     * Last direction chosen in the playlist-detail track-sort dialog
+     * (v1.0.8). The dialog is a one-shot reorder of the manual order;
+     * this only remembers which direction the dialog opens with — it
+     * never re-sorts on its own, so manual drag order is unaffected.
+     */
+    val playlistTrackSortDir: String = "asc",
 )
 
 @Serializable

@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) {
+    val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
     val s = data.settings
     var confirmReset by remember { mutableStateOf(false) }
@@ -50,7 +51,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = goBack) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+            IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
             Text(vm.t("settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
 
@@ -67,7 +68,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((code, label) in listOf("zh-TW" to "繁體中文", "zh-CN" to "简体中文", "en" to "English")) {
                 TextButton(
-                    onClick = { vm.updateSettings { it.copy(locale = code) } },
+                    onClick = { haptics.tap(); vm.updateSettings { it.copy(locale = code) } },
                 ) {
                     Text(
                         label,
@@ -156,6 +157,15 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
         )
 
         SectionTitle(vm.t("features"))
+        SwitchRow(
+            title = vm.t("haptics"),
+            desc = vm.t("hapticsDesc"),
+            on = s.hapticsEnabled,
+            onToggle = {
+                if (!s.hapticsEnabled) haptics.perform(HapticKind.CONFIRM, force = true)
+                vm.updateSettings { it.copy(hapticsEnabled = !s.hapticsEnabled) }
+            },
+        )
         SwitchRow(
             title = vm.t("sleepFade"),
             desc = vm.t("sleepFadeDesc"),
@@ -259,8 +269,8 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             onDismissRequest = { confirmReset = false },
             title = { Text(vm.t("resetSettings")) },
             text = { Text(vm.t("clearAllDataConfirm")) },
-            confirmButton = { TextButton(onClick = { vm.resetSettings(); confirmReset = false }) { Text(vm.t("confirm")) } },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(vm.t("cancel")) } },
+            confirmButton = { TextButton(onClick = { haptics.confirm(); vm.resetSettings(); confirmReset = false }) { Text(vm.t("confirm")) } },
+            dismissButton = { TextButton(onClick = { haptics.tap(); confirmReset = false }) { Text(vm.t("cancel")) } },
         )
     }
     if (confirmClearAll) {
@@ -268,8 +278,8 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             onDismissRequest = { confirmClearAll = false },
             title = { Text(vm.t("clearAllData")) },
             text = { Text(vm.t("clearAllDataConfirm")) },
-            confirmButton = { TextButton(onClick = { vm.clearAllData(); confirmClearAll = false }) { Text(vm.t("delete")) } },
-            dismissButton = { TextButton(onClick = { confirmClearAll = false }) { Text(vm.t("cancel")) } },
+            confirmButton = { TextButton(onClick = { haptics.reject(); vm.clearAllData(); confirmClearAll = false }) { Text(vm.t("delete")) } },
+            dismissButton = { TextButton(onClick = { haptics.tap(); confirmClearAll = false }) { Text(vm.t("cancel")) } },
         )
     }
 }
@@ -330,8 +340,9 @@ private fun SettingSlider(
 
 @Composable
 private fun SwitchRow(title: String, desc: String, on: Boolean, onToggle: () -> Unit) {
+    val haptics = rememberPulseHaptics()
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable { haptics.toggle(!on); onToggle() }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -352,8 +363,9 @@ private fun ActionRow(
     danger: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val haptics = rememberPulseHaptics()
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clickable { haptics.tap(); onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)

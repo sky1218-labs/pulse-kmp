@@ -337,12 +337,13 @@ fun TrackRow(
     onMenu: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberPulseHaptics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(PulseTokens.TrackRowHeight)
             .pressScale(interaction, pressedScale = 0.99f)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null) { haptics.tap(); onClick() }
             .padding(horizontal = PulseTokens.Space4),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -369,7 +370,7 @@ fun TrackRow(
             EqualizerBars(PulseTokens.Accent)
             Spacer(Modifier.width(PulseTokens.Space2))
         }
-        IconButton(onClick = onMenu) {
+        IconButton(onClick = { haptics.tap(); onMenu() }) {
             Icon(Icons.Filled.MoreVert, contentDescription = "menu", tint = pulsePalette.textMuted)
         }
     }
@@ -391,12 +392,23 @@ fun WheelPicker(
     itemHeight: Dp = 44.dp,
 ) {
     val palette = pulsePalette
+    val haptics = rememberPulseHaptics()
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = value.coerceIn(0, maxValue))
     val fling = rememberSnapFlingBehavior(listState)
     LaunchedEffect(listState) {
+        var first = true
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
-            .collect { index -> if (index in 0..maxValue) onValueChange(index) }
+            .collect { index ->
+                if (index in 0..maxValue) {
+                    // Detent feel as the wheel crosses each number
+                    // (v1.0.8); the initial emission is not a user
+                    // movement, so it stays silent.
+                    if (!first) haptics.sliderTick()
+                    first = false
+                    onValueChange(index)
+                }
+            }
     }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -535,6 +547,12 @@ private fun PulseThinSlider(
     contentDescription: String? = null,
 ) {
     val palette = pulsePalette
+    // Haptics (v1.0.8): a detent tick when the thumb is grabbed and
+    // one when it is released — never a continuous buzz while
+    // scrubbing. rememberUpdatedState keeps the gesture lambda on
+    // the current instance when the Settings toggle flips.
+    val haptics = rememberPulseHaptics()
+    val hapticsState = androidx.compose.runtime.rememberUpdatedState(haptics)
     var dragging by remember { mutableStateOf(false) }
     val trackHeight by animateDpAsState(
         targetValue = if (dragging) PulseTokens.SeekTrackHeightActive else PulseTokens.SeekTrackHeight,
@@ -569,6 +587,7 @@ private fun PulseThinSlider(
                     if (!enabled) {
                         false
                     } else {
+                        hapticsState.value.sliderRelease()
                         onValueChange(target.coerceIn(valueRange.start, valueRange.endInclusive))
                         onValueChangeFinished?.invoke()
                         true
@@ -592,6 +611,7 @@ private fun PulseThinSlider(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     dragging = true
+                    hapticsState.value.sliderTick()
                     report(down.position.x)
                     try {
                         var finished = false
@@ -605,6 +625,7 @@ private fun PulseThinSlider(
                                 finished = true
                             }
                         }
+                        hapticsState.value.sliderRelease()
                         onValueChangeFinished?.invoke()
                     } finally {
                         // Reset the drag visuals even if the gesture is
@@ -705,7 +726,8 @@ fun PulseTextField(
             leadingIcon = leadingIcon,
             trailingIcon = if (showClear && value.isNotEmpty()) {
                 {
-                    IconButton(onClick = { onValueChange("") }) {
+                    val haptics = rememberPulseHaptics()
+                    IconButton(onClick = { haptics.tap(); onValueChange("") }) {
                         Icon(Icons.Filled.Close, contentDescription = "clear", tint = palette.textMuted)
                     }
                 }
@@ -773,6 +795,7 @@ fun PulseSortDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = pulsePalette
+    val haptics = rememberPulseHaptics()
     Dialog(onDismissRequest = onDismiss) {
         PulseDialogSurface {
             Text(
@@ -790,7 +813,7 @@ fun PulseSortDialog(
                         .heightIn(min = PulseTokens.MinTouchTarget)
                         .clip(RoundedCornerShape(PulseTokens.Radius2))
                         .background(if (selected) palette.interactive else Color.Transparent)
-                        .clickable { onSelect(key) }
+                        .clickable { haptics.tap(); onSelect(key) }
                         .padding(horizontal = PulseTokens.Space3),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -825,10 +848,13 @@ fun PulseSortDialog(
                                 .background(if (selected) palette.interactive else Color.Transparent)
                                 .border(
                                     1.dp,
-                                    if (selected) PulseTokens.Accent else palette.border,
+                                    // Neutral selected state (v1.0.8): the
+                                    // direction toggle reads as a neutral
+                                    // segmented control, not an accent chip.
+                                    if (selected) palette.text else palette.border,
                                     RoundedCornerShape(PulseTokens.Radius2),
                                 )
-                                .clickable { onDirection(asc) },
+                                .clickable { haptics.tap(); onDirection(asc) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -843,7 +869,7 @@ fun PulseSortDialog(
             }
             Spacer(Modifier.height(PulseTokens.Space4))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text(vm.t("close")) }
+                TextButton(onClick = { haptics.tap(); onDismiss() }) { Text(vm.t("close")) }
             }
         }
     }
@@ -852,11 +878,12 @@ fun PulseSortDialog(
 @Composable
 fun MenuItem(icon: ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
     val palette = pulsePalette
+    val haptics = rememberPulseHaptics()
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = PulseTokens.MinTouchTarget)
-            .clickable(onClick = onClick)
+            .clickable { haptics.tap(); onClick() }
             .padding(horizontal = PulseTokens.Space2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -899,6 +926,7 @@ fun TrackMenuHost(
     onDismiss: () -> Unit,
 ) {
     val palette = pulsePalette
+    val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
     var showPickPlaylist by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
@@ -966,6 +994,7 @@ fun TrackMenuHost(
                     }
                     for (p in data.playlists) {
                         TextButton(onClick = {
+                            haptics.tap()
                             vm.addToPlaylist(p.id, liveTrack)
                             showPickPlaylist = false
                             onDismiss()
@@ -1019,6 +1048,7 @@ fun TrackMenuHost(
             },
             confirmButton = {
                 TextButton(onClick = {
+                    haptics.reject()
                     vm.requestDeleteFile(liveTrack)
                     showDeleteFile = false
                     onDismiss()
@@ -1041,9 +1071,12 @@ fun TrackMenuHost(
 @Composable
 fun PulseSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
     val palette = pulsePalette
+    val haptics = rememberPulseHaptics()
     Switch(
         checked = checked,
-        onCheckedChange = onCheckedChange,
+        onCheckedChange = onCheckedChange?.let { handler ->
+            { nowOn: Boolean -> haptics.toggle(nowOn); handler(nowOn) }
+        },
         modifier = modifier,
         colors = SwitchDefaults.colors(
             checkedThumbColor = Color.White,
@@ -1076,6 +1109,7 @@ fun PulseSpeedChips(
     modifier: Modifier = Modifier,
 ) {
     val palette = pulsePalette
+    val haptics = rememberPulseHaptics()
     Row(
         modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space2),
@@ -1093,7 +1127,7 @@ fun PulseSpeedChips(
                         if (isSelected) PulseTokens.Accent else palette.border,
                         RoundedCornerShape(PulseTokens.RadiusPill),
                     )
-                    .clickable { onSelect(preset) }
+                    .clickable { haptics.tap(); onSelect(preset) }
                     .padding(horizontal = PulseTokens.Space4),
                 contentAlignment = Alignment.Center,
             ) {

@@ -66,6 +66,7 @@ import dev.pulse.kmp.data.Track
 
 @Composable
 fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String) -> Unit, openFavorites: () -> Unit) {
+    val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var showSort by remember { mutableStateOf(false) }
@@ -88,7 +89,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = goBack) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+                IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
                 Column {
                     Text(vm.t("playlist"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(vm.t("playlist"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -109,7 +110,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { showSort = true }) {
+                TextButton(onClick = { haptics.tap(); showSort = true }) {
                     Icon(Icons.Filled.Sort, contentDescription = null)
                     Spacer(Modifier.padding(4.dp))
                     Text(vm.t("playlistSort" + sortKey.replaceFirstChar { it.uppercase() }))
@@ -142,7 +143,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     Column(
                         Modifier
                             .pressScale(interaction, pressedScale = 0.98f)
-                            .clickable(interactionSource = interaction, indication = null) { openFavorites() },
+                            .clickable(interactionSource = interaction, indication = null) { haptics.tap(); openFavorites() },
                     ) {
                         Box(
                             Modifier
@@ -187,7 +188,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                             Spacer(Modifier.height(8.dp))
                             Text(vm.t("playlistsEmptyHint"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(16.dp))
-                            Button(onClick = { name = ""; creating = true }) { Text(vm.t("createPlaylist")) }
+                            Button(onClick = { haptics.tap(); name = ""; creating = true }) { Text(vm.t("createPlaylist")) }
                         }
                     }
                 }
@@ -198,7 +199,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                         Column(
                             Modifier
                                 .pressScale(interaction, pressedScale = 0.98f)
-                                .clickable(interactionSource = interaction, indication = null) { openPlaylist(p.id) },
+                                .clickable(interactionSource = interaction, indication = null) { haptics.tap(); openPlaylist(p.id) },
                         ) {
                             Box(Modifier.fillMaxWidth()) {
                                 if (coverTrack != null) {
@@ -228,7 +229,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                                 // Compact dropdown anchored to the card's ⋮
                                 // (v1.0.5, same fix as the Home overflow).
                                 Box(Modifier.align(Alignment.TopEnd)) {
-                                    IconButton(onClick = { menu = p }) {
+                                    IconButton(onClick = { haptics.tap(); menu = p }) {
                                         Icon(Icons.Filled.MoreVert, contentDescription = "menu", tint = pulsePalette.text)
                                     }
                                     DropdownMenu(
@@ -239,12 +240,12 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                                         DropdownMenuItem(
                                             text = { Text(vm.t("rename"), color = pulsePalette.text) },
                                             leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, tint = pulsePalette.textSecondary) },
-                                            onClick = { renameText = p.name; renaming = p; menu = null },
+                                            onClick = { haptics.tap(); renameText = p.name; renaming = p; menu = null },
                                         )
                                         DropdownMenuItem(
                                             text = { Text(vm.t("deletePlaylist"), color = MaterialTheme.colorScheme.error) },
                                             leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                            onClick = { confirmDelete = p; menu = null },
+                                            onClick = { haptics.tap(); confirmDelete = p; menu = null },
                                         )
                                     }
                                 }
@@ -270,7 +271,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                 }
         }
         FloatingActionButton(
-            onClick = { name = ""; creating = true },
+            onClick = { haptics.tap(); name = ""; creating = true },
             // Bottom padding clears the floating MiniPlayer pill.
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 96.dp),
         ) { Icon(Icons.Filled.Add, contentDescription = vm.t("createPlaylist")) }
@@ -285,7 +286,11 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
             },
             selectedKey = sortKey,
             ascending = sortDir == "asc",
-            showDirectionButtons = false,
+            // Direction toggle (v1.0.8): the playlist list gets the
+            // same 升序/降序 buttons the library dialog already had;
+            // the choice persists in playlistSortDir. Re-tapping the
+            // selected key still flips direction as a shortcut.
+            showDirectionButtons = true,
             onSelect = { key ->
                 if (key == sortKey) {
                     vm.updateSettings { it.copy(playlistSortDir = if (sortDir == "asc") "desc" else "asc") }
@@ -295,6 +300,9 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     }
                 }
                 showSort = false
+            },
+            onDirection = { asc ->
+                vm.updateSettings { it.copy(playlistSortDir = if (asc) "asc" else "desc") }
             },
             onDismiss = { showSort = false },
         )
@@ -320,9 +328,9 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                 )
                 Spacer(Modifier.height(PulseTokens.Space5))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { creating = false }) { Text(vm.t("cancel")) }
+                    TextButton(onClick = { haptics.tap(); creating = false }) { Text(vm.t("cancel")) }
                     Spacer(Modifier.width(PulseTokens.Space2))
-                    Button(onClick = { vm.createPlaylist(name); creating = false }) { Text(vm.t("create")) }
+                    Button(onClick = { haptics.confirm(); vm.createPlaylist(name); creating = false }) { Text(vm.t("create")) }
                 }
             }
         }
@@ -347,9 +355,9 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                 )
                 Spacer(Modifier.height(PulseTokens.Space5))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { renaming = null }) { Text(vm.t("cancel")) }
+                    TextButton(onClick = { haptics.tap(); renaming = null }) { Text(vm.t("cancel")) }
                     Spacer(Modifier.width(PulseTokens.Space2))
-                    Button(onClick = { vm.renamePlaylist(p.id, renameText); renaming = null }) { Text(vm.t("confirm")) }
+                    Button(onClick = { haptics.confirm(); vm.renamePlaylist(p.id, renameText); renaming = null }) { Text(vm.t("confirm")) }
                 }
             }
         }
@@ -360,15 +368,16 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
             title = { Text(vm.t("deletePlaylist")) },
             text = { Text(vm.t("deletePlaylistConfirm")) },
             confirmButton = {
-                TextButton(onClick = { vm.deletePlaylist(p.id); confirmDelete = null }) { Text(vm.t("delete")) }
+                TextButton(onClick = { haptics.reject(); vm.deletePlaylist(p.id); confirmDelete = null }) { Text(vm.t("delete")) }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(vm.t("cancel")) } },
+            dismissButton = { TextButton(onClick = { haptics.tap(); confirmDelete = null }) { Text(vm.t("cancel")) } },
         )
     }
 }
 
 @Composable
 fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Unit, openPlayer: () -> Unit) {
+    val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
     val snapshot by vm.snapshot.collectAsStateWithLifecycle()
     val playlist = data.playlists.find { it.id == playlistId }
@@ -382,15 +391,15 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = goBack) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+            IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
             Column(Modifier.weight(1f)) {
                 Text(playlist.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(vm.t("songsCount", tracks.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = { showTrackSort = true }) {
+            IconButton(onClick = { haptics.tap(); showTrackSort = true }) {
                 Icon(Icons.Filled.Sort, contentDescription = vm.t("sortPlaylistTracks"))
             }
-            Button(onClick = { if (tracks.isNotEmpty()) { vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
+            Button(onClick = { if (tracks.isNotEmpty()) { haptics.tap(); vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
                 Text(vm.t("nowPlaying"))
             }
         }
@@ -415,6 +424,13 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
         ) {
             items(localTracks, key = { it.id }) { tr ->
                 ReorderableItem(reorderState, key = tr.id) { isDragging ->
+                    // Grab/drop haptics for drag-reorder (v1.0.8).
+                    var wasDragging by remember { mutableStateOf(false) }
+                    androidx.compose.runtime.LaunchedEffect(isDragging) {
+                        if (isDragging && !wasDragging) haptics.dragStart()
+                        if (!isDragging && wasDragging) haptics.dragEnd()
+                        wasDragging = isDragging
+                    }
                     Row(
                         Modifier
                             .shadow(
@@ -455,6 +471,12 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
     }
 
     if (showTrackSort) {
+        // Direction toggle (v1.0.8). This dialog is a one-shot
+        // reorder: picking a key rewrites the playlist's manual
+        // order once, in the chosen direction. The direction is
+        // remembered (playlistTrackSortDir) so the dialog reopens
+        // the way the user left it, but nothing re-sorts on its
+        // own — manual drag order afterwards is never overridden.
         PulseSortDialog(
             vm = vm,
             title = vm.t("sortPlaylistTracks"),
@@ -462,13 +484,17 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
                 it to vm.t("sort" + it.replaceFirstChar { c -> c.uppercase() })
             },
             selectedKey = "",
-            ascending = true,
-            showDirectionButtons = false,
+            ascending = data.settings.playlistTrackSortDir == "asc",
+            showDirectionButtons = true,
             onSelect = { key ->
-                val sorted = dev.pulse.kmp.data.SortTracks.sort(tracks, key, "asc")
+                val dir = data.settings.playlistTrackSortDir
+                val sorted = dev.pulse.kmp.data.SortTracks.sort(tracks, key, dir)
                 vm.setPlaylistTrackIds(playlist.id, sorted.map { it.id })
                 showTrackSort = false
                 vm.showToast(vm.t("sortApplied"))
+            },
+            onDirection = { asc ->
+                vm.updateSettings { it.copy(playlistTrackSortDir = if (asc) "asc" else "desc") }
             },
             onDismiss = { showTrackSort = false },
         )
@@ -482,6 +508,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
  */
 @Composable
 fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit) {
+    val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
     val snapshot by vm.snapshot.collectAsStateWithLifecycle()
     val tracks = remember(data.tracks) { dev.pulse.kmp.data.Favorites.favoriteTracks(data.tracks) }
@@ -489,12 +516,12 @@ fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = goBack) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+            IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
             Column(Modifier.weight(1f)) {
                 Text(vm.t("favorites"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(vm.t("songsCount", tracks.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = { if (tracks.isNotEmpty()) { vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
+            Button(onClick = { if (tracks.isNotEmpty()) { haptics.tap(); vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
                 Text(vm.t("nowPlaying"))
             }
         }

@@ -40,12 +40,13 @@ fun ScannerScreen(
     hasAudioPermission: Boolean,
     requestPermission: () -> Unit,
 ) {
+    val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
     val scanState by vm.scanState.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = goBack) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+            IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
             Column {
                 Text(vm.t("scanMusic"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(vm.t("autoScanDesc"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -55,7 +56,7 @@ fun ScannerScreen(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!hasAudioPermission) {
                 Text(vm.t("permissionNeeded"))
-                Button(onClick = requestPermission) { Text(vm.t("grantPermission")) }
+                Button(onClick = { haptics.tap(); requestPermission() }) { Text(vm.t("grantPermission")) }
             }
 
             Text(
@@ -74,7 +75,7 @@ fun ScannerScreen(
             }
 
             Button(
-                onClick = { vm.rescanLibrary() },
+                onClick = { haptics.tap(); vm.rescanLibrary() },
                 enabled = hasAudioPermission && scanState !is ScanState.Scanning,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -83,6 +84,7 @@ fun ScannerScreen(
             }
             OutlinedButton(
                 onClick = {
+                    haptics.tap()
                     val n = vm.cleanupMissing()
                     vm.showToast(vm.t("cleanupDone", n))
                 },

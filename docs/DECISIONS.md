@@ -805,3 +805,80 @@ format，7 個單元測試）；UI 新增葉子元件 `SleepRemainingText`，
 標籤是葉子元件，每秒重組範圍只有那一行字，不違反進度
 隔離。到期後 format 回 null，標籤自動消失；ViewModel 既有
 到期清旗標邏輯不變。
+
+## (w) 全 App 觸覺回饋（1.0.8）
+
+用戶要求：所有可互動元素（點按、滑動操作）都要有輕微震動，
+營造互動感；要輕、短、克制。
+
+查證與選型（官方優先）：Compose 官方 `LocalHapticFeedback` +
+`HapticFeedbackType`（androidx.compose.ui.hapticfeedback）是
+官方觸覺路徑：經 `View.performHapticFeedback` 送出，自動尊重
+系統「觸覺回饋」設定，各平台/OEM 用自己的輕短效果。舊實作
+（`PulseHaptics` 以原始 `Vibrator.vibrate(10ms)` 手刻、只用在
+播放控制）繞過系統設定且強度全 App 只有一種，改為官方路徑。
+零新增依賴（Compose UI 內建）。
+
+設計：
+- 語意分級（shared `HapticPolicy`，純邏輯＋單元測試）：TAP
+  （點按/導航/清單列，最輕）、TOGGLE_ON/OFF、LONG_PRESS、
+  SLIDER_TICK（刻度 detent）、SLIDER_RELEASE、CONFIRM（主要
+  確認）、REJECT（刪除類確認）、DRAG_START/END。Android 側
+  對映官方常數：TextHandleMove / ToggleOn / ToggleOff /
+  LongPress / SegmentTick / GestureEnd / Confirm / Reject。
+- 集中在 `rememberPulseHaptics()` 一個 helper；共用元件
+  （PulseSwitch、PulseThinSlider、TrackRow、MenuItem、
+  PulseSortDialog、PulseSpeedChips、WheelPicker、PulseTextField
+  清除鈕）內建觸覺，呼叫點只在畫面層按鈕補語意呼叫，不散寫。
+- 克制原則：滑桿只在抓起與放開震（不連續）、清單捲動不震、
+  滾輪只在跨格時 detent；同一次互動只震一次（開關列的列點按
+  與開關本體各走一條路徑，不重複）。
+- 設定頁「功能」區加「觸覺回饋」開關（`hapticsEnabled`，
+  預設開，additive schema）；關閉後全 App 不震。打開開關的
+  那一下以 force 方式給確認震動（點按當下仍是關閉狀態）。
+- 驗證邊界：模擬器無法驗震動手感，CI 以程式碼路徑＋設定開關
+  UI 截圖為證，手感待實機確認。
+
+## (x) 排序方向（升序/降序）三處對話框一致（1.0.8）
+
+現況盤點：音樂庫排序對話框本來就有方向按鈕且持久化
+（`librarySortDir`）；播放清單列表對話框沒有方向按鈕（只有
+「重點已選項目翻轉方向」的隱藏行為）；歌單內曲目排序對話框
+固定升序、且是一次性套用。
+
+修復：三處共用 `PulseSortDialog` 全部顯示方向切換（選中態
+改中性色邊框＋中性底，與對話框既有風格一致）；歌單列表方向
+持久化於 `playlistSortDir`；歌單內曲目方向新增
+`playlistTrackSortDir` 記住選擇（additive schema，預設 asc）。
+排序邏輯本身（`SortTracks`/`PlaylistSort` 的 desc=反轉）
+不變，補單元測試覆蓋每個 key 的雙向與反轉不變量。
+
+與手動拖曳排序的關係（明文）：歌單內曲目排序對話框是
+「一次性重排」——點選 key 當下把手動順序改寫成排序結果，
+之後不會自動再排；方向設定只決定對話框開啟時的預設方向，
+不參與任何持續排序。因此手動拖曳的順序永遠不會被方向
+設定覆蓋，兩者不衝突。
+
+## (y) 更新對話框 Markdown 渲染 + Release 內容完整化（1.0.8）
+
+用戶要求：App 內更新對話框的更新內容要以 Markdown 渲染
+呈現（標題/清單/粗體格式正確）且內容完整，不要截斷摘要。
+
+現況：對話框把 Release body `take(600)` 純文字顯示；且
+Release workflow 的 body 是靜態模板（「See CHANGELOG.md」），
+App 抓到的根本不是該版變更內容。
+
+選型（原生優先、體積原則 (p)）：成熟方案
+`com.mikepenz:multiplatform-markdown-renderer` 需帶入
+Markdown 解析器＋渲染器依賴，對「只渲染自家 Release notes」
+過重；改為自寫輕量解析器（shared `Markdown`，純 commonMain
+邏輯＋單元測試）支援常用子集：標題、段落、清單（有序/無序）、
+引言、圍欄程式碼、分隔線，inline 粗體/斜體/刪除線/行內
+程式碼/連結；無法辨識的標記保持原文，內容不遺失。Android
+側 `MarkdownView` 以 AnnotatedString 渲染、連結可點。
+零新增依賴。
+
+落地：更新對話框改為可捲動（上限 420dp）的 Markdown 全文，
+移除 600 字截斷；Release workflow 改為從 CHANGELOG.md 抽取
+該 tag 版本的完整段落組成 Release body（`body_path`），讓
+App 抓到的就是完整變更條列。舊 Release 的 body 不回溯修改。

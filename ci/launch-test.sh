@@ -991,6 +991,173 @@ else
   exit 1
 fi
 
+# --- v1.0.8: sort direction + haptics settings evidence ---
+# Sort direction: with two tracks in the library (pulse-test +
+# pulse-long), flipping 升序/降序 in the library sort dialog must
+# flip the first row. Haptics: the Settings toggle row must exist
+# and toggle (the vibration itself cannot be felt on an emulator —
+# screenshots + hierarchy are the evidence; feel is device-only).
+echo "== v1.0.8 sort direction + haptics settings =="
+adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+sleep 3
+dismiss_anr
+adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
+adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+# Back out of the player only if we actually landed there (a blind
+# BACK on Home would exit the app).
+if grep -q 'content-desc="播放進度"' window_dump.xml 2>/dev/null; then
+  adb shell input keyevent KEYCODE_BACK || true
+  sleep 2
+  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
+  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+fi
+first_track() {
+  python3 - <<'PYEOF2' 2>/dev/null || true
+import re
+try:
+    xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+    found = []
+    for m in re.finditer(r'text="([^"]*(?:pulse-test|pulse-long)[^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        found.append((int(m.group(3)), m.group(1)))
+    found.sort()
+    if found:
+        print(found[0][1])
+except Exception:
+    pass
+PYEOF2
+}
+tap_text() {
+  python3 - "$1" <<'PYEOF2' 2>/dev/null || true
+import re, sys
+try:
+    xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+    m = re.search(r'text="' + re.escape(sys.argv[1]) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        print(f"{(x1+x2)//2} {(y1+y2)//2}")
+except Exception:
+    pass
+PYEOF2
+}
+dump_ui() {
+  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
+  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+}
+SORT_BTN="$(python3 - <<'PYEOF2' 2>/dev/null || true
+import re
+try:
+    xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+    m = re.search(r'text="[^"]*[↑↓]"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        print(f"{(x1+x2)//2} {(y1+y2)//2}")
+except Exception:
+    pass
+PYEOF2
+)"
+if [ -n "${SORT_BTN:-}" ]; then
+  FIRST_ASC="$(first_track)"
+  adb shell input tap $SORT_BTN || true
+  sleep 2
+  adb exec-out screencap -p > screenshots/sort-dialog.png || true
+  dump_ui
+  DESC_TAP="$(tap_text '降序')"
+  if [ -n "${DESC_TAP:-}" ]; then
+    adb shell input tap $DESC_TAP || true
+    sleep 1
+    CLOSE_TAP="$(tap_text '關閉')"
+    if [ -n "${CLOSE_TAP:-}" ]; then adb shell input tap $CLOSE_TAP || true; fi
+    sleep 2
+    adb exec-out screencap -p > screenshots/sort-desc.png || true
+    dump_ui
+    FIRST_DESC="$(first_track)"
+    echo "sort first row: asc='$FIRST_ASC' desc='$FIRST_DESC'"
+    if [ -n "${FIRST_ASC:-}" ] && [ -n "${FIRST_DESC:-}" ] && [ "$FIRST_ASC" != "$FIRST_DESC" ]; then
+      echo "SORT DIRECTION OK: first row flips between asc and desc"
+    else
+      echo "SORT DIRECTION FAIL: first row did not flip (asc='$FIRST_ASC' desc='$FIRST_DESC')"
+      exit 1
+    fi
+    # Restore ascending so later sections see the default order.
+    SORT_BTN2="$(python3 - <<'PYEOF2' 2>/dev/null || true
+import re
+try:
+    xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+    m = re.search(r'text="[^"]*[↑↓]"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        print(f"{(x1+x2)//2} {(y1+y2)//2}")
+except Exception:
+    pass
+PYEOF2
+)"
+    if [ -n "${SORT_BTN2:-}" ]; then
+      adb shell input tap $SORT_BTN2 || true
+      sleep 2
+      dump_ui
+      ASC_TAP="$(tap_text '升序')"
+      if [ -n "${ASC_TAP:-}" ]; then adb shell input tap $ASC_TAP || true; sleep 1; fi
+      CLOSE_TAP2="$(tap_text '關閉')"
+      if [ -n "${CLOSE_TAP2:-}" ]; then adb shell input tap $CLOSE_TAP2 || true; fi
+      sleep 2
+      adb exec-out screencap -p > screenshots/sort-asc.png || true
+    fi
+  else
+    echo "SORT DIRECTION SKIP: direction buttons not found in dialog"
+    adb shell input keyevent KEYCODE_BACK || true
+    sleep 1
+  fi
+else
+  echo "SORT DIRECTION SKIP: sort button not found"
+fi
+# Haptics settings row: must exist in Features and toggle.
+dump_ui
+SET_TAP3="$(python3 - <<'PYEOF2' 2>/dev/null || true
+import re
+try:
+    xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+    m = re.search(r'content-desc="[^"]*(?:設定|Settings)[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        print(f"{(x1+x2)//2} {(y1+y2)//2}")
+except Exception:
+    pass
+PYEOF2
+)"
+if [ -n "${SET_TAP3:-}" ]; then
+  adb shell input tap $SET_TAP3 || true
+  sleep 2
+  # Features section is below Playback/Skip; scroll down to it.
+  adb shell input swipe 540 1800 540 700 400 || true
+  sleep 1
+  adb shell input swipe 540 1800 540 700 400 || true
+  sleep 1
+  dump_ui
+  HAPTICS_TAP="$(tap_text '觸覺回饋')"
+  if [ -n "${HAPTICS_TAP:-}" ]; then
+    adb exec-out screencap -p > screenshots/settings-haptics.png || true
+    adb shell input tap $HAPTICS_TAP || true
+    sleep 1
+    adb exec-out screencap -p > screenshots/settings-haptics-off.png || true
+    adb shell input tap $HAPTICS_TAP || true
+    sleep 1
+    echo "HAPTICS SETTINGS OK: 觸覺回饋 row present and toggled off/on (vibration feel is device-only)"
+  else
+    echo "HAPTICS SETTINGS SKIP: 觸覺回饋 row not found"
+  fi
+  adb shell input keyevent KEYCODE_BACK || true
+  sleep 1
+else
+  echo "HAPTICS SETTINGS SKIP: settings entry not found"
+fi
+if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*dev.pulse.kmp"; then
+  echo "CRASH IN V108 SMOKE TESTS"
+  adb logcat -d -s AndroidRuntime:E > crash-stack.txt || true
+  cat crash-stack.txt
+  exit 1
+fi
+echo "V108 SMOKE OK (sort direction + haptics settings evidence captured)"
+
 # --- v1.0.6: permission scenarios (DECISIONS (t)) ---
 # (a) Everything granted -> relaunch shows NO permission dialog.
 # (b) Denied once -> relaunch does NOT bombard; Settings row

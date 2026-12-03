@@ -157,7 +157,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
             )
             Column(Modifier.fillMaxSize().padding(PulseTokens.Space4)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = goBack) {
+                    IconButton(onClick = { haptics.tap(); goBack() }) {
                         Icon(Icons.Filled.ExpandMore, contentDescription = vm.t("back"), tint = headerTint)
                     }
                     Spacer(Modifier.weight(1f))
@@ -171,7 +171,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             withPrefix = false,
                         )
                     }
-                    IconButton(onClick = { showSleep = true }) {
+                    IconButton(onClick = { haptics.tap(); showSleep = true }) {
                         Icon(
                             Icons.Filled.Bedtime,
                             contentDescription = vm.t("sleepTimer"),
@@ -280,7 +280,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         )
                     }
                     IconButton(
-                        onClick = { vm.toggleFavorite(track.id) },
+                        onClick = { haptics.toggle(!liveTrack.favorite); vm.toggleFavorite(track.id) },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .size(PulseTokens.MinTouchTarget),
@@ -373,7 +373,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         Modifier
                             .clip(RoundedCornerShape(PulseTokens.RadiusPill))
                             .background(palette.surface)
-                            .clickable { showSpeed = true }
+                            .clickable { haptics.tap(); showSpeed = true }
                             .padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -510,7 +510,8 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
     }
         // Precise seek (Flutter original: timer button right of the
         // progress bar opens the h:m:s wheel dialog).
-        IconButton(onClick = onJump) {
+        val haptics = rememberPulseHaptics()
+        IconButton(onClick = { haptics.tap(); onJump() }) {
             Icon(
                 Icons.Outlined.Timer,
                 contentDescription = vm.t("jumpToTime"),
@@ -540,10 +541,12 @@ private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
                     style = MaterialTheme.typography.headlineSmall.tabular,
                     color = pulsePalette.text,
                 )
+                // Slider grab/release and chip taps tick inside the
+                // shared components (v1.0.8) — no extra tick here.
                 PulseSlider(
                     value = shown,
                     onValueChange = { draft = (Math.round(it * 20) / 20f) },
-                    onValueChangeFinished = { draft?.let { haptics.tick(); vm.setSpeed(it) }; draft = null },
+                    onValueChangeFinished = { draft?.let { vm.setSpeed(it) }; draft = null },
                     valueRange = 0.5f..2f,
                 )
                 // One row, never wraps (device report 2026-12-03).
@@ -551,11 +554,11 @@ private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
                     presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f),
                     selected = shown,
                     label = { trimSpeed(it) },
-                    onSelect = { haptics.tick(); vm.setSpeed(it) },
+                    onSelect = { vm.setSpeed(it) },
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text(vm.t("close")) } },
+        confirmButton = { TextButton(onClick = { haptics.tap(); onClose() }) { Text(vm.t("close")) } },
     )
 }
 
@@ -764,10 +767,10 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                         ),
                     ) { Text(vm.t("stopTimer")) }
                 }
-                TextButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text(vm.t("cancel")) }
+                TextButton(onClick = { haptics.tap(); onClose() }, modifier = Modifier.weight(1f)) { Text(vm.t("cancel")) }
                 Button(
                     onClick = {
-                        haptics.tick()
+                        haptics.confirm()
                         when {
                             isCustom -> if (customMs > 0) vm.startSleepTimed(customMs) else vm.startSleepEndOfTrack()
                             selectedPreset == -1 -> vm.startSleepEndOfTrack()
@@ -847,11 +850,11 @@ private fun TimeJumpDialog(vm: AppViewModel, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(PulseTokens.Space5))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onClose) { Text(vm.t("cancel")) }
+                TextButton(onClick = { haptics.tap(); onClose() }) { Text(vm.t("cancel")) }
                 Spacer(Modifier.size(PulseTokens.Space3))
                 Button(
                     onClick = {
-                        haptics.tick()
+                        haptics.confirm()
                         vm.seekTo(TimeSeek.clamp(selectedMs, durationMs))
                         onClose()
                     },

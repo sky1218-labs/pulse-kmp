@@ -95,31 +95,52 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+      # Release body = this version's full CHANGELOG section, so the
+      # in-app update dialog (which fetches this body and renders it
+      # as Markdown, v1.0.8) shows the complete per-version changes
+      # instead of a static template.
+      - name: Build release notes from CHANGELOG
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## " ver " " { found=1 }
+            found && /^## / && $0 !~ "^## " ver " " { exit }
+            found { print }
+          ' CHANGELOG.md > changelog-section.md
+          if [ ! -s changelog-section.md ]; then
+            echo "No CHANGELOG section for $VERSION" >&2
+            exit 1
+          fi
+          {
+            echo "## Pulse ${GITHUB_REF_NAME} — Kotlin Multiplatform"
+            echo
+            echo "Local-first music player for Android (KMP shared logic +"
+            echo "Jetpack Compose + Media3). No account. No cloud."
+            echo
+            cat changelog-section.md
+            echo
+            echo "### Download"
+            echo "- \`pulse-android-arm64-v8a.apk\` — most modern phones"
+            echo "- \`pulse-android-armeabi-v7a.apk\` — older 32-bit devices"
+            echo "- \`pulse-android-universal.apk\` — any device"
+            echo "- \`pulse-android.aab\` — app bundle"
+            echo
+            echo "### Installing — read this"
+            echo "- This is a **standalone app** (package \`dev.pulse.kmp\`,"
+            echo "  own signing key, version line from 1.0.0). It does not"
+            echo "  upgrade any earlier Pulse build."
+            echo "- If an older Pulse app is installed, **uninstall it"
+            echo "  first**, then install this APK. Playlists and playback"
+            echo "  positions start fresh; music files are untouched."
+            echo "- Minimum Android: API 24 (Android 7.0)."
+          } > release-notes.md
+          cat release-notes.md
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
         with:
           files: dist/*
           generate_release_notes: false
-          body: |
-            ## Pulse ${{ github.ref_name }} — Kotlin Multiplatform
-
-            Local-first music player for Android (KMP shared logic +
-            Jetpack Compose + Media3). No account. No cloud.
-
-            ### Download
-            - `pulse-android-arm64-v8a.apk` — most modern phones
-            - `pulse-android-armeabi-v7a.apk` — older 32-bit devices
-            - `pulse-android-universal.apk` — any device
-            - `pulse-android.aab` — app bundle
-
-            ### Installing — read this
-            - This is a **standalone app** (package `dev.pulse.kmp`,
-              own signing key, version line from 1.0.0). It does not
-              upgrade any earlier Pulse build.
-            - If an older Pulse app is installed, **uninstall it
-              first**, then install this APK. Playlists and playback
-              positions start fresh; music files are untouched.
-            - Minimum Android: API 24 (Android 7.0).
-
-            See CHANGELOG.md for details.
+          body_path: release-notes.md

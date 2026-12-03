@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.0.8 — haptic feedback, sort direction, Markdown update notes (2026-12-04)
+
+- **Haptic feedback everywhere** (device request: every tappable
+  element should vibrate lightly for interaction feel). All taps,
+  toggles, sliders, list rows, menus, navigation, drag-reorder
+  grab/drop, sleep/speed selections and confirmations now give a
+  light, short tick through one central helper
+  (`rememberPulseHaptics`) on the official Compose
+  `LocalHapticFeedback` / `HapticFeedbackType` path — the system
+  touch-feedback setting is respected, and intensities follow the
+  official semantics (tap = lightest tick, toggle on/off distinct,
+  long-press stronger, slider detents only at steps, never a
+  continuous buzz; scrolling lists stay silent). Settings →
+  Features gains a **Haptic feedback** switch (default on); off
+  means no vibration anywhere. The old hand-rolled
+  `Vibrator.vibrate(10ms)` (playback controls only) is replaced.
+  See docs/DECISIONS.md (w).
+- **Sort direction (ascending/descending) in every sort dialog**
+  (device request). The playlist-list and playlist-detail sort
+  dialogs now show the same 升序/降序 toggle the library dialog
+  already had, with a neutral selected state; choices persist
+  (`playlistSortDir`, `playlistTrackSortDir`). The playlist-detail
+  dialog remains a one-shot reorder of the manual order — after
+  applying, dragging freely is never overridden by a stored
+  direction. See docs/DECISIONS.md (x).
+- **Update dialog renders the full release notes as Markdown**
+  (device request). The in-app update dialog previously showed a
+  600-character plain-text excerpt; it now renders the complete
+  GitHub Release body (headings, lists, bold, links) in a
+  scrollable view, using a small dependency-free parser in shared
+  code (unit-tested) instead of a Markdown library. The Release
+  workflow now builds each release body from this changelog's
+  section for that version, so the notes the app fetches are the
+  complete per-version changes. See docs/DECISIONS.md (y).
+
 ## 1.0.7 — sleep timer countdown display (2026-12-03)
 
 - **The sleep timer now shows how much time is left** (device
