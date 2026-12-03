@@ -6,11 +6,8 @@ import android.content.Intent
 import android.os.PowerManager
 
 /**
- * Receives the AlarmManager backup for the sleep-timer deadline. The
- * alarm is an exact [android.app.AlarmManager.setAlarmClock] so Doze
- * cannot postpone a 45-minute timer by hours. The wake lock is held
- * across the pause itself: posting the work and returning would let
- * the process drop back to sleep before ExoPlayer was told to stop.
+ * Sleep-timer deadline backup. Exact [android.app.AlarmManager.setAlarmClock] so Doze cannot
+ * postpone it; wake lock held across the pause so the process cannot sleep before ExoPlayer stops.
  */
 class SleepTimerAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

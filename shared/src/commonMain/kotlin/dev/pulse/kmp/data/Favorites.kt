@@ -1,14 +1,8 @@
 package dev.pulse.kmp.data
 
-/**
- * Favourites ("最愛") as a virtual collection over the library:
- * the heart flag lives on [Track.favorite]; the Playlists tab shows
- * a pinned Favorites entry listing every flagged track. Pure
- * functions so the toggle/filter rules are unit-tested in commonTest.
- */
+/** Favourites ("最愛") as a virtual collection over [Track.favorite]. */
 object Favorites {
 
-    /** All favourite tracks, in library order (stable for the UI). */
     fun favoriteTracks(tracks: List<Track>): List<Track> =
         tracks.filter { it.favorite }
 

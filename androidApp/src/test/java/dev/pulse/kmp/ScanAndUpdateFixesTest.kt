@@ -17,9 +17,6 @@ class ScanAndUpdateFixesTest {
 
     @Test
     fun autoScanRefreshesContentUriAndKeepsIdentity() {
-        // A track stored before contentUri existed (empty) must gain the
-        // MediaStore content URI from the fresh scan row, while id /
-        // favorite / addedAt survive. Playback prefers contentUri.
         val old = track("keep", "/storage/emulated/0/Music/keep.mp3", favorite = true, addedAt = 42L)
         val fresh = old.copy(contentUri = "content://media/external/audio/media/123", favorite = false, addedAt = 99L)
         val merged = dev.pulse.kmp.data.ScanMerge.merge(
@@ -34,7 +31,6 @@ class ScanAndUpdateFixesTest {
         assertEquals("content://media/external/audio/media/123", t.playableUri)
         assertTrue(t.favorite)
         assertEquals(42L, t.addedAt)
-        // Without a content URI the playable URI falls back to the path.
         assertEquals(old.path, old.playableUri)
     }
 
@@ -88,9 +84,6 @@ class ScanAndUpdateFixesTest {
 
     @Test
     fun fullDeviceAutoScanPrunesMissingEverywhereAndKeepsIdentity() {
-        // Auto-scan merges with successfulFolders = ["/"] (whole device):
-        // tracks MediaStore no longer reports are dropped no matter
-        // which folder they were in, survivors keep id/favourite/addedAt.
         val existing = listOf(
             track("keep", "/storage/emulated/0/Music/keep.mp3", favorite = true, addedAt = 5L),
             track("gone-music", "/storage/emulated/0/Music/gone.mp3"),
@@ -116,9 +109,7 @@ class ScanAndUpdateFixesTest {
 
     @Test
     fun fullDeviceAutoScanWithNoFindingsWouldPruneAllSoCallerMustGuard() {
-        // Documents why AppViewModel.autoScan refuses to merge an empty
-        // result over a non-empty library: with root scope, "found
-        // nothing" would otherwise delete every track.
+        // Why autoScan must refuse an empty merge over a non-empty library.
         val existing = listOf(track("a", "/music/a.mp3"))
         val merged = ScanMerge.merge(
             existingTracks = existing,

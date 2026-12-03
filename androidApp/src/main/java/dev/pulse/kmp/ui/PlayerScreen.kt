@@ -72,20 +72,12 @@ import dev.pulse.kmp.playback.PlaybackSnapshot
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-/**
- * Now Playing. Base gradient elevated→bg; above it, the artwork ambient
- * layer (average colour desaturated 30% + darkened to ≥4.5:1 vs white,
- * shared [AmbientColor] logic) fading to transparent at 62% height.
- * Track changes cross-fade ONLY the layer opacity over 550ms — the
- * gradient itself is never animated. While ambient covers the header
- * zone, header chrome goes light (white 0.88), as in the design spec.
- */
+/** Now Playing. Ambient layer fades to transparent at 62%; track changes cross-fade layer opacity only — never animate the gradient. */
 @Composable
 fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
     val data by vm.data.collectAsStateWithLifecycle()
-    // Progress isolation (docs/DECISIONS.md (d)): the parent only
-    // observes playing/current/ended, so the 500ms position ticks
-    // recompose only the small progress section, not the whole screen.
+    // Progress isolation (docs/DECISIONS.md (d)): observe only
+    // playing/current/ended so position ticks don't recompose the screen.
     val playback by remember {
         vm.snapshot
             .map { Triple(it.playing, it.currentId, it.ended) }
@@ -100,18 +92,14 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
     val palette = pulsePalette
 
     val selected by vm.selectedTrack.collectAsStateWithLifecycle()
-    // The tapped track renders immediately (selectedTrack), even while
-    // the playback service is still binding — never a blank page.
+    // Render tapped track immediately while service binds — never blank.
     val track = vm.currentTrack ?: selected
 
     var showSleep by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
     var showTimeJump by remember { mutableStateOf(false) }
 
-    // Ambient colour for the current artwork (null = base gradient only).
-    // Deferred past the 280ms screen transition: decoding + averaging on
-    // the first frames would recompose mid-animation and jank the slide
-    // (docs/DECISIONS.md (j)).
+    // Ambient deferred past the transition — decoding early janks the slide (docs/DECISIONS.md (j)).
     val context = androidx.compose.ui.platform.LocalContext.current
     val ambient by produceState<Color?>(initialValue = null, track?.playableUri) {
         kotlinx.coroutines.delay(PulseTokens.MotionMediumMs + 60L)
@@ -148,7 +136,6 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
         }
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            // min(72vw, 280dp), r16, paused scale 0.98 (350ms ease-out).
             val artworkDp = minOf(maxWidth * 0.72f, 280.dp)
             val artScale by animateFloatAsState(
                 targetValue = if (snapshot.playing) 1f else 0.98f,
@@ -181,10 +168,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                 }
 
                 if (track == null) {
-                    // No track chosen yet: still show the full player
-                    // chrome (artwork placeholder, title area, disabled
-                    // transport) — a bare dash on black reads as a
-                    // broken blank screen (device report 2026-12-02).
+                    // Show full chrome even with no track — bare dash reads as broken.
                     Spacer(Modifier.height(PulseTokens.Space2))
                     Box(
                         Modifier
@@ -254,10 +238,6 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     )
                 }
                 Spacer(Modifier.height(PulseTokens.Space5))
-                // Title block with the heart at its right edge (v1.0.5):
-                // the old shuffle/repeat/heart/queue icon row is gone —
-                // shuffle/repeat moved to Settings, queue view removed;
-                // the heart stays where eyes already are: by the title.
                 Box(Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = PulseTokens.MinTouchTarget)) {
                         Text(
@@ -307,8 +287,6 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                 Spacer(Modifier.height(PulseTokens.Space4))
                 PlayerProgress(vm, fallbackDurationMs = track.durationMs, onJump = { showTimeJump = true })
 
-                // Transport — play/pause is a 72dp circle (play-bg/play-fg),
-                // press scale 0.94; skip buttons are 48dp touch targets.
                 Row(
                     Modifier.fillMaxWidth().padding(top = PulseTokens.Space3),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -360,11 +338,6 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     }
                 }
 
-                // Speed entry (v1.0.5): a centred pill showing the current
-                // rate; tap opens the speed dialog (single-row preset
-                // chips + slider, applied immediately and persisted).
-                // It used to sit as a row inside the bottom card, below
-                // the fold on tall phones — effectively invisible.
                 Row(
                     Modifier.fillMaxWidth().padding(top = PulseTokens.Space2),
                     horizontalArrangement = Arrangement.Center,
@@ -392,7 +365,6 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     }
                 }
 
-                // Bottom controls card — volume / speed rows on one surface.
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -439,15 +411,9 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
     if (showTimeJump) {
         TimeJumpDialog(vm, onClose = { showTimeJump = false })
     }
-    // Queue list view removed from the player (v1.0.5, user request);
-    // the queue itself still drives next/previous and auto-advance.
 }
 
-/**
- * Seek bar + time labels. Collects the full playback snapshot itself
- * so 500ms position ticks recompose only this section
- * (docs/DECISIONS.md (d)). Seeks commit on release, per AGENTS.md.
- */
+/** Seek bar + labels; collects snapshot itself so ticks recompose only here (docs/DECISIONS.md (d)). Seeks commit on release. */
 @Composable
 private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: () -> Unit) {
     val palette = pulsePalette
@@ -455,11 +421,7 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
     var scrub by remember { mutableStateOf<Float?>(null) }
     val duration = if (snap.durationMs > 0) snap.durationMs else fallbackDurationMs
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-    // Inset so the bar sits shorter than the transport row (Apple
-    // Music-style, v1.0.3): screen padding Space4 + this Space4.
     Column(Modifier.weight(1f).padding(horizontal = PulseTokens.Space4)) {
-        // Drag bubble: the scrub target floats above the bar while
-        // dragging (Flutter progress_bar parity, v1.0.2).
         Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
             if (scrub != null) {
                 Text(
@@ -487,9 +449,7 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
             contentDescription = vm.t("seekBar"),
         )
         Row(Modifier.fillMaxWidth()) {
-            // Small muted times under the bar ends (Apple Music-style);
-            // tabular digits + no wrap so 40-50h times (H:MM:SS) never
-            // overflow or jitter while playing.
+            // Tabular + no-wrap so 40–50h times never overflow/jitter.
             Text(
                 formatDuration((scrub?.toLong() ?: snap.positionMs)),
                 style = MaterialTheme.typography.labelMedium.tabular,
@@ -508,8 +468,6 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
             )
         }
     }
-        // Precise seek (Flutter original: timer button right of the
-        // progress bar opens the h:m:s wheel dialog).
         val haptics = rememberPulseHaptics()
         IconButton(onClick = { haptics.tap(); onJump() }) {
             Icon(
@@ -541,15 +499,13 @@ private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
                     style = MaterialTheme.typography.headlineSmall.tabular,
                     color = pulsePalette.text,
                 )
-                // Slider grab/release and chip taps tick inside the
-                // shared components (v1.0.8) — no extra tick here.
+                // Ticks happen inside shared components — none here.
                 PulseSlider(
                     value = shown,
                     onValueChange = { draft = (Math.round(it * 20) / 20f) },
                     onValueChangeFinished = { draft?.let { vm.setSpeed(it) }; draft = null },
                     valueRange = 0.5f..2f,
                 )
-                // One row, never wraps (device report 2026-12-03).
                 PulseSpeedChips(
                     presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f),
                     selected = shown,
@@ -562,14 +518,7 @@ private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
     )
 }
 
-/**
- * Live sleep-countdown label ("剩餘 14:59" / bare "14:59"). Display
- * only: a 1 s tick inside this leaf composable re-reads the clock so
- * the label counts down, while the timer itself still runs in the
- * playback service/alarm (AGENTS.md — background timing never lives
- * in UI timers) and the rest of the screen never recomposes for it
- * (progress-isolation rule). Renders nothing once expired.
- */
+/** Sleep countdown label, display only — timer runs in the service (AGENTS.md); 1s tick stays in this leaf. */
 @Composable
 private fun SleepRemainingText(
     vm: AppViewModel,
@@ -594,14 +543,7 @@ private fun SleepRemainingText(
     )
 }
 
-/**
- * Sleep timer dialog — layout restored from the Flutter original
- * (lib/presentation/widgets/sleep_timer/sleep_timer_dialog.dart):
- * bedtime header, 3-column preset grid (15/30/45 min, 1/2 h,
- * end-of-track), custom option with h:m:s wheel pickers, and a
- * Stop / Cancel / Start-or-Update action row. Selection applies on
- * Start, not on tap.
- */
+/** Sleep timer dialog. Selection applies on Start, not on tap. */
 @Composable
 private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
     val haptics = rememberPulseHaptics()
@@ -663,7 +605,6 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(PulseTokens.Space5))
 
-            // Preset grid, 3 per row.
             for (row in presets.chunked(3)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space3)) {
                     for (preset in row) {
@@ -713,7 +654,6 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                 Spacer(Modifier.height(PulseTokens.Space3))
             }
 
-            // Custom option.
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -786,13 +726,7 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
     }
 }
 
-/**
- * Precise-seek dialog — layout restored from the Flutter original
- * (lib/presentation/widgets/player/time_input_dialog.dart): title,
- * total duration, h:m:s wheel pickers initialised at the current
- * position, selected-time preview (red + message when it exceeds the
- * duration), Cancel / Jump. Jump clamps into the track as a backstop.
- */
+/** Precise-seek dialog (h:m:s wheels). Jump clamps into the track. */
 @Composable
 private fun TimeJumpDialog(vm: AppViewModel, onClose: () -> Unit) {
     val haptics = rememberPulseHaptics()

@@ -1,9 +1,6 @@
 package dev.pulse.kmp.data
 
-/**
- * Sort orders for the playlist LIST (the tracks inside a playlist use
- * [SortTracks]). Keys: recent (last updated), name, created, count.
- */
+/** Sort orders for the playlist LIST (tracks inside a playlist use [SortTracks]). */
 object PlaylistSort {
 
     val KEYS = listOf("recent", "name", "created", "count")

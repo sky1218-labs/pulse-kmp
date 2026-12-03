@@ -21,7 +21,6 @@ class AmbientColorTest {
 
     @Test
     fun darkenedColourKeepsWhiteTextReadable() {
-        // Bright / saturated artwork averages must still end up ≥ 4.5:1 vs white.
         val samples = listOf(
             Rgb(255, 255, 255),
             Rgb(255, 200, 40),
@@ -41,7 +40,6 @@ class AmbientColorTest {
     fun darkenedColourIsDarkerAndDesaturated() {
         val darkened = AmbientColor.darkenForAmbient(Rgb(255, 0, 0))
         assertTrue(darkened.r < 255)
-        // 30% desaturation toward luma lifts the zero channels above 0.
         assertTrue(darkened.g > 0 && darkened.b > 0)
     }
 

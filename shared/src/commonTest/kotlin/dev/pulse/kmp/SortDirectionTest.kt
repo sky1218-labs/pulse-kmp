@@ -7,11 +7,7 @@ import dev.pulse.kmp.data.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/**
- * Direction coverage for the v1.0.8 sort dialogs: every key must
- * honour asc/desc, and desc must be the exact reverse of asc so the
- * 升序/降序 toggle in the dialog always flips the visible order.
- */
+/** Every sort key honours asc/desc; desc is the exact reverse of asc. */
 class SortDirectionTest {
 
     private fun tr(title: String, artist: String = "", album: String = "", durationMs: Long = 0L, addedAt: Long = 0L, path: String = "/m/$title.mp3") =
@@ -29,7 +25,6 @@ class SortDirectionTest {
             val desc = SortTracks.sort(tracks, key, "desc")
             assertEquals(asc.reversed(), desc, "key=$key")
         }
-        // Spot-check concrete orders, not just the reverse invariant.
         assertEquals(listOf("a", "b", "c"), SortTracks.sort(tracks, "title", "asc").map { it.title })
         assertEquals(listOf("c", "b", "a"), SortTracks.sort(tracks, "title", "desc").map { it.title })
         assertEquals(listOf("a", "c", "b"), SortTracks.sort(tracks, "duration", "asc").map { it.title })

@@ -1,17 +1,6 @@
 package dev.pulse.kmp.ui
 
-/**
- * Minimal Markdown parser for rendering GitHub Release notes inside
- * the in-app update dialog (v1.0.8, docs/DECISIONS.md (y)).
- *
- * Deliberately a small, dependency-free subset — headings,
- * paragraphs, bullet/ordered lists, blockquotes, fenced code,
- * horizontal rules, and inline bold/italic/strikethrough/code/links
- * — which is everything release notes use. Anything unrecognised
- * stays as literal text, so content is never lost. The parser is
- * pure commonMain logic and unit-tested; the Android side only
- * renders the block model.
- */
+/** Minimal dependency-free Markdown subset for release notes (docs/DECISIONS.md (y)). Unrecognised input stays literal. */
 sealed interface MdBlock {
     data class Heading(val level: Int, val inlines: List<MdInline>) : MdBlock
     data class Paragraph(val inlines: List<MdInline>) : MdBlock
@@ -150,11 +139,7 @@ object Markdown {
         return null
     }
 
-    /**
-     * Inline parsing: **bold**, *italic* / _italic_, ~~strike~~,
-     * `code`, [text](url), ![alt](url) (rendered as a link on the alt
-     * text). Unmatched markers stay literal.
-     */
+    /** Inline parsing; unmatched markers stay literal. */
     fun parseInlines(text: String): List<MdInline> {
         val out = mutableListOf<MdInline>()
         val buf = StringBuilder()

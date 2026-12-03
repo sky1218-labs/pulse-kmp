@@ -7,11 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * Sleep-timer countdown display math (v1.0.7): the remaining label
- * must tick from the stored deadline and vanish at expiry; unset
- * (0) means no countdown at all.
- */
+/** Sleep-timer countdown: ticks from stored deadline, vanishes at expiry; unset means no countdown. */
 class SleepRemainingTest {
 
     private val now = 1_700_000_000_000L

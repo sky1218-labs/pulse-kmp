@@ -6,18 +6,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /**
- * Playback resume positions in framework SQLite (v1.0.2).
- *
- * Selection (docs/DECISIONS.md (m)): one table, four operations.
- * Android's built-in SQLiteOpenHelper covers this with zero added
- * dependencies and zero APK growth, so it beats SQLDelight/Room
- * here under the project's native-first, smallest-APK principle.
- * SQLite is the authority for positions; playback-state.json keeps
- * only session state (last queue / current track).
- *
- * Schema v1: playback_position(track_id PK, position_ms, updated_at).
- * track_id is the stable Scanner SHA-256 path hash (= Track.id).
- * Upgrades are additive-only (see onUpgrade).
+ * Playback resume positions in framework SQLite (docs/DECISIONS.md (m)):
+ * zero added dependencies/APK growth. SQLite is the authority for positions;
+ * playback-state.json keeps only session state. Upgrades are additive-only.
  */
 class PositionStore(context: Context) :
     SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
@@ -32,9 +23,7 @@ class PositionStore(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Additive-only migrations: never drop user positions.
-        // v1 is the first schema; future versions add statements here
-        // guarded by `if (oldVersion < N)`.
+        // Additive-only migrations: never drop user positions. Guard new statements with `if (oldVersion < N)`.
     }
 
     /** Insert or replace one track's position (single-row write). */
@@ -81,11 +70,7 @@ class PositionStore(context: Context) :
         }
     }
 
-    /**
-     * One-time JSON→SQLite migration: when the table is empty, import
-     * the merged legacy positions. The JSON files are left untouched
-     * as the backup; returns how many rows were imported.
-     */
+    /** One-time JSON→SQLite migration when the table is empty; JSON files stay untouched as backup. */
     fun migrateIfEmpty(merged: Map<String, Long>): Int {
         if (count() > 0 || merged.isEmpty()) return 0
         val db = writableDatabase

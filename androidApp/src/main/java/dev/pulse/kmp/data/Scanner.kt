@@ -7,12 +7,7 @@ import android.provider.MediaStore
 import java.io.File
 import java.security.MessageDigest
 
-/**
- * Folder scanning, in Kotlin now (this used to be the Rust layer's one
- * real job): walk the folder tree for audio files and read their tags
- * with MediaMetadataRetriever. Track ids are a stable hash of the
- * canonical path, so rescans keep playlists/favourites/positions.
- */
+/** Folder scanning. Track ids are a stable hash of the canonical path, so rescans keep playlists/favourites/positions. */
 object Scanner {
 
     private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "wav", "aac", "ogg", "m4a", "opus")
@@ -28,11 +23,7 @@ object Scanner {
 
     data class AudioListing(val ok: Boolean, val files: List<File>)
 
-    /**
-     * Audio files under [root]. [AudioListing.ok] is false when the top
-     * directory itself cannot be listed — the caller must not delete
-     * library rows for a folder it failed to read.
-     */
+    /** [AudioListing.ok] is false when the top directory cannot be listed — caller must not delete library rows then. */
     fun listAudioFiles(root: File): AudioListing {
         if (!root.exists() || !root.isDirectory) return AudioListing(false, emptyList())
         val top = try {
@@ -69,11 +60,7 @@ object Scanner {
         }
     }
 
-    /**
-     * Audio MediaStore already knows about under [folders]. New copies
-     * sometimes show up here before a raw directory walk can see them,
-     * and the other way around — the caller unions both.
-     */
+    /** Audio MediaStore knows under [folders]; caller unions with the file walk (each can see files the other misses). */
     fun queryMediaStore(context: Context, folders: List<String>, now: Long): List<Track> {
         if (folders.isEmpty()) return emptyList()
         val roots = folders.map { MediaPaths.canonicalize(it) }
@@ -128,13 +115,7 @@ object Scanner {
         return out
     }
 
-    /**
-     * Every music file MediaStore knows about on the device — the
-     * auto-scan source (docs/DECISIONS.md (g)). One indexed query with
-     * READ_MEDIA_AUDIO: no folder walk, no per-file tag parsing, no
-     * all-files access. Rows MediaStore does not classify as music
-     * (ringtones / notifications / alarms) are excluded by IS_MUSIC.
-     */
+    /** Every music file MediaStore knows — the auto-scan source (docs/DECISIONS.md (g)). IS_MUSIC excludes ringtones/alarms. */
     fun queryAllMediaStore(context: Context, now: Long): List<Track> {
         val out = ArrayList<Track>()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI

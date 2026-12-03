@@ -1,11 +1,6 @@
 package dev.pulse.kmp.data
 
-/**
- * iOS placeholder actual: percent-encodes the characters that would
- * break a file URI (space, `#`, `%`, `?`). The iOS app itself is not
- * built yet — this exists so the shared module compiles for iOS
- * targets when they are enabled on a Mac.
- */
+/** iOS placeholder actual (app not built yet); percent-encodes space/`#`/`%`/`?`. */
 actual fun platformMediaUri(path: String): String {
     if ("://" in path) return path
     val normalized = MediaPaths.canonicalize(path)

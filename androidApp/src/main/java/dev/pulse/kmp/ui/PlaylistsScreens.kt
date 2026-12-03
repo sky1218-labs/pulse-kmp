@@ -80,7 +80,6 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
     var menu by remember { mutableStateOf<Playlist?>(null) }
 
     val visible = remember(data.playlists, query, sortKey, sortDir) {
-        // Strict name search (v1.0.5): every keyword must occur in the name.
         val filtered = if (query.isBlank()) data.playlists
             else data.playlists.filter { dev.pulse.kmp.data.TrackSearch.matchesName(it.name, query) }
         dev.pulse.kmp.data.PlaylistSort.sort(filtered, sortKey, sortDir)
@@ -117,11 +116,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     Text(if (sortDir == "asc") " ↑" else " ↓")
                 }
             }
-            // Playlist cards: 2-column grid, cover r16, name 15/600,
-            // count 12 muted (docs/UI.md). Cover = first track artwork.
-            // The pinned Favorites card is always first (v1.0.5): hearted
-            // tracks used to be reachable only via the Home filter chip,
-            // so users could not find their favourites from Playlists.
+            // Cover = first track artwork (docs/UI.md). Pinned Favorites card is always first.
             val byId = data.tracks.associateBy { it.id }
             val favCount = remember(data.tracks) {
                 dev.pulse.kmp.data.Favorites.favoriteTracks(data.tracks).size
@@ -226,8 +221,6 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                                         )
                                     }
                                 }
-                                // Compact dropdown anchored to the card's ⋮
-                                // (v1.0.5, same fix as the Home overflow).
                                 Box(Modifier.align(Alignment.TopEnd)) {
                                     IconButton(onClick = { haptics.tap(); menu = p }) {
                                         Icon(Icons.Filled.MoreVert, contentDescription = "menu", tint = pulsePalette.text)
@@ -272,7 +265,6 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
         }
         FloatingActionButton(
             onClick = { haptics.tap(); name = ""; creating = true },
-            // Bottom padding clears the floating MiniPlayer pill.
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 96.dp),
         ) { Icon(Icons.Filled.Add, contentDescription = vm.t("createPlaylist")) }
     }
@@ -286,10 +278,6 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
             },
             selectedKey = sortKey,
             ascending = sortDir == "asc",
-            // Direction toggle (v1.0.8): the playlist list gets the
-            // same 升序/降序 buttons the library dialog already had;
-            // the choice persists in playlistSortDir. Re-tapping the
-            // selected key still flips direction as a shortcut.
             showDirectionButtons = true,
             onSelect = { key ->
                 if (key == sortKey) {
@@ -403,10 +391,6 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
                 Text(vm.t("nowPlaying"))
             }
         }
-        // Drag to reorder (sh.calvin.reorderable): long-press the
-        // handle (or the row) and drag; the new order persists via
-        // setPlaylistTrackIds. Arrows are gone (v1.0.2); removal lives
-        // in the shared ⋮ menu.
         var menuTrack by remember { mutableStateOf<Track?>(null) }
         var localTracks by remember(playlist.id) { mutableStateOf(tracks) }
         val lazyListState = rememberLazyListState()
@@ -424,7 +408,6 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
         ) {
             items(localTracks, key = { it.id }) { tr ->
                 ReorderableItem(reorderState, key = tr.id) { isDragging ->
-                    // Grab/drop haptics for drag-reorder (v1.0.8).
                     var wasDragging by remember { mutableStateOf(false) }
                     androidx.compose.runtime.LaunchedEffect(isDragging) {
                         if (isDragging && !wasDragging) haptics.dragStart()
@@ -471,12 +454,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
     }
 
     if (showTrackSort) {
-        // Direction toggle (v1.0.8). This dialog is a one-shot
-        // reorder: picking a key rewrites the playlist's manual
-        // order once, in the chosen direction. The direction is
-        // remembered (playlistTrackSortDir) so the dialog reopens
-        // the way the user left it, but nothing re-sorts on its
-        // own — manual drag order afterwards is never overridden.
+        // One-shot reorder: rewrites manual order once; nothing re-sorts on its own afterwards.
         PulseSortDialog(
             vm = vm,
             title = vm.t("sortPlaylistTracks"),
@@ -501,11 +479,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
     }
 }
 
-/**
- * Favorites （最愛）: every hearted track in one place, reached from
- * the pinned card on the Playlists tab (v1.0.5). Playable like any
- * list; unfavourite from the shared ⋮ menu (or the player heart).
- */
+/** Favorites （最愛）: every hearted track, reached from the pinned Playlists card. */
 @Composable
 fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit) {
     val haptics = rememberPulseHaptics()

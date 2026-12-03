@@ -51,20 +51,12 @@ sealed interface ScanState {
     data class Failed(val message: String) : ScanState
 }
 
-/**
- * The single state holder: library data (persisted JSON), the playback
- * mirror (polled from PlaybackStore at the same cadence the design spec
- * used — 500 ms playing / 2 s paused), and all user actions. The UI is
- * a pure function of these flows.
- */
+/** Single state holder: library data, playback mirror, and all user actions. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = LibraryRepository(app.filesDir)
 
-    // Resume positions: SQLite is the authority (PositionStore,
-    // docs/DECISIONS.md (m)). playback-state.json keeps only session
-    // state; its legacy positions (and library.json's copy) are
-    // migrated into SQLite on first run, max-merged, JSON untouched.
+    // SQLite is the position authority (docs/DECISIONS.md (m)); JSON keeps session state only.
     private val positionStore = PositionStore(app)
 
     private val _data = MutableStateFlow(
@@ -102,12 +94,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _queue = MutableStateFlow<List<Track>>(emptyList())
     val queue: StateFlow<List<Track>> = _queue.asStateFlow()
 
-    /**
-     * The track the user most recently chose to play (or the restored
-     * last-session track), set synchronously on tap — before the player
-     * confirms. Now Playing renders this while the service is still
-     * binding, instead of a blank screen (device report 2026-12-02).
-     */
+    /** Set synchronously on tap so Now Playing renders before the service binds. */
     private val _selectedTrack = MutableStateFlow<Track?>(null)
     val selectedTrack: StateFlow<Track?> = _selectedTrack.asStateFlow()
 
@@ -145,20 +132,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastPositionSaveAt = 0L
     private var lastAutoScanAt = 0L
 
-    /**
-     * Whether the UI is in the foreground (MainActivity onStart /
-     * onStop). Drives the snapshot loop cadence: fast ticks only
-     * while someone is looking at the screen (DECISIONS (u)).
-     */
+    /** Drives snapshot cadence: fast ticks only in foreground (DECISIONS (u)). */
     @Volatile private var uiForeground = true
 
     fun setUiForeground(foreground: Boolean) {
         uiForeground = foreground
     }
 
-    // Resume guard (Flutter _resumePositionGuard, v1.0.2): after a
-    // seek/restore the player briefly reports positions below the
-    // target; those reports must not overwrite the saved position.
+    // Resume guard: post-seek reports below target must not overwrite the saved position.
     @Volatile private var guardTrackId: String? = null
     @Volatile private var guardPositionMs: Long = 0L
 
@@ -169,12 +150,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * MediaStore change → auto-scan after a short debounce. This path
-     * bypasses the resume throttle on purpose: a file copied in just
-     * before launch is indexed seconds later, and a throttled skip
-     * would leave it invisible until the next resume.
-     */
+    /** MediaStore change → debounced auto-scan; bypasses resume throttle on purpose. */
     private val observerHandler = Handler(Looper.getMainLooper())
     private val observerScan = Runnable { autoScan(force = true) }
     private val mediaObserver = object : ContentObserver(observerHandler) {
@@ -184,19 +160,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * (Re)connect the MediaController that brings the playback service
-     * up. Called at init and again on play when the player is missing,
-     * so a failed first bind never leaves taps doing nothing.
-     */
+    /** (Re)connect MediaController; retried on play so a failed bind never dead-ends taps. */
     private fun ensureController() {
         if (PlaybackStore.player != null || controllerFuture != null) return
         try {
             val app = getApplication<Application>()
-            // Canonical Media3 pattern: also *start* the service (not
-            // just bind via the controller) so it lives in the started
-            // state and MediaNotificationManager can promote it to
-            // foreground with the media notification.
+            // Also start the service so MediaNotificationManager can promote it to foreground.
             try {
                 app.startService(android.content.Intent(app, PulsePlaybackService::class.java))
             } catch (t: Throwable) {
@@ -248,8 +217,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return ContextCompat.checkSelfPermission(app, permission) == PackageManager.PERMISSION_GRANTED
     }
 
-    // Startup hardening (1.0.0): background work in init must degrade,
-    // never crash the process on launch (a pre-release device launch crash).
+    // Background init work must degrade, never crash launch.
     private val startupExceptionHandler = CoroutineExceptionHandler { _, t ->
         android.util.Log.e("PulseAppViewModel", "background startup work failed", t)
     }
@@ -263,8 +231,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _data.value.settings.skipForwardSeconds,
                 _data.value.settings.skipBackwardSeconds,
             )
-            // Notification heart button routes through the same toggle
-            // as the UI so state, persistence and icons stay in sync.
+            // Notification heart routes through the same toggle as the UI.
             PlaybackStore.onToggleFavoriteRequest = { id -> toggleFavorite(id) }
             PlaybackStore.favoriteStateProvider = { id ->
                 _data.value.tracks.find { it.id == id }?.favorite == true
@@ -276,13 +243,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             android.util.Log.e("PulseAppViewModel", "playback prefs init failed", t)
         }
 
-        // Connect a MediaController: the canonical way to bring the
-        // MediaSessionService up. Transport itself goes through
-        // PlaybackStore directly (same process).
+        // Transport goes through PlaybackStore directly (same process).
         ensureController()
 
-        // Auto-scan (docs/DECISIONS.md (g)): watch MediaStore so files
-        // added while the app is alive appear without any user action.
+        // Auto-scan: docs/DECISIONS.md (g).
         try {
             app.contentResolver.registerContentObserver(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -293,17 +257,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             android.util.Log.e("PulseAppViewModel", "MediaStore observer registration failed", t)
         }
 
-        // Player events (play/pause, track change, seek) also persist
-        // the session immediately (event-driven save, docs/DECISIONS.md
-        // (f)); the 5s throttle in persistPlaybackProgress still caps
-        // the write rate.
+        // Event-driven save: docs/DECISIONS.md (f).
         PlaybackStore.onStateChanged = {
             refreshSnapshot()
             persistPlaybackProgress()
         }
 
-        // Restore the last session as a paused queue. Hardened: a bad
-        // persisted queue degrades to an empty queue, never a crash.
+        // Bad persisted queue degrades to empty, never a crash.
         try {
             val d = _data.value
             if (d.lastQueueIds.isNotEmpty()) {
@@ -337,11 +297,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (t: Throwable) {
                     android.util.Log.e("PulseAppViewModel", "snapshot loop tick failed", t)
                 }
-                // Background (screen off, audiobook playing): nobody
-                // sees the UI, so don't wake the CPU twice a second
-                // for it (DECISIONS (u)). Position saving continues
-                // on this slow tick plus the event-driven force saves
-                // (pause / seek / track change / onStop flush).
+                // Background: slow tick only (DECISIONS (u)).
                 delay(
                     when {
                         !uiForeground -> BACKGROUND_TICK_MS
@@ -352,7 +308,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        // Drop update APKs from older versions (installed or abandoned).
+        // Drop stale update APKs.
         viewModelScope.launch(Dispatchers.IO) {
             Updater.cleanupOldUpdates(getApplication(), keepVersion = null)
         }
@@ -362,7 +318,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        // Last chance to persist progress before the process goes away.
+        // Final progress flush.
         try { persistPlaybackProgress(force = true, sync = true) } catch (t: Throwable) {
             android.util.Log.e("PulseAppViewModel", "final progress flush failed", t)
         }
@@ -386,7 +342,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshSnapshot() {
         val snap = PlaybackStore.snapshot()
         _snapshot.value = snap
-        // The timed sleep timer fired natively: clear the local mirror.
+        // Sleep timer fired natively: clear local mirror.
         if (_sleepDeadline.value > 0L && PlaybackStore.sleepDeadlineMs <= 0L &&
             System.currentTimeMillis() >= _sleepDeadline.value - 500L
         ) {
@@ -395,18 +351,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Persist the playback session to the small playback-state file
-     * (never the whole library document). Called from the 500ms
-     * snapshot loop and from player events; throttled to one write
-     * per 5s, so the worst-case loss window after a process kill is
-     * ~5s of progress (docs/DECISIONS.md (f)).
-     */
-    /**
-     * Persist progress. [force] bypasses the 5s throttle (pause, track
-     * change, seek, background, teardown); [sync] writes on the caller
-     * thread so teardown cannot lose the write. Unbound (pending)
-     * snapshots and guard-blocked reports never overwrite a saved
-     * position — that was the 1.0.1 resume-wipe bug.
+     * Persist progress (docs/DECISIONS.md (f)). [force] bypasses the 5s throttle;
+     * [sync] writes on the caller thread for teardown. Unbound snapshots and
+     * guard-blocked reports must never overwrite a saved position.
      */
     private fun persistPlaybackProgress(force: Boolean = false, sync: Boolean = false) {
         val snap = _snapshot.value
@@ -427,18 +374,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _data.value.positions + (snap.currentId to snap.positionMs)
         }
         val savedPosition = if (clear) 0L else snap.positionMs
-        // Keep the in-memory library copy in sync (session restore and
-        // the next library save read from it) without scheduling a
-        // full library.json write.
+        // Sync in-memory copy without scheduling a full library.json write.
         _data.value = _data.value.copy(
             positions = newPositions,
             lastQueueIds = queueIds,
             lastCurrentId = snap.currentId,
             lastPositionMs = savedPosition,
         )
-        // Session only in JSON; positions go to SQLite (single-row
-        // upsert, or DELETE when near-end). The JSON positions field
-        // is written empty so the two stores can never disagree.
+        // JSON positions written empty so JSON/SQLite can never disagree.
         val state = PlaybackStateData(
             positions = emptyMap(),
             lastQueueIds = queueIds,
@@ -497,15 +440,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /* ------------------------------ playback ------------------------------ */
+    // playback
 
     private fun Track.toQueueItem() = QueueItemData(
         id = id, uri = playableUri, title = displayTitle, artist = artist, album = album, durationMs = durationMs,
     )
 
     fun playTrack(track: Track, queueTracks: List<Track>) {
-        // The snapshot still points at the outgoing track here; save
-        // its final position before the queue switches (v1.0.2).
+        // Snapshot still points at outgoing track; save it before switching.
         if (_snapshot.value.currentId.isNotBlank() && _snapshot.value.currentId != track.id) {
             persistOutgoingPosition()
         }
@@ -515,8 +457,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _selectedTrack.value = track
         ensureController()
         val ids = list.map { it.id }
-        // Tapping the song that is already loaded just keeps playing.
-        // Seeking it back to 0 was restarting the track on every tap.
+        // Already-loaded track: keep playing; never seek to 0 on tap.
         if (track.id == _snapshot.value.currentId && PlaybackStore.queueReadyForSeek(ids)) {
             if (!_snapshot.value.playing) {
                 _snapshot.value = _snapshot.value.copy(playing = true)
@@ -531,9 +472,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         armResumeGuard(track.id, start)
         android.util.Log.i("PulseAppViewModel", "playTrack id=" + track.id + " resumeStart=" + start)
-        // Rebuilding the same playlist makes ExoPlayer keep the current item,
-        // so a tap on another row never switches. Seek when the queue is
-        // already loaded; rebuild only when the list itself changed.
+        // Rebuilding same playlist keeps current item; seek instead, rebuild only if list changed.
         if (PlaybackStore.queueReadyForSeek(ids)) {
             PlaybackStore.seekToIndex(idx, start, autoplay = true)
         } else {
@@ -543,7 +482,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.setSpeed(_speed.value)
     }
 
-    /** Flutter rule: a saved position is used as-is; only near-end restarts. */
+    /** Saved position used as-is; only near-end restarts. */
     private fun resumePositionMs(track: Track): Long = ResumeLogic.resolveResume(
         savedMs = _data.value.positions[track.id],
         durationMs = track.durationMs,
@@ -561,7 +500,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _snapshot.value = _snapshot.value.copy(playing = !playing)
         if (playing) {
             PlaybackStore.pause()
-            // Pause must survive a process kill: save now, unthrottled.
+            // Pause must survive process kill: save now.
             refreshSnapshot()
             persistPlaybackProgress(force = true)
         } else {
@@ -581,8 +520,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val id = _snapshot.value.currentId
         if (id.isNotBlank()) armResumeGuard(id, ms)
         PlaybackStore.seekTo(ms)
-        // The seek target is the position to remember even if the
-        // process dies before the next throttled save.
+        // Seek target must be remembered even if process dies before next save.
         viewModelScope.launch {
             delay(350L)
             refreshSnapshot()
@@ -641,7 +579,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.syncQueue(next.map { it.toQueueItem() })
     }
 
-    /* ------------------------------ sleep timer ------------------------------ */
+    // sleep timer
 
     fun startSleepTimed(ms: Long) {
         val s = _data.value.settings
@@ -669,7 +607,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.setVolume(_volume.value)
     }
 
-    /* ------------------------------ library ------------------------------ */
+    // library
 
     fun updateSettings(transform: (Settings) -> Settings) {
         updateData { d -> d.copy(settings = transform(d.settings)) }
@@ -681,9 +619,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateData { d ->
             d.copy(tracks = dev.pulse.kmp.data.Favorites.toggle(d.tracks, trackId))
         }
-        // Keep the notification heart icon in step.
         PlaybackStore.onFavoriteStateChanged?.invoke()
-        // Keep the queued copy's flag in step for the player's heart.
         _queue.value = _queue.value.map { tr ->
             _data.value.tracks.find { it.id == tr.id } ?: tr
         }
@@ -767,16 +703,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateData { d -> d.copy(settings = Settings(locale = d.settings.locale)) }
     }
 
-    /* ------------------------------ scanning ------------------------------ */
+    // scanning
 
-    /**
-     * Auto-scan (docs/DECISIONS.md (g)): one indexed MediaStore query
-     * for every music file on the device — no folder picking, no
-     * all-files access. Triggered on launch/resume (MainActivity),
-     * right after the permission grant, and by the MediaStore
-     * ContentObserver. Throttled so observer bursts don't rescan in a
-     * loop; [force] is the manual Rescan button.
-     */
+    /** Auto-scan (docs/DECISIONS.md (g)): single MediaStore query, throttled; [force] bypasses. */
     fun autoScan(force: Boolean = false) {
         if (_scanState.value is ScanState.Scanning) return
         if (!hasAudioPermission()) return
@@ -789,24 +718,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val ctx = getApplication<Application>()
                 val merged = withContext(Dispatchers.IO) {
                     val now = System.currentTimeMillis()
-                    // Hint the system indexer about the usual music
-                    // locations so freshly copied files show up sooner.
+                    // Hint indexer so fresh files appear sooner.
                     Scanner.kickMediaScan(
                         ctx,
                         listOf("/storage/emulated/0/Music", "/storage/emulated/0/Download"),
                     )
                     val found = Scanner.queryAllMediaStore(ctx, now)
-                    // An empty result with a non-empty library means the
-                    // query failed (permission revoked mid-flight, provider
-                    // hiccup) — never wipe the library on a failed scan.
+                    // Empty result + non-empty library = failed query; never wipe library.
                     if (found.isEmpty() && _data.value.tracks.isNotEmpty()) return@withContext null
                     ScanMerge.merge(
                         existingTracks = _data.value.tracks,
                         existingPlaylists = _data.value.playlists,
                         found = found,
-                        // Full-device scan: every absolute path is "under"
-                        // the root, so files MediaStore no longer reports
-                        // are pruned from the library.
+                        // Full-device scan: prune files MediaStore no longer reports.
                         successfulFolders = listOf("/"),
                         now = now,
                     )
@@ -851,15 +775,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return missing.size
     }
 
-    /* ------------------------------ file deletion ------------------------------ */
+    // file deletion
 
-    /**
-     * Delete the actual audio file. On Android 11+ most files need the
-     * system's consent dialog (MediaStore delete request); the UI
-     * launches [deleteConsent] and reports back via
-     * [onDeleteConsentResult]. Older systems / app-owned files delete
-     * directly.
-     */
+    /** Android 11+ needs MediaStore consent via [deleteConsent]; older/app-owned delete directly. */
     fun requestDeleteFile(track: Track) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
@@ -920,19 +838,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /* ------------------------------ in-app update ------------------------------ */
+    // in-app update
 
     /** Check now and, when a newer APK exists, download it inside the app. */
     fun checkForUpdateNow() = beginUpdate(interactive = true)
 
-    /**
-     * In-app update check. Startup checks are throttled to once per
-     * 24h; a manual check always runs. When a newer release exists
-     * the app PROMPTS first (version + notes) and only downloads
-     * after the user taps update — nothing downloads silently, and
-     * nothing ever opens a browser. The final install confirmation
-     * is Android's own system dialog (sideloading cannot be silent).
-     */
+    /** Startup checks throttled 24h; prompts before downloading, never silent/browser. */
     private fun beginUpdate(interactive: Boolean) {
         if (_updateState.value is UpdateState.Downloading) return
         if (!interactive) {
@@ -1014,7 +925,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _updateState.value = UpdateState.Idle
     }
 
-    /* ------------------------------ update hint ------------------------------ */
+    // update hint
 
     fun dismissUpdateHint() {
         val v = _updateHint.value ?: return
@@ -1026,10 +937,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         /** Auto-scan throttle: resume bursts rescan at most this often. */
         const val AUTO_SCAN_THROTTLE_MS = 20_000L
 
-        // Background snapshot-loop cadence (DECISIONS (u)): slow
-        // enough to stop wasting wakeups on an unseen UI, fast
-        // enough that a hard process kill loses at most ~10s of
-        // progress (event-driven force saves cover the rest).
+        // Background cadence (DECISIONS (u)).
         const val BACKGROUND_TICK_MS = 10_000L
 
         /** MediaStore observer debounce before the forced rescan. */

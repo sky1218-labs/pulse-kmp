@@ -80,8 +80,6 @@ fun HomeScreen(
 
     val visible = remember(data.tracks, query, favOnly, sortKey, sortDir) {
         val base = if (favOnly) data.tracks.filter { it.favorite } else data.tracks
-        // Strict search (v1.0.5): every keyword must literally occur
-        // in title/artist/album/file name — no unrelated results.
         val filtered = dev.pulse.kmp.data.TrackSearch.filter(base, query)
         SortTracks.sort(filtered, sortKey, sortDir)
     }
@@ -92,7 +90,6 @@ fun HomeScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        // Header
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -102,9 +99,6 @@ fun HomeScreen(
                 Text(vm.t("exploreYourMusic"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { haptics.tap(); goSettings() }) { Icon(Icons.Filled.Settings, contentDescription = vm.t("settings")) }
-            // Overflow as a compact dropdown anchored to the button
-            // (v1.0.5) — replaces the one-item AlertDialog with its
-            // big empty body. Items are existing features only.
             Box {
                 IconButton(onClick = { haptics.tap(); showHomeMenu = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = "menu") }
                 DropdownMenu(
@@ -131,7 +125,6 @@ fun HomeScreen(
             }
         }
 
-        // Update hint bar
         if (updateHint != null) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
@@ -151,7 +144,6 @@ fun HomeScreen(
             }
         }
 
-        // Actions
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = { haptics.tap(); goScanner() }, modifier = Modifier.weight(1f)) { Text(vm.t("scanMusic")) }
             OutlinedButton(onClick = { haptics.tap(); goPlaylists() }, modifier = Modifier.weight(1f)) { Text(vm.t("playlist")) }
@@ -159,7 +151,6 @@ fun HomeScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Search (shared PulseTextField style, v1.0.2)
         PulseTextField(
             value = query,
             onValueChange = { query = it },
@@ -169,7 +160,6 @@ fun HomeScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
 
-        // Recently added rail
         if (query.isBlank() && !favOnly && recent.isNotEmpty()) {
             Text(
                 vm.t("recentlyAdded"),
@@ -199,7 +189,6 @@ fun HomeScreen(
             }
         }
 
-        // List head: count + favourites filter + sort
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -265,8 +254,6 @@ fun HomeScreen(
             }
         }
     }
-
-    // ---- dialogs ----
 
     if (showSort) {
         PulseSortDialog(

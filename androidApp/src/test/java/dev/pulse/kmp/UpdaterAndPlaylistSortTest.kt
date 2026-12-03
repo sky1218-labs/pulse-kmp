@@ -53,7 +53,6 @@ class UpdaterAndPlaylistSortTest {
         assertEquals("1.0.0", parsed?.first)
         assertEquals(2, parsed?.second?.size)
         assertEquals(13744542L, parsed?.second?.first()?.sizeBytes)
-        // End to end: the parsed payload selects the arm64 APK.
         assertEquals(
             "pulse-android-arm64-v8a.apk",
             Updater.selectAsset(parsed!!.second)?.name,
@@ -76,8 +75,6 @@ class UpdaterAndPlaylistSortTest {
 
     @Test
     fun versionCompareEdges() {
-        // Equal versions (the single-release case after cleanup) are
-        // NOT an update; patch bumps are; v-prefixes are ignored.
         assertEquals(0, VersionCompare.compare("1.0.2", "1.0.2"))
         assertEquals(0, VersionCompare.compare("v1.0.2", "1.0.2"))
         assertTrue(VersionCompare.compare("1.0.2", "1.0.1") > 0)
@@ -88,8 +85,6 @@ class UpdaterAndPlaylistSortTest {
 
     @Test
     fun hintVersionSingleReleaseNoFalseUpdate() {
-        // After release cleanup only the latest release exists; when it
-        // equals the installed version there must be no hint.
         assertNull(UpdateChecker.hintVersion(UpdateChecker.CURRENT_VERSION, null))
         assertNull(UpdateChecker.hintVersion(null, null))
         assertNull(UpdateChecker.hintVersion("0.0.1", null))

@@ -17,7 +17,6 @@ class ResumeLogicTest {
 
     @Test
     fun unboundSnapshotMayNotPersist() {
-        // The 1.0.1 wipe: pending placeholder (player not bound) saved 0.
         assertFalse(ResumeLogic.mayPersist(playerBound = false, currentId = "t1"))
         assertFalse(ResumeLogic.mayPersist(playerBound = true, currentId = ""))
         assertTrue(ResumeLogic.mayPersist(playerBound = true, currentId = "t1"))
@@ -25,7 +24,6 @@ class ResumeLogicTest {
 
     @Test
     fun guardBlocksEarlyZeroReportsUntilPastTarget() {
-        // Seek/restore to 30s: reports of 0 / 29s are blocked, 31s+ passes.
         assertTrue(ResumeLogic.guardBlocksSave("t1", 30_000, "t1", 0, ended = false))
         assertTrue(ResumeLogic.guardBlocksSave("t1", 30_000, "t1", 29_500, ended = false))
         assertFalse(ResumeLogic.guardBlocksSave("t1", 30_000, "t1", 30_500, ended = false))
@@ -37,12 +35,9 @@ class ResumeLogicTest {
 
     @Test
     fun resumeUsesSavedPositionWithoutThresholds() {
-        // Short tracks and early positions resume (Flutter rule).
         assertEquals(3_000L, ResumeLogic.resolveResume(3_000, 8_000, resumeEnabled = true))
         assertEquals(2_000L, ResumeLogic.resolveResume(2_000, 180_000, resumeEnabled = true))
-        // Unknown duration (0) still resumes; the player clamps.
         assertEquals(45_000L, ResumeLogic.resolveResume(45_000, 0, resumeEnabled = true))
-        // Near-end / finished restarts; disabled or missing starts at 0.
         assertEquals(0L, ResumeLogic.resolveResume(179_500, 180_000, resumeEnabled = true))
         assertEquals(0L, ResumeLogic.resolveResume(null, 180_000, resumeEnabled = true))
         assertEquals(0L, ResumeLogic.resolveResume(45_000, 180_000, resumeEnabled = false))
@@ -59,12 +54,10 @@ class ResumeLogicTest {
 
     @Test
     fun oldPlaybackStateWithoutSchemaVersionDecodes() {
-        // 1.0.1 files have no schemaVersion field (migration test).
         val legacy = """{"positions":{"t1":12345},"lastQueueIds":["t1"],"lastCurrentId":"t1","lastPositionMs":12345}"""
         val decoded = json.decodeFromString(PlaybackStateData.serializer(), legacy)
         assertEquals(1, decoded.schemaVersion)
         assertEquals(12_345L, decoded.positions["t1"])
-        // Round-trip keeps the new field (additive-only).
         val again = json.decodeFromString(
             PlaybackStateData.serializer(),
             json.encodeToString(PlaybackStateData.serializer(), decoded),

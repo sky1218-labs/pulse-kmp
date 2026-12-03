@@ -1,34 +1,15 @@
 package dev.pulse.kmp.data
 
-/**
- * Resume-position rules, mirroring the Flutter original (v1.0.2 fix).
- *
- * The 1.0.1 bug: while the playback service was still binding,
- * `PlaybackStore.snapshot()` reported the pending queue item with
- * position 0, and the ViewModel unconditionally persisted that 0 over
- * the saved resume position. The Flutter original guarded this with
- * `_resumePositionGuard`; these pure functions are the KMP equivalent
- * and are unit-tested in commonTest.
- */
+/** Resume-position rules. Unbound/pending snapshots must never overwrite a saved position. */
 object ResumeLogic {
 
-    /** Remaining time at/below which a track counts as finished. */
     const val NEAR_END_MS: Long = 1_000L
 
-    /**
-     * Whether a snapshot may be persisted at all. A snapshot taken
-     * before the player is bound (pending queue placeholder) must
-     * never overwrite a saved position.
-     */
+    /** A pre-bind snapshot (pending placeholder) must never overwrite a saved position. */
     fun mayPersist(playerBound: Boolean, currentId: String): Boolean =
         playerBound && currentId.isNotBlank()
 
-    /**
-     * Resume guard: after a seek/restore to [guardPositionMs] for
-     * [guardTrackId], the player briefly reports positions below the
-     * target (0 while buffering). Those reports must not be saved
-     * until playback passes the target (+1s of slack, as in Flutter).
-     */
+    /** After seek/restore the player briefly reports below-target positions; don't save until past target (+1s slack). */
     fun guardBlocksSave(
         guardTrackId: String?,
         guardPositionMs: Long,
@@ -42,17 +23,10 @@ object ResumeLogic {
             snapshotPositionMs < guardPositionMs
     }
 
-    /** True once playback has moved past the guard target (+1s slack). */
     fun guardSatisfied(guardPositionMs: Long, snapshotPositionMs: Long): Boolean =
         snapshotPositionMs >= guardPositionMs + 1_000L
 
-    /**
-     * Flutter rule: a saved position is used as-is (no 5s/10s
-     * thresholds). Only a position within [NEAR_END_MS] of a known
-     * duration counts as finished and restarts from 0. Unknown
-     * duration (0, e.g. MediaStore without a duration) still resumes;
-     * the player clamps against its real duration.
-     */
+    /** Saved position used as-is; only within [NEAR_END_MS] of a known duration counts as finished. Unknown duration still resumes. */
     fun resolveResume(savedMs: Long?, durationMs: Long, resumeEnabled: Boolean): Long {
         if (!resumeEnabled) return 0L
         val saved = savedMs ?: return 0L
@@ -61,22 +35,13 @@ object ResumeLogic {
         return saved
     }
 
-    /**
-     * Save-side near-end rule: when the remaining time is within
-     * [NEAR_END_MS] (or the track ended), the saved position is
-     * cleared instead of stored, so the next tap starts from 0.
-     */
+    /** Near-end/ended: clear instead of storing, so the next tap starts from 0. */
     fun shouldClearOnSave(positionMs: Long, durationMs: Long, ended: Boolean): Boolean {
         if (ended) return true
         return durationMs > 0L && durationMs - positionMs <= NEAR_END_MS
     }
 
-    /**
-     * JSON→SQLite migration merge: per track keep the larger saved
-     * position (the further-along one). playback-state.json is the
-     * primary source, library.json the fallback; taking the max
-     * means neither copy can rewind the other.
-     */
+    /** Migration merge: per track keep the larger position so neither copy rewinds the other. */
     fun mergePositions(primary: Map<String, Long>, fallback: Map<String, Long>): Map<String, Long> {
         val merged = fallback.toMutableMap()
         for ((id, pos) in primary) {
@@ -86,13 +51,7 @@ object ResumeLogic {
         return merged.filterValues { it > 0L }
     }
 
-    /**
-     * Pure playlist-removal / library-removal sync used by the shared
-     * track menu: removing a track from a playlist only drops the id
-     * (the file and library entry stay); removing from the library
-     * drops the track, every playlist reference and its saved
-     * position. Kept pure so the sync rules are unit-tested.
-     */
+    /** Playlist removal drops only the id; library removal drops track + references + saved position. */
     fun removeFromPlaylist(data: LibraryData, playlistId: String, trackId: String): LibraryData =
         data.copy(
             playlists = data.playlists.map { p ->

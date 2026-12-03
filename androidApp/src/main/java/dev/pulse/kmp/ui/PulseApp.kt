@@ -84,16 +84,9 @@ sealed interface Screen {
     data object Settings : Screen
 }
 
-/** Screen transition: 280ms, ease-out (tokens.css --motion-medium). */
 private fun <T> screenTween() = tween<T>(PulseTokens.MotionMediumMs, easing = PulseTokens.EaseOut)
 
-/**
- * App shell: one screen at a time + the MiniPlayer floating pill above
- * the bottom. The pill is the ONLY glass surface in the app (Haze
- * backdrop blur over the scrolling content, translucent fill + specular
- * top edge, radius 20). Lists add [PulseTokens.MiniPlayerClearance]
- * bottom padding so content scrolls under it without being hidden.
- */
+/** App shell + MiniPlayer pill (the only glass surface). Lists need [PulseTokens.MiniPlayerClearance] bottom padding. */
 @Composable
 fun PulseApp(
     vm: AppViewModel,
@@ -106,10 +99,7 @@ fun PulseApp(
     val screen = backStack.last()
     val stateHolder = rememberSaveableStateHolder()
     val hazeState = rememberHazeState()
-    // While a screen transition runs, the MiniPlayer backdrop blur is
-    // suspended: Haze re-renders its RenderEffect over the sliding
-    // content every frame, which was a visible jank source on page
-    // switches (docs/DECISIONS.md (j)). The glass fill stays.
+    // Suspend MiniPlayer blur during transitions — Haze re-render janks slides (docs/DECISIONS.md (j)).
     var transitioning by remember { mutableStateOf(false) }
     LaunchedEffect(screen) {
         transitioning = true
@@ -131,8 +121,7 @@ fun PulseApp(
     BackHandler(enabled = backStack.size > 1) { pop() }
 
     val appData by vm.data.collectAsStateWithLifecycle()
-    // Flutter original setting: when the app returns to the foreground
-    // while music is playing, jump straight to the player page.
+    // On resume while playing, jump to player (setting-gated).
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         if (appData.settings.navigateToPlayerOnResume &&
             vm.snapshot.value.playing &&
@@ -143,8 +132,7 @@ fun PulseApp(
     }
 
     PulseTheme(darkTheme = appData.settings.darkMode ?: androidx.compose.foundation.isSystemInDarkTheme()) {
-      // Haptics master switch (v1.0.8): one composition local feeds
-      // every rememberPulseHaptics() in the tree.
+      // Haptics master switch: one local feeds all rememberPulseHaptics().
       androidx.compose.runtime.CompositionLocalProvider(
           LocalPulseHapticsEnabled provides appData.settings.hapticsEnabled,
       ) {
@@ -154,19 +142,9 @@ fun PulseApp(
                     targetState = screen,
                     modifier = Modifier.fillMaxSize().hazeSource(hazeState),
                     transitionSpec = {
-                        // Full-screen destinations: no size animation
-                        // (official AnimatedContent guidance — animating
-                        // bounds of full-screen content causes layout
-                        // thrash; NavHost disables it the same way).
-                        // v1.0.2 (device video 2026-12-03): the old spec
-                        // slid the outgoing screen only 1/4 width and
-                        // cross-faded the Player, so both pages rendered
-                        // on top of each other mid-transition. Now every
-                        // screen is opaque (see the background below) and
-                        // slides a FULL width: the incoming page covers
-                        // the outgoing one, nothing shows through, and
-                        // only transform (draw-phase) work runs — no
-                        // layout/composition churn per frame.
+                        // No size animation for full-screen content (layout
+                        // thrash). Every screen is opaque and slides a full
+                        // width so nothing shows through mid-transition.
                         val noSize = SizeTransform(clip = false) { _, _ -> tween(0) }
                         when {
                             targetState == Screen.Player ->
@@ -185,11 +163,8 @@ fun PulseApp(
                     },
                     label = "screen",
                 ) { s ->
-                    // AnimatedContent can measure children with an unbounded
-                    // height. Home and the lists use Column weight, which then
-                    // crashes on the first frame. The opaque background is
-                    // load-bearing: without it the outgoing screen shows
-                    // through the incoming one during the slide (v1.0.2).
+                    // AnimatedContent may measure with unbounded height (Column
+                    // weight would crash); opaque bg stops show-through on slide.
                     Box(Modifier.fillMaxSize().background(pulsePalette.bg)) {
                         stateHolder.SaveableStateProvider(s.stableKey()) {
                             when (s) {
@@ -262,13 +237,7 @@ fun PulseApp(
     }
 }
 
-/**
- * Floating glass pill — height 64, margin 8, radius 20, artwork 48 (r8),
- * 2dp progress line on the bottom edge, specular top border, soft shadow.
- * Backdrop blur via Haze (the only glass surface in the app); the fill
- * uses the glass token so it stays readable if blur is unavailable
- * (old CSS @supports fallback behaviour).
- */
+/** Floating glass pill (Haze blur). Glass-token fill keeps it readable when blur is unavailable. */
 @Composable
 private fun MiniPlayer(
     vm: AppViewModel,
@@ -289,10 +258,7 @@ private fun MiniPlayer(
     }
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(PulseTokens.RadiusMini)
-    // Startup hardening (1.0.0): the backdrop blur uses RenderEffect
-    // (API 31+). Below that, skip Haze entirely and keep the glass-token
-    // fill — same fallback the old CSS @supports rule used — so the
-    // first frame never touches the unverified blur path on old devices.
+    // Blur needs RenderEffect (API 31+); below that skip Haze, keep glass fill.
     val blurModifier = if (blurEnabled && Build.VERSION.SDK_INT >= 31) {
         Modifier.hazeBlur(
             input = HazeInput.Sources(hazeState),
@@ -353,18 +319,13 @@ private fun MiniPlayer(
     }
 }
 
-/**
- * The in-app update flow, driven by the ViewModel's updateState:
- * available -> download (progress) -> system installer. No browser.
- */
+/** In-app update flow: available → download → system installer. */
 @Composable
 private fun UpdateFlowDialog(vm: AppViewModel) {
     val state by vm.updateState.collectAsStateWithLifecycle()
     val haptics = rememberPulseHaptics()
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    // Once downloaded, hand straight to the system installer when the
-    // install permission is already granted.
     androidx.compose.runtime.LaunchedEffect(state) {
         if (state is UpdateState.Downloaded && vm.canInstallUpdates()) {
             vm.updateInstallIntent()?.let { context.startActivity(it) }
@@ -393,10 +354,6 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
                         Text("Pulse v" + st.info.version)
                         val notes = st.info.notes.trim()
                         if (notes.isNotEmpty()) {
-                            // Full release notes, Markdown-rendered and
-                            // scrollable (v1.0.8) — previously a 600-char
-                            // plain-text excerpt that cut the changelog
-                            // off mid-sentence.
                             Column(
                                 Modifier
                                     .padding(top = PulseTokens.Space2)

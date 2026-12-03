@@ -16,15 +16,9 @@ import com.google.common.util.concurrent.SettableFuture
 import java.util.concurrent.Executors
 
 /**
- * BitmapLoader for the media session (v1.0.5): MediaItems carry the
- * audio file's own URI as artworkUri, and this loader extracts the
- * embedded cover picture with [MediaMetadataRetriever] — the same
- * source the in-app artwork uses — so the notification / lock screen
- * shows real cover art instead of the app icon. Anything that is not
- * an audio file with embedded art falls back to Media3's default
- * [DataSourceBitmapLoader]. Decoding is capped at ~512px: notification
- * art never needs full resolution, and huge embedded images must not
- * blow up the service's memory.
+ * BitmapLoader for the media session: extracts embedded cover art via [MediaMetadataRetriever]
+ * (same source as in-app artwork); non-audio URIs fall back to [DataSourceBitmapLoader].
+ * Decoding capped at ~512px so huge embedded images cannot blow up service memory.
  */
 @OptIn(UnstableApi::class)
 class EmbeddedArtworkBitmapLoader(context: Context) : BitmapLoader {
@@ -65,8 +59,6 @@ class EmbeddedArtworkBitmapLoader(context: Context) : BitmapLoader {
             if (bitmap != null) {
                 future.set(bitmap)
             } else {
-                // Not an audio file (or no embedded art): let the
-                // default loader try (real image URIs, http, ...).
                 try {
                     future.set(fallback.loadBitmap(uri).get())
                 } catch (t: Throwable) {

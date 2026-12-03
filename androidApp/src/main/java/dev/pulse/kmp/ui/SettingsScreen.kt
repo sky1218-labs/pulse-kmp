@@ -55,8 +55,6 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             Text(vm.t("settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
 
-        // Section order mirrors the Flutter original settings page:
-        // Appearance / Playback / Skip / Features / Other.
         SectionTitle(vm.t("appearance"))
         val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
         SwitchRow(
@@ -102,7 +100,6 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
-        // Shuffle/repeat moved here from the player page (v1.0.5).
         SwitchRow(
             title = vm.t("shuffle"),
             desc = "",
@@ -197,12 +194,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
         ActionRow(icon = Icons.Filled.Refresh, title = vm.t("scanMusic"), desc = vm.t("autoScanDesc"), onClick = goScanner)
 
         SectionTitle(vm.t("other"))
-        // Notification media controls: without the Android 13+
-        // POST_NOTIFICATIONS grant the shade/lock-screen controls never
-        // appear. Show live status. Tap behavior follows Android
-        // guidance (DECISIONS (t)): while the system dialog can still
-        // be shown, re-request it in place; after a permanent denial,
-        // open the system per-app notification settings instead.
+        // Without POST_NOTIFICATIONS (API 33+) shade/lock-screen controls never appear; tap follows DECISIONS (t).
         val context = androidx.compose.ui.platform.LocalContext.current
         var notificationsGranted by remember { mutableStateOf(areNotificationsGranted(context)) }
         val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -260,7 +252,6 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             Text("Pulse", style = MaterialTheme.typography.titleMedium)
             Text("${vm.t("version")} ${UpdateChecker.CURRENT_VERSION}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        // Bottom clearance for the floating MiniPlayer pill.
         Spacer(Modifier.height(PulseTokens.MiniPlayerClearance))
     }
 
@@ -317,8 +308,7 @@ private fun SettingSlider(
     quantize: (Float) -> Float = { it },
     onCommit: (Float) -> Unit,
 ) {
-    // The label follows the thumb from a local draft; the value commits
-    // once, on release (same rule as the design spec's sliders).
+    // Local draft while dragging; commit once on release.
     var draft by remember(title) { mutableStateOf<Float?>(null) }
     val shown = draft ?: value
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {

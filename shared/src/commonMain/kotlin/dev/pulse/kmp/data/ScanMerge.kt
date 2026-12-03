@@ -1,9 +1,6 @@
 package dev.pulse.kmp.data
 
-/**
- * Pure library merge for a folder rescan. Android file listing stays in
- * [Scanner]; this only decides which tracks and playlist rows survive.
- */
+/** Pure library merge for a rescan: decides which tracks/playlist rows survive. */
 object ScanMerge {
 
     data class Merged(val tracks: List<Track>, val playlists: List<Playlist>)
@@ -68,10 +65,7 @@ object ScanMerge {
         )
     }
 
-    /**
-     * One playlist per parent folder, matched by name. Re-scanning adds
-     * only ids that are not already in that playlist.
-     */
+    /** One playlist per parent folder, matched by name; re-scans add only new ids. */
     fun ensureFolderPlaylists(playlists: List<Playlist>, tracks: List<Track>, now: Long): List<Playlist> {
         val groups = LinkedHashMap<String, MutableList<String>>()
         for (track in tracks) {

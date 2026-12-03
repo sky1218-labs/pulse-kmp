@@ -34,6 +34,12 @@
   workflow now builds each release body from this changelog's
   section for that version, so the notes the app fetches are the
   complete per-version changes. See docs/DECISIONS.md (y).
+- **Comment cleanup**: codebase comments trimmed to the necessary
+  ones (decision rationale, known-pitfall warnings, public API
+  docs); version-marker and restating comments removed
+  (1,268 → 304 comment lines in Kotlin sources). No code changed —
+  verified by comment-stripped comparison against the previous
+  commit, and the full test suite re-run.
 
 ## 1.0.7 — sleep timer countdown display (2026-12-03)
 

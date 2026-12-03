@@ -4,14 +4,9 @@ import java.io.File
 import kotlinx.serialization.json.Json
 
 /**
- * The library is one JSON document (`library.json`): simple,
- * inspectable, writes debounced by the
- * ViewModel. High-frequency playback session state lives in a separate
- * small document (`playback-state.json`) so progress updates never
- * rewrite the whole library (see docs/DECISIONS.md (f)).
- *
- * All writes go to a temp file and are renamed over the target so a
- * crash mid-write cannot corrupt the previous good copy.
+ * Library persistence: `library.json` (debounced) plus separate `playback-state.json`
+ * so progress updates never rewrite the whole library (docs/DECISIONS.md (f)).
+ * Writes go via temp file + rename so a crash mid-write cannot corrupt the good copy.
  */
 class LibraryRepository(private val dir: File) {
 
@@ -24,9 +19,7 @@ class LibraryRepository(private val dir: File) {
             if (!file.exists()) return LibraryData()
             json.decodeFromString(LibraryData.serializer(), file.readText())
         } catch (t: Throwable) {
-            // Isolate the unreadable file instead of silently dropping
-            // the user's library: keep a timestamped backup so the data
-            // can be recovered by hand, then start empty (1.0.0).
+            // Keep a timestamped backup for manual recovery instead of silently dropping the library.
             backupCorrupt(file)
             LibraryData()
         }

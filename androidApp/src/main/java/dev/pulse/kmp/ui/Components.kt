@@ -104,13 +104,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 
-/**
- * Bounded LRU artwork cache (docs/DECISIONS.md (d)): decoded bitmaps
- * are capped at [MAX_ARTWORK_PX] on the long edge and the cache evicts
- * by total bytes, so a large library cannot grow it without bound.
- * Coil was evaluated and not adopted: it has no built-in fetcher for
- * embedded artwork, so the extraction code would remain either way.
- */
+/** Bounded LRU artwork cache (docs/DECISIONS.md (d)): capped by bytes; Coil has no embedded-artwork fetcher, so extraction stays manual. */
 private const val MAX_ARTWORK_PX = 512
 private const val ARTWORK_CACHE_MAX_BYTES = 32 * 1024 * 1024
 
@@ -140,12 +134,10 @@ private class ArtworkLruCache : LinkedHashMap<String, Bitmap?>(64, 0.75f, true) 
 
 private val artworkCache = ArtworkLruCache()
 
-// ConcurrentHashMap cannot hold null values (put NPEs), so "no ambient
-// colour" is tracked in a separate key set instead of a null entry.
+// ConcurrentHashMap rejects nulls, so "no ambient colour" uses a key set.
 private val ambientCache = ConcurrentHashMap<String, Color>()
 private val ambientMisses = ConcurrentHashMap.newKeySet<String>()
 
-/** Decode [bytes] downsampled so the long edge is at most [MAX_ARTWORK_PX]. */
 private fun decodeArtwork(bytes: ByteArray): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -159,12 +151,7 @@ private fun decodeArtwork(bytes: ByteArray): Bitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
 }
 
-/**
- * Embedded artwork bitmap for [uri], cached per uri (memory only).
- * [uri] is the track's playable URI: a MediaStore content URI is read
- * through the ContentResolver (always permitted with READ_MEDIA_AUDIO),
- * a raw file path falls back to the path-based retriever overload.
- */
+/** Embedded artwork for [uri], memory-cached. Content URIs go via ContentResolver; raw paths use the path overload. */
 suspend fun artworkBitmap(context: android.content.Context, uri: String): Bitmap? {
     if (artworkCache.contains(uri)) return artworkCache.get(uri)
     val bitmap = withContext(Dispatchers.IO) {
@@ -188,13 +175,7 @@ suspend fun artworkBitmap(context: android.content.Context, uri: String): Bitmap
     return bitmap
 }
 
-/**
- * Now Playing ambient colour for [path]: average artwork colour run
- * through the shared [dev.pulse.kmp.ui.AmbientColor] darkening
- * (desaturate 30%, darken until white text keeps ≥4.5:1 contrast).
- * Null when there is no artwork or extraction fails — the caller then
- * uses the base elevated→bg gradient, exactly like the design spec.
- */
+/** Ambient colour from artwork via [AmbientColor] darkening (≥4.5:1 vs white). Null = caller uses base gradient. */
 suspend fun artworkAmbientColor(context: android.content.Context, uri: String): Color? {
     ambientCache[uri]?.let { return it }
     if (uri in ambientMisses) return null
@@ -272,11 +253,7 @@ fun formatDuration(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
-/**
- * Press feedback: scale to [pressedScale] (0.94–0.99 per the design
- * spec) with the fast 150ms ease-out. No square ripple box — pair with
- * `indication = null` on the clickable.
- */
+/** Press scale feedback (150ms ease-out). Pair with `indication = null` — no ripple box. */
 @Composable
 fun Modifier.pressScale(
     interactionSource: MutableInteractionSource,
@@ -294,7 +271,6 @@ fun Modifier.pressScale(
     }
 }
 
-/** Three-bar equalizer shown on the currently-playing row. */
 @Composable
 fun EqualizerBars(color: Color, modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "eq")
@@ -323,11 +299,6 @@ fun EqualizerBars(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Song row — 64dp tall, 48dp artwork (r8), no divider. The playing row
- * is accent + semibold with equalizer bars (paused current row keeps
- * accent + semibold without the animation).
- */
 @Composable
 fun TrackRow(
     track: Track,
@@ -376,12 +347,7 @@ fun TrackRow(
     }
 }
 
-/**
- * Scroll-wheel number picker (0..[maxValue]) with a centred selection
- * highlight — the Compose equivalent of the Flutter original's
- * ListWheelScrollView pickers (sleep-timer custom time + precise-seek
- * dialog). LazyColumn + snap fling; the centred item is the value.
- */
+/** Wheel picker (0..[maxValue]); the centred item is the value. */
 @Composable
 fun WheelPicker(
     value: Int,
@@ -401,9 +367,7 @@ fun WheelPicker(
             .distinctUntilChanged()
             .collect { index ->
                 if (index in 0..maxValue) {
-                    // Detent feel as the wheel crosses each number
-                    // (v1.0.8); the initial emission is not a user
-                    // movement, so it stays silent.
+                    // Initial emission is not a user move — stay silent.
                     if (!first) haptics.sliderTick()
                     first = false
                     onValueChange(index)
@@ -452,26 +416,8 @@ fun WheelPicker(
 }
 
 
-/* ------------------------------------------------------------------ */
-/* v1.0.2 shared UI: one slider, one text field, one sort dialog,      */
-/* one track menu — so every screen looks and behaves the same.        */
-/* ------------------------------------------------------------------ */
 
-/**
- * The one slider style for the whole app (volume, speed, settings):
- * since v1.0.4 it shares the seek bar's thin-line visuals exactly
- * (docs/DECISIONS.md (r)) — 3dp track growing to 5dp while dragging,
- * 10dp round thumb growing to 16dp with a translucent halo, palette
- * fill/track colours, 48dp touch height. The M3 default slider's
- * chunky track + tall pill thumb read as one long heavy bar and were
- * rejected on device for every slider, not just the seek bar.
- *
- * Contract unchanged from the M3 version: [onValueChange] fires
- * continuously while touching (callers show a local draft, or apply
- * live for volume), [onValueChangeFinished] once on release
- * (commit-on-release, AGENTS.md); a cancelled gesture resets the
- * visuals without committing, matching M3 Slider behaviour.
- */
+/** App-wide slider sharing the seek bar's thin-line visuals (docs/DECISIONS.md (r)). [onValueChange] is continuous; [onValueChangeFinished] commits once on release (AGENTS.md). */
 @Composable
 fun PulseSlider(
     value: Float,
@@ -491,11 +437,7 @@ fun PulseSlider(
     )
 }
 
-/**
- * Now Playing seek bar (v1.0.3 redesign — docs/DECISIONS.md (q)).
- * Thin wrapper over [PulseThinSlider] so the seek bar and every
- * other slider share one implementation (v1.0.4, (r)).
- */
+/** Seek bar; thin wrapper over [PulseThinSlider] (docs/DECISIONS.md (q), (r)). */
 @Composable
 fun PulseSeekBar(
     value: Float,
@@ -517,24 +459,9 @@ fun PulseSeekBar(
 }
 
 /**
- * The shared thin-line slider core behind [PulseSeekBar] and
- * [PulseSlider] (docs/DECISIONS.md (q) + (r)).
- *
- * Apple Music / Spotify language instead of the chunky M3 default:
- * a thin line at rest (3dp) that grows to 5dp while scrubbing, a
- * small round thumb (10dp → 16dp with a translucent halo while
- * dragging), restrained palette contrast (white on dark / accent on
- * light). The touch area stays [PulseTokens.MinTouchTarget] tall —
- * only the visuals are thin.
- *
- * Built on foundation gestures rather than M3 Slider: the value-based
- * M3 Slider is deprecated in 1.5 and the state-based one's
- * thumb/track signatures drift across versions; foundation
- * `awaitEachGesture` is stable, zero-dependency, and keeps the
- * commit-on-release contract (AGENTS.md) exact: [onValueChange]
- * fires for the local draft while touching, [onValueChangeFinished]
- * once on release. Accessibility is provided via semantics
- * (progress range + setProgress for TalkBack adjustment).
+ * Shared thin-line slider core (docs/DECISIONS.md (q), (r)). Built on foundation
+ * gestures: M3 Slider APIs are deprecated/drifting. Commit-on-release (AGENTS.md);
+ * TalkBack via progress semantics.
  */
 @Composable
 private fun PulseThinSlider(
@@ -547,10 +474,8 @@ private fun PulseThinSlider(
     contentDescription: String? = null,
 ) {
     val palette = pulsePalette
-    // Haptics (v1.0.8): a detent tick when the thumb is grabbed and
-    // one when it is released — never a continuous buzz while
-    // scrubbing. rememberUpdatedState keeps the gesture lambda on
-    // the current instance when the Settings toggle flips.
+    // Tick on grab/release only — never while scrubbing. rememberUpdatedState
+    // keeps the gesture lambda current when the Settings toggle flips.
     val haptics = rememberPulseHaptics()
     val hapticsState = androidx.compose.runtime.rememberUpdatedState(haptics)
     var dragging by remember { mutableStateOf(false) }
@@ -600,8 +525,7 @@ private fun PulseThinSlider(
                 } else {
                     Modifier.pointerInput(valueRange) {
                 fun report(x: Float) {
-                    // Map touch x through the thumb-centre travel range
-                    // so the thumb centre tracks the finger exactly.
+                    // Map x via thumb-centre travel so thumb tracks finger.
                     val thumbPx = PulseTokens.SeekThumbSizeActive.toPx()
                     val usable = (size.width - thumbPx).coerceAtLeast(1f)
                     val f = ((x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
@@ -628,9 +552,7 @@ private fun PulseThinSlider(
                         hapticsState.value.sliderRelease()
                         onValueChangeFinished?.invoke()
                     } finally {
-                        // Reset the drag visuals even if the gesture is
-                        // cancelled by a parent (matches M3 Slider,
-                        // which also skips finished on cancel).
+                        // Reset visuals on cancel too (no commit then).
                         dragging = false
                     }
                 }
@@ -642,7 +564,6 @@ private fun PulseThinSlider(
         val usable = (width - thumbSize).coerceAtLeast(0.dp)
         val thumbLeft = usable * fraction
         val fillWidth = thumbLeft + thumbSize / 2
-        // Inactive track (full width, thin, rounded).
         Box(
             Modifier
                 .align(Alignment.CenterStart)
@@ -651,7 +572,6 @@ private fun PulseThinSlider(
                 .clip(RoundedCornerShape(PulseTokens.RadiusPill))
                 .background(palette.sliderTrack),
         )
-        // Played portion, ending at the thumb centre.
         Box(
             Modifier
                 .align(Alignment.CenterStart)
@@ -660,7 +580,6 @@ private fun PulseThinSlider(
                 .clip(RoundedCornerShape(PulseTokens.RadiusPill))
                 .background(fillColor),
         )
-        // Drag halo (Spotify-style translucent ring around the thumb).
         if (haloAlpha > 0f) {
             Box(
                 Modifier
@@ -671,7 +590,6 @@ private fun PulseThinSlider(
                     .background(fillColor.copy(alpha = haloAlpha)),
             )
         }
-        // Thumb.
         Box(
             Modifier
                 .align(Alignment.CenterStart)
@@ -683,12 +601,7 @@ private fun PulseThinSlider(
     }
 }
 
-/**
- * The one text-input style (Vercel/Geist neutral language): clear
- * label above, filled neutral container, hairline border, accent
- * only on the focused border + cursor. Used for search fields and
- * dialog inputs so the typing area is obvious at a glance.
- */
+/** App-wide text field: label above, neutral fill, accent only on focus border/cursor. */
 @Composable
 fun PulseTextField(
     value: String,
@@ -777,11 +690,7 @@ fun PulseDialogSurface(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/**
- * The one sort dialog (Home / Playlists / PlaylistDetail). Neutral
- * elevated surface, hairline border, selected row = subtle fill +
- * check (accent only on the check/arrow), 48dp touch rows.
- */
+/** Shared sort dialog (Home / Playlists / PlaylistDetail). */
 @Composable
 fun PulseSortDialog(
     vm: AppViewModel,
@@ -848,9 +757,7 @@ fun PulseSortDialog(
                                 .background(if (selected) palette.interactive else Color.Transparent)
                                 .border(
                                     1.dp,
-                                    // Neutral selected state (v1.0.8): the
-                                    // direction toggle reads as a neutral
-                                    // segmented control, not an accent chip.
+                                    // Neutral segmented look, not an accent chip.
                                     if (selected) palette.text else palette.border,
                                     RoundedCornerShape(PulseTokens.Radius2),
                                 )
@@ -910,14 +817,7 @@ fun InfoRow(label: String, value: String) {
     }
 }
 
-/**
- * The one ⋮ track menu, shared by Home, PlaylistDetail and the
- * Player queue (before 1.0.2 the latter two were dead `onMenu={}`).
- * Owns its sub-dialogs (add-to-playlist picker, track info, delete
- * confirmation) so the three call sites cannot drift apart.
- * [playlistId] non-null adds "remove from this playlist" (drops the
- * id only — the file and library entry stay).
- */
+/** Shared ⋮ track menu; owns its sub-dialogs so call sites can't drift. [playlistId] adds remove-from-playlist (id only). */
 @Composable
 fun TrackMenuHost(
     vm: AppViewModel,
@@ -1062,12 +962,7 @@ fun TrackMenuHost(
 }
 
 
-/**
- * The one switch style. The unchecked state must read clearly on a
- * black background (device report 2026-12-03: dark track + dark
- * thumb were invisible): brighter neutral track, light thumb and a
- * visible border. Checked keeps the accent track + white thumb.
- */
+/** App switch. Unchecked state must stay visible on black: bright track, light thumb, visible border. */
 @Composable
 fun PulseSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
     val palette = pulsePalette
@@ -1094,12 +989,7 @@ fun PulseSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifie
     )
 }
 
-/**
- * Speed presets on ONE row, always (device report: 2.0 wrapped to a
- * second line). Compact neutral chips; the row scrolls horizontally
- * on narrow screens instead of wrapping. Custom speeds come from
- * the slider, not from more presets.
- */
+/** Speed presets on one row — scrolls horizontally, never wraps. Custom speeds via slider. */
 @Composable
 fun PulseSpeedChips(
     presets: List<Float>,

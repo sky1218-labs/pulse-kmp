@@ -16,18 +16,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/**
- * Material 3 theme built exclusively from [PulseTokens].
- *
- * The design spec used Inter; on Android we use the platform sans
- * (Roboto) at the same type scale — bundling Inter would add APK weight
- * for no functional gain. Sizes/weights/line-heights are the tokens.css
- * values: 30/22/16/15/13/12, weights 400/500/600/700, line heights
- * 1.2 (tight) / 1.45 (body).
- */
+/** Material 3 theme built exclusively from [PulseTokens]. Platform sans at the tokens.css type scale (no bundled font). */
 val LocalPulsePalette = staticCompositionLocalOf { PulseTokens.DarkPalette }
 
-/** The active Pulse palette (charcoal layers etc.) for components. */
 val pulsePalette: PulseTokens.Palette
     @Composable get() = LocalPulsePalette.current
 
@@ -80,11 +71,11 @@ private fun pulseColorScheme(p: PulseTokens.Palette, dark: Boolean) = if (dark) 
 private val PulseTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
-        fontSize = 30.sp, lineHeight = 36.sp, // 30 × 1.2
+        fontSize = 30.sp, lineHeight = 36.sp,
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
-        fontSize = 22.sp, lineHeight = 26.4.sp, // 22 × 1.2
+        fontSize = 22.sp, lineHeight = 26.4.sp,
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
@@ -104,7 +95,7 @@ private val PulseTypography = Typography(
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
-        fontSize = 15.sp, lineHeight = 21.75.sp, // 15 × 1.45
+        fontSize = 15.sp, lineHeight = 21.75.sp,
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
@@ -112,7 +103,7 @@ private val PulseTypography = Typography(
     ),
     bodySmall = TextStyle(
         fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
-        fontSize = 13.sp, lineHeight = 18.85.sp, // 13 × 1.45
+        fontSize = 13.sp, lineHeight = 18.85.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,

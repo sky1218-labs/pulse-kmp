@@ -1,10 +1,6 @@
 package dev.pulse.kmp.ui
 
-/**
- * Three-locale string table (zh-TW default, en, zh-CN) — parity with
- * the design spec. zh-CN wording for shared keys comes from the design spec
- * zhCN table; keys added by the native app were converted from zh-TW.
- */
+/** Three-locale string table (zh-TW default, en, zh-CN). */
 object Strings {
     private val zhTW = mapOf(
         "appName" to "Pulse",
@@ -339,9 +335,6 @@ object Strings {
         "sortApplied" to "Sort applied",
     )
 
-    // zh-CN: 62 keys carried from the design spec's zhCN table
-    // (placeholders converted to %d/%s); native-only keys converted
-    // from zh-TW. Missing keys fall back to zh-TW in t().
     private val zhCN = mapOf(
         "addFavorite" to "加入最爱",
         "favoritesEmpty" to "还没有收藏",
@@ -513,8 +506,7 @@ object Strings {
         val table = when (locale) { "en" -> en; "zh-CN" -> zhCN; else -> zhTW }
         val raw = table[key] ?: zhTW[key] ?: key
         if (args.isEmpty()) return raw
-        // KMP: java.lang.String.format is not in commonMain. The string
-        // tables only use %d / %s placeholders, substituted in order.
+        // No String.format in commonMain; tables only use %d/%s, substituted in order.
         var result = raw
         for (arg in args) {
             val idx = result.indexOfFirst { it == '%' }

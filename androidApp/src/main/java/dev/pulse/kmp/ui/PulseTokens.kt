@@ -5,19 +5,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * Pulse design tokens — the single source of truth for every visual value.
- *
- * Ported 1:1 from the design spec's `src/styles/tokens.css` (see
- * docs/UI.md). Components and screens consume ONLY these tokens (via
- * [PulseTheme]); raw hex / arbitrary spacing live here and nowhere else.
- *
- * Palette DNA: charcoal layers, Pulse blue accent #0070F3.
- * Never Spotify green (#1DB954). Full rationale + measured WCAG
- * contrast ratios: docs/COLOR_PALETTE.md (v1.0.2).
+ * Pulse design tokens — single source of truth for every visual value (docs/UI.md).
+ * Raw hex / arbitrary spacing live here and nowhere else. Never Spotify green; see docs/COLOR_PALETTE.md.
  */
 object PulseTokens {
 
-    // ---- Spacing — 4pt grid (4/8/12/16/24/32/48) ----
     val Space1 = 4.dp
     val Space2 = 8.dp
     val Space3 = 12.dp
@@ -26,7 +18,6 @@ object PulseTokens {
     val Space6 = 32.dp
     val Space7 = 48.dp
 
-    // ---- Radii — 8 / 12 / 16 / 24 / pill, plus named one-offs ----
     val Radius1 = 8.dp
     val Radius2 = 12.dp
     val Radius3 = 16.dp
@@ -37,7 +28,6 @@ object PulseTokens {
     val RadiusDialog = 20.dp // centred dialogs
     val RadiusSheet = 24.dp // bottom sheets
 
-    // ---- Motion — animate transform / opacity only ----
     const val MotionFastMs = 150
     const val MotionMediumMs = 280
     const val MotionSlowMs = 500
@@ -47,7 +37,6 @@ object PulseTokens {
     val EaseSheet = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
     val EaseInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
 
-    // ---- Accent & status (theme-independent) ----
     val Accent = Color(0xFF0070F3)
     val AccentHover = Color(0xFF3291FF)
     val AccentDark = Color(0xFF0761D1)
@@ -56,7 +45,6 @@ object PulseTokens {
     val ErrorDark = Color(0xFFFF6166)
     val Warning = Color(0xFFF5A623)
 
-    // ---- Component geometry ----
     val TrackRowHeight = 64.dp
     val TrackArtSize = 48.dp
     val TrackArtRadius = Radius1 // 8dp in rows
@@ -69,12 +57,7 @@ object PulseTokens {
     val PlayButtonSize = 72.dp
     val MinTouchTarget = 48.dp
 
-    // ---- Thin slider (Now Playing scrubber v1.0.3; every slider v1.0.4) ----
-    // Apple Music / Spotify language: a thin line at rest that grows
-    // while scrubbing, with a small round thumb (docs/DECISIONS.md
-    // (q) + (r)). Shared by PulseSeekBar and PulseSlider via
-    // PulseThinSlider. The touch area stays MinTouchTarget tall;
-    // only the visuals are thin.
+    // Thin slider (docs/DECISIONS.md (q)+(r)): thin at rest, grows while scrubbing; touch area stays MinTouchTarget tall.
     val SeekTrackHeight = 3.dp
     val SeekTrackHeightActive = 5.dp
     val SeekThumbSize = 10.dp

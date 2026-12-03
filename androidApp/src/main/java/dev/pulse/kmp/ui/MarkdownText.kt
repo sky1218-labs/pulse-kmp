@@ -29,14 +29,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 
-/**
- * Renders the shared [Markdown] block model (GitHub Release notes in
- * the update dialog, v1.0.8 — docs/DECISIONS.md (y)). Headings,
- * paragraphs, bullet/ordered lists, quotes, code blocks and rules
- * get real typography; inline bold/italic/strike/code/links become
- * spans (links are tappable). The full text is always rendered —
- * callers put this in a scrollable container instead of truncating.
- */
+/** Renders the shared [Markdown] block model (docs/DECISIONS.md (y)). Full text always rendered; callers scroll. */
 @Composable
 fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
     val blocks = remember(markdown) { Markdown.parse(markdown) }

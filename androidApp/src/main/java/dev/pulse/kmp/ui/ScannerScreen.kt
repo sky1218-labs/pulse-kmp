@@ -26,13 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/**
- * Library status. Scanning is automatic (docs/DECISIONS.md (g)): the
- * app queries MediaStore on launch, on return to the foreground, and
- * when MediaStore changes — the user never picks folders. This screen
- * only explains that, offers a manual rescan, and is the re-grant
- * entry point when the audio permission was denied.
- */
+/** Library status; scanning is automatic (docs/DECISIONS.md (g)) — manual rescan + permission re-grant entry. */
 @Composable
 fun ScannerScreen(
     vm: AppViewModel,

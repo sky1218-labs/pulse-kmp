@@ -54,34 +54,28 @@ class SharedLogicTest {
 
     @Test
     fun timeSeekParseClampFormat() {
-        // Parse: SS / MM:SS / HH:MM:SS (Flutter TimeParser semantics).
         assertEquals(45_000L, TimeSeek.parse("45"))
         assertEquals(90_000L, TimeSeek.parse("1:30"))
         assertEquals(3_723_000L, TimeSeek.parse("1:02:03"))
         assertEquals(3_723_000L, TimeSeek.parse("01:02:03"))
-        // Invalid: empty, non-numeric, negative, m/s >= 60, too many parts.
         assertEquals(null, TimeSeek.parse(""))
         assertEquals(null, TimeSeek.parse("ab"))
         assertEquals(null, TimeSeek.parse("-5"))
         assertEquals(null, TimeSeek.parse("1:60"))
         assertEquals(null, TimeSeek.parse("1:60:00"))
         assertEquals(null, TimeSeek.parse("1:2:3:4"))
-        // fromHms + toHms round trip.
         assertEquals(3_723_000L, TimeSeek.fromHms(1, 2, 3))
         assertEquals(Triple(1, 2, 3), TimeSeek.toHms(3_723_999L))
-        // Clamp into [0, duration]; unknown duration only floors at 0.
         assertEquals(60_000L, TimeSeek.clamp(90_000L, 60_000L))
         assertEquals(0L, TimeSeek.clamp(-5L, 60_000L))
         assertEquals(90_000L, TimeSeek.clamp(90_000L, 0L))
         assertTrue(TimeSeek.isValid(60_000L, 60_000L))
         assertFalse(TimeSeek.isValid(60_001L, 60_000L))
         assertTrue(TimeSeek.isValid(90_000L, 0L))
-        // Format.
         assertEquals("01:30", TimeSeek.format(90_000L))
         assertEquals("01:02:03", TimeSeek.format(3_723_000L))
         assertEquals("00:00", TimeSeek.format(0L))
-        // Ultra-long audiobooks (40-50h): Long millisecond math must not
-        // overflow or wrap at 24h anywhere in the seek chain.
+        // Ultra-long (40-50h): must not overflow/wrap at 24h.
         val fiftyHoursMs = 180_000_000L
         assertEquals(fiftyHoursMs, TimeSeek.fromHms(50, 0, 0))
         assertEquals(fiftyHoursMs, TimeSeek.parse("50:00:00"))
@@ -98,7 +92,6 @@ class SharedLogicTest {
         assertEquals("/a/b.mp3", MediaPaths.canonicalize("/a/x/../b.mp3"))
         assertTrue(MediaPaths.isUnder("/music/a.mp3", "/music"))
         assertFalse(MediaPaths.isUnder("/musicVideos/a.mp3", "/music"))
-        // Root contains every absolute path (full-device auto-scan scope).
         assertTrue(MediaPaths.isUnder("/storage/emulated/0/Music/a.mp3", "/"))
         assertFalse(MediaPaths.isUnder("relative/a.mp3", "/"))
     }
@@ -151,7 +144,6 @@ class SharedLogicTest {
         val text = json.encodeToString(LibraryData.serializer(), data)
         val back = json.decodeFromString(LibraryData.serializer(), text)
         assertEquals(data, back)
-        // The on-disk document keeps these top-level keys.
         assertTrue(text.contains("\"tracks\""))
         assertTrue(text.contains("\"playlists\""))
         assertTrue(text.contains("\"positions\""))
@@ -159,8 +151,6 @@ class SharedLogicTest {
 
     @Test
     fun libraryDataDecodesFileWithoutSchemaVersion() {
-        // A document without the schemaVersion key decodes with the
-        // default format version.
         val text = """{"tracks":[],"playlists":[],"settings":{},"positions":{"a":7},"lastQueueIds":["a"],"lastCurrentId":"a","lastPositionMs":42}"""
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         val back = json.decodeFromString(LibraryData.serializer(), text)

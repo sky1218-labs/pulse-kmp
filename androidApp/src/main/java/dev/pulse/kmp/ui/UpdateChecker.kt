@@ -3,11 +3,7 @@ package dev.pulse.kmp.ui
 import android.content.Context
 import dev.pulse.kmp.data.VersionCompare
 
-/**
- * The startup update hint: throttled (6 h) check of the latest GitHub
- * release, cached in SharedPreferences, dismissible per version. The
- * actual download/install lives in [Updater] / the ViewModel flow.
- */
+/** Startup update hint: throttled (6h) GitHub release check, cached, dismissible per version. Download/install lives in [Updater]. */
 object UpdateChecker {
 
     val CURRENT_VERSION: String get() = Updater.CURRENT_VERSION

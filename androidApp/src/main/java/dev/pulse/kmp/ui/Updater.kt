@@ -21,16 +21,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-/** One downloadable asset from a GitHub release. */
 data class ReleaseAsset(
     val name: String,
     val url: String,
     val sizeBytes: Long,
-    /** SHA-256 hex from the GitHub API `digest` field, when provided. */
     val sha256: String? = null,
 )
 
-/** A newer release with the APK this device should install. */
 data class ReleaseInfo(val version: String, val asset: ReleaseAsset, val notes: String = "")
 
 sealed interface UpdateLookup {
@@ -39,13 +36,7 @@ sealed interface UpdateLookup {
     data object Failed : UpdateLookup
 }
 
-/**
- * In-app updates: fetch the latest GitHub release, pick the APK built
- * for this device's ABI, download it inside the app, and hand it to the
- * system installer. (Android always shows its own install confirmation
- * for sideloaded updates — no app can skip that without device-owner
- * privileges — but nothing ever opens a browser.)
- */
+/** In-app updates via GitHub releases. Android still shows its own install confirmation; nothing opens a browser. */
 object Updater {
 
     val CURRENT_VERSION: String get() = BuildConfig.VERSION_NAME
@@ -53,11 +44,7 @@ object Updater {
     private val userAgent: String get() = "Pulse/$CURRENT_VERSION (Android)"
     private val json = Json { ignoreUnknownKeys = true }
 
-    /**
-     * Pick the asset this device should install: a release-signed APK
-     * for arm64-v8a first, then armeabi-v7a, then any non-debug APK.
-     * AAB bundles and debug-signed fallbacks never win over a proper APK.
-     */
+    /** Pick the install asset: release APK for preferred ABI first; debug/AAB never win. */
     fun selectAsset(
         assets: List<ReleaseAsset>,
         preferredAbis: List<String> = listOf("arm64-v8a", "armeabi-v7a"),
@@ -82,7 +69,6 @@ object Updater {
     fun resolveRedirect(current: String, location: String): String =
         URL(URL(current), location).toString()
 
-    /** Parse a GitHub release JSON body into (version, assets). Pure. */
     fun parseRelease(body: String): Pair<String, List<ReleaseAsset>>? {
         return try {
             val root = json.parseToJsonElement(body).jsonObject
@@ -103,10 +89,7 @@ object Updater {
         }
     }
 
-    /**
-     * Latest release compared with this build. [UpdateLookup.Failed] is a
-     * network or parse error — it is not "already up to date".
-     */
+    /** [UpdateLookup.Failed] is a network/parse error — not "already up to date". */
     suspend fun lookup(preferredAbis: List<String>): UpdateLookup = withContext(Dispatchers.IO) {
         val body = httpGet(API) ?: return@withContext UpdateLookup.Failed
         val (version, assets) = parseRelease(body) ?: return@withContext UpdateLookup.Failed
@@ -115,14 +98,12 @@ object Updater {
         UpdateLookup.Update(ReleaseInfo(version, asset, parseReleaseNotes(body)))
     }
 
-    /** Release-notes body from a GitHub release JSON payload ("" when absent). */
     fun parseReleaseNotes(body: String): String = try {
         json.parseToJsonElement(body).jsonObject["body"]?.jsonPrimitive?.content ?: ""
     } catch (t: Throwable) {
         ""
     }
 
-    /** SHA-256 of [file] as lowercase hex (download verification). */
     fun sha256Hex(file: File): String? = try {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -138,7 +119,6 @@ object Updater {
         null
     }
 
-    /** Delete cached update APKs except [keepVersion]'s (post-install cleanup). */
     fun cleanupOldUpdates(context: Context, keepVersion: String? = null) {
         try {
             val dir = File(context.cacheDir, "updates")
@@ -150,7 +130,6 @@ object Updater {
         }
     }
 
-    /** The latest version tag regardless of newness (the startup hint). */
     suspend fun fetchLatestVersion(): String? = withContext(Dispatchers.IO) {
         val body = httpGet(API) ?: return@withContext null
         parseRelease(body)?.first
@@ -169,11 +148,7 @@ object Updater {
         }
     }
 
-    /**
-     * GitHub release downloads answer 302 to a CDN host. Android's
-     * HttpURLConnection drops some of those redirects and the body that
-     * comes back is the release HTML page — installing that opens a browser.
-     */
+    /** Follow GitHub's 302s manually: HttpURLConnection can return the release HTML page instead of the APK. */
     private fun openFollowingRedirects(url: String): HttpURLConnection {
         var current = url
         repeat(5) {
@@ -199,7 +174,6 @@ object Updater {
     fun updateFile(context: Context, version: String): File =
         File(File(context.cacheDir, "updates").apply { mkdirs() }, "pulse-$version.apk")
 
-    /** Download the APK into the app cache, reporting 0..100 progress. */
     suspend fun download(context: Context, info: ReleaseInfo, onProgress: (Int) -> Unit): File? =
         withContext(Dispatchers.IO) {
             val target = updateFile(context, info.version)
@@ -227,7 +201,6 @@ object Updater {
                         partial.delete()
                         return@withContext null
                     }
-                    // Verify the published SHA-256 when the release provides one.
                     val expected = info.asset.sha256
                     if (!expected.isNullOrBlank() && sha256Hex(partial) != expected.lowercase()) {
                         partial.delete()

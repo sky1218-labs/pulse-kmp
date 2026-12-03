@@ -37,9 +37,7 @@ fun List<QueueItemData>.toMediaItems(): List<MediaItem> = map { item ->
                 .setTitle(item.title)
                 .setArtist(item.artist)
                 .setAlbumTitle(item.album)
-                // Artwork for the media notification / lock screen: the
-                // audio URI itself; the session's BitmapLoader extracts
-                // the embedded picture from it (v1.0.5).
+                // Artwork URI = audio URI; BitmapLoader extracts embedded picture.
                 .setArtworkUri(android.net.Uri.parse(uri))
                 .build()
         )
@@ -56,25 +54,13 @@ data class PlaybackSnapshot(
     val volume: Float = 1f,
     /** Last player error (code name + message), null when healthy. */
     val error: String? = null,
-    /**
-     * True only when the values came from the real ExoPlayer. False
-     * for the pending-queue placeholder reported while the service
-     * is still binding — such a snapshot must NEVER be persisted
-     * (1.0.1 wiped saved resume positions this way; see ResumeLogic).
-     */
+    /** False = pending placeholder while binding; must NEVER be persisted (see ResumeLogic). */
     val playerBound: Boolean = false,
 )
 
 /**
- * Process-local owner of playback state: the queue, the repeat/shuffle
- * preferences, and the sleep timer. [PulsePlaybackService] owns the real
- * ExoPlayer and registers it here; the UI (same process) calls this
- * object directly — in the native app there is no bridge to cross.
- *
- * The timed sleep deadline is enforced HERE, never on a UI timer:
- * Android can freeze or kill the UI while this service keeps playing.
- * The deadline is persisted (SharedPreferences) and backed by an
- * AlarmManager alarm, so a process restart re-arms it.
+ * Process-local playback state: queue, repeat/shuffle, sleep timer.
+ * Sleep deadline enforced here (persisted + AlarmManager), never on a UI timer.
  */
 object PlaybackStore {
 
@@ -88,11 +74,7 @@ object PlaybackStore {
     var fullQueue: List<QueueItemData> = emptyList()
         private set
 
-    /**
-     * Adopt a queue rebuilt from persisted state (playback resumption
-     * after process death) as the logical queue, without touching the
-     * player — the session framework applies the returned media items.
-     */
+    /** Adopt rebuilt queue as logical queue without touching the player. */
     fun restoreFullQueue(items: List<QueueItemData>) {
         fullQueue = items
     }
@@ -114,12 +96,7 @@ object PlaybackStore {
     var repeatModePref: String = "all"
     var shufflePref: Boolean = false
 
-    /**
-     * The speed the user actually chose. ExoPlayer and the media session
-     * both rewrite [ExoPlayer.playbackParameters] on their own (a track
-     * change, a Bluetooth/system speed command). Anything that is not
-     * this value gets put back.
-     */
+    /** User-chosen speed; player/session rewrites get put back to this. */
     @Volatile
     var desiredSpeed: Float = 1f
         private set
@@ -131,11 +108,7 @@ object PlaybackStore {
     @Volatile
     var onStateChanged: (() -> Unit)? = null
 
-    /**
-     * Last playback error, surfaced to the UI via [PlaybackSnapshot.error].
-     * Playback failures must never be silent: the player page shows this
-     * instead of sitting blank (docs/DECISIONS.md (i)).
-     */
+    /** Surfaced via [PlaybackSnapshot.error]; failures must never be silent (DECISIONS (i)). */
     @Volatile
     var lastError: String? = null
         private set
@@ -158,7 +131,7 @@ object PlaybackStore {
         if (Looper.myLooper() == Looper.getMainLooper()) cb() else mainHandler.post(cb)
     }
 
-    /* ------------------------------ transport ------------------------------ */
+    // transport
 
     fun setQueue(items: List<QueueItemData>, startIndex: Int, startPositionMs: Long, autoplay: Boolean) {
         if (autoplay) sleepHold = false
@@ -191,11 +164,7 @@ object PlaybackStore {
         }
     }
 
-    /**
-     * Same playlist the player already has loaded, so a tap can seek
-     * instead of rebuilding. A collapsed sleep-timer queue does not qualify:
-     * its single item does not line up with the logical queue.
-     */
+    /** True if player already has this playlist loaded (seek instead of rebuild). */
     fun queueReadyForSeek(ids: List<String>): Boolean {
         val p = player ?: return false
         if (collapsed || ids.isEmpty()) return false
@@ -220,11 +189,7 @@ object PlaybackStore {
         }
     }
 
-    /**
-     * Set when the sleep timer has paused playback. External controllers
-     * (notification, Bluetooth) must not start the song again; an in-app
-     * play clears it.
-     */
+    /** Sleep timer paused playback; external controllers must not restart it. */
     @Volatile
     var sleepHold: Boolean = false
         private set
@@ -241,10 +206,7 @@ object PlaybackStore {
 
     fun pause() = withPlayer { it.pause() }
 
-    /**
-     * Repeat-one makes [Player.seekToNext] restart the current item.
-     * Next/previous from the UI always mean the neighbouring queue item.
-     */
+    /** UI next/previous always mean neighbouring item, even under repeat-one. */
     fun next() = stepQueue(+1)
     fun previous() = stepQueue(-1)
 
@@ -315,9 +277,7 @@ object PlaybackStore {
     }
 
     fun applyPendingQueue(p: ExoPlayer) {
-        // Hardened (1.0.0): called directly from service onCreate, so
-        // it must never throw into service creation. A bad restored
-        // queue is dropped, not fatal.
+        // Called from onCreate: must never throw; bad queue is dropped.
         val pending = pendingQueue ?: return
         pendingQueue = null
         try {
@@ -402,7 +362,7 @@ object PlaybackStore {
         withPlayer { p -> p.shuffleModeEnabled = enabled }
     }
 
-    /* ---------------- notification custom commands (v1.0.5) ---------------- */
+    // notification custom commands
 
     /** Skip increments for the notification seek buttons; pushed from settings. */
     @Volatile var skipForwardMs: Long = 30_000L
@@ -415,27 +375,14 @@ object PlaybackStore {
         skipBackwardMs = backwardSeconds * 1000L
     }
 
-    /**
-     * Bridges between the playback service (notification buttons) and
-     * the UI layer, which owns library state. Set by AppViewModel;
-     * null when the process was restarted by the system for playback
-     * resumption without the UI — the fallbacks below then go through
-     * [dev.pulse.kmp.data.LibraryRepository] directly.
-     */
+    /** Service↔UI bridges; null after system restart without UI (fallbacks use LibraryRepository). */
     @Volatile var onToggleFavoriteRequest: ((String) -> Unit)? = null
     @Volatile var favoriteStateProvider: ((String) -> Boolean)? = null
 
     /** Invoked after any favourite change so the service can refresh the heart icon. */
     @Volatile var onFavoriteStateChanged: (() -> Unit)? = null
 
-    /**
-     * Set by the playback service: force Media3 to (re)post the media
-     * notification now. Used when POST_NOTIFICATIONS is granted while
-     * playback is already running — Media3 only re-evaluates the
-     * notification on player events, so without this nudge the shade
-     * controls would stay missing until the next pause/track change
-     * (docs/DECISIONS.md (t)).
-     */
+    /** Force Media3 to repost notification (DECISIONS (t)); needed after mid-playback permission grant. */
     @Volatile var onRefreshNotificationRequest: (() -> Unit)? = null
 
     fun requestNotificationRefresh() {
@@ -475,11 +422,7 @@ object PlaybackStore {
         }
     }
 
-    /**
-     * Sleep timer's end-of-track mode. Enabling collapses the queue around
-     * the current item (repeat off). Disabling restores the repeat
-     * preference and re-applies the full queue, preserving playback.
-     */
+    /** End-of-track mode: enable collapses queue to current item; disable restores full queue. */
     fun setStopAtTrackEndEnabled(enabled: Boolean) {
         stopAtTrackEnd = enabled
         withPlayer { p ->
@@ -496,12 +439,10 @@ object PlaybackStore {
         }
     }
 
-    /* ------------------------------ snapshots ------------------------------ */
+    // snapshots
 
     fun snapshot(): PlaybackSnapshot {
-        // Player not created yet (service still binding): report the
-        // intended queue item instead of a blank snapshot, so the UI
-        // never renders an empty Now Playing for a tapped track.
+        // Service still binding: report intended item, not a blank snapshot.
         val p = player ?: run {
             val pending = pendingQueue
             val item = pending?.items?.getOrNull(pending.startIndex)
@@ -548,11 +489,7 @@ object PlaybackStore {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /**
-     * Sleep-deadline checks run here, not on the main looper. Some phones
-     * freeze the main thread's delayed messages while ExoPlayer's audio
-     * thread keeps going, so a 45-minute callback was delivered hours late.
-     */
+    /** Dedicated thread: main-looper delays can be frozen while audio keeps playing. */
     private val sleepThread = HandlerThread("pulse-sleep").apply { start() }
     private val sleepHandler = Handler(sleepThread.looper)
 
@@ -569,13 +506,7 @@ object PlaybackStore {
         if (Looper.myLooper() == Looper.getMainLooper()) run() else mainHandler.post(run)
     }
 
-    /* ------------------------- sleep timer (timed) -------------------------
-     * Enforced here, in the playback process: the deadline is persisted
-     * (SharedPreferences) and backed by an AlarmManager alarm, so it
-     * fires even if the UI process is frozen or killed. Wall-clock
-     * deadline, monotonic scheduling: the Handler runs on uptime, so
-     * each runnable re-checks the wall clock and re-schedules if it
-     * moved. */
+    // sleep timer (timed): persisted deadline + alarm; runnables re-check wall clock.
 
     private const val PREFS_NAME = "pulse_playback"
     private const val KEY_SLEEP_DEADLINE = "sleep_deadline_ms"
@@ -627,12 +558,7 @@ object PlaybackStore {
         mainHandler.post { scheduleSleepTimer() }
     }
 
-    /**
-     * Called by the service onCreate: re-arm a persisted deadline after a
-     * process restart. A deadline already in the past is dropped, never
-     * fired — playback from before the restart is gone, and pausing a
-     * future session would be a bug.
-     */
+    /** Re-arm persisted deadline; past deadlines are dropped, never fired. */
     fun restoreSleepTimer(context: Context) {
         setAppContext(context)
         try {
@@ -683,14 +609,7 @@ object PlaybackStore {
                 alarm.cancel(pending)
                 return
             }
-            // Backup only: the primary mechanism is the in-service
-            // HandlerThread countdown (scheduleSleepTimer), which runs
-            // as long as playback does (docs/DECISIONS.md (e)). This
-            // alarm re-arms the deadline if the process was killed.
-            // setAlarmClock is exact during Doze but, per the Android 14
-            // exact-alarm change, still requires SCHEDULE_EXACT_ALARM
-            // (or an exemption) and throws SecurityException without
-            // it — hence the try/catch fallback chain below.
+            // Backup only (DECISIONS (e)). setAlarmClock throws without SCHEDULE_EXACT_ALARM; fallback below.
             val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
             val show = if (launch != null) {
                 PendingIntent.getActivity(
@@ -706,9 +625,7 @@ object PlaybackStore {
                 alarm.setAlarmClock(AlarmManager.AlarmClockInfo(deadline, show), pending)
             } catch (t: Throwable) {
                 Log.e(TAG, "setAlarmClock failed, trying exact alarm", t)
-                // Exact alarms need SCHEDULE_EXACT_ALARM on API 31+ when the
-                // user has not granted it; check first and degrade to an
-                // inexact while-idle alarm instead of throwing.
+                // Degrade to inexact alarm instead of throwing.
                 val canExact = Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()
                 when {
                     canExact && Build.VERSION.SDK_INT >= 23 ->
@@ -784,8 +701,7 @@ object PlaybackStore {
         }
         val fire = Runnable { onSleepFireTick() }
         sleepFireRunnable = fire
-        // Short steps so a deferred message still notices a deadline that
-        // has already passed, instead of one 45-minute callback that Doze drops.
+        // Short steps: one long callback can be dropped by Doze.
         sleepHandler.postDelayed(fire, remaining.coerceAtMost(5_000L))
         val fadeMs = sleepFadeSeconds * 1000L
         if (fadeMs > 0L) {

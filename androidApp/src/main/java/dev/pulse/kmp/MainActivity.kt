@@ -32,12 +32,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var permissionLauncher: ActivityResultLauncher<String>
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
 
-    // Guards against double-launching the notification request within
-    // one process (onCreate + audio-result chain + onResume).
+    // Guards against double-launching the notification request within one process.
     private var notificationAskInFlight = false
 
-    // Last seen POST_NOTIFICATIONS state, to detect a grant that
-    // happened in system settings while backgrounded (onResume).
+    // Last seen POST_NOTIFICATIONS state, to detect a grant made in system settings while backgrounded.
     private var lastNotificationGranted = false
 
     private val permissionPrefs
@@ -45,8 +43,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // App theme follows the system (PulseTheme), so system-bar icon
-        // contrast follows it too via the auto style.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
@@ -66,40 +62,25 @@ class MainActivity : ComponentActivity() {
         permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             hasAudioPermission = granted
             permissionPrefs.edit().putBoolean(KEY_AUDIO_ASKED, true).apply()
-            // Granted → scan immediately; the user never has to tap
-            // anything else to get their music (docs/DECISIONS.md (g)).
-            if (granted) vm.autoScan()
-            // Permissions are asked one at a time (DECISIONS (t)):
-            // launching two system dialogs back-to-back in onCreate
-            // can drop the second one, so the notification request
-            // chains off the audio result.
+            if (granted) vm.autoScan() // docs/DECISIONS.md (g)
+            // One dialog at a time (DECISIONS (t)): back-to-back launches can drop the second.
             maybeRequestNotificationPermission()
         }
         notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             notificationAskInFlight = false
-            // The "asked" flag is written HERE, in the result — v1.0.5
-            // wrote it before launching, so a dialog that never
-            // surfaced (suppressed/dismissed) permanently blocked
-            // every future auto-request (DECISIONS (t)).
+            // Write the "asked" flag HERE, in the result — writing it before launch
+            // permanently blocks future auto-requests if the dialog never surfaces (DECISIONS (t)).
             permissionPrefs.edit().putBoolean(KEY_NOTIFICATION_ASKED_V2, true).apply()
             lastNotificationGranted = granted
             if (granted) {
-                // Post the media notification right away if playback
-                // is already running; no app restart needed.
                 dev.pulse.kmp.playback.PlaybackStore.requestNotificationRefresh()
             }
         }
         lastNotificationGranted = isNotificationGranted()
 
-        // First open (or first open after an upgrade with something
-        // still missing): ask for every needed permission right away
-        // with the system dialogs, in sequence — the user must never
-        // have to dig through system settings. Posted to the decor
-        // view so the first frame is up before any dialog appears.
+        // Posted so the first frame is up before any dialog appears.
         window.decorView.post { maybeRequestPermissions() }
 
-        // When the ViewModel produces a MediaStore delete request, hand
-        // it to the system consent dialog.
         lifecycleScope.launch {
             vm.deleteConsent.collectLatest { pending ->
                 if (pending != null) {
@@ -123,13 +104,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Launch-time permission sequence (DECISIONS (t)): audio first,
-     * notification chained off its result. Anything already granted
-     * or permanently denied is skipped — permanently denied
-     * permissions are guided from Settings instead of being
-     * re-popped on every launch.
-     */
+    /** Launch-time permission sequence (DECISIONS (t)): audio first, notification chained off its result. */
     private fun maybeRequestPermissions() {
         val asked = permissionPrefs.getBoolean(KEY_AUDIO_ASKED, false)
         val rationale = androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
@@ -191,27 +166,20 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        // Backgrounding is a force-save point: Android may kill the
-        // process next, and the 5s throttle must not eat the position.
+        // Force-save: Android may kill the process next; the 5s throttle must not eat the position.
         try { vm.flushPlaybackProgress() } catch (t: Throwable) { /* teardown must not crash */ }
-        // Slow the snapshot loop down while nobody sees the UI
-        // (DECISIONS (u)).
-        vm.setUiForeground(false)
+        vm.setUiForeground(false) // DECISIONS (u)
         super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         hasAudioPermission = checkAudioPermission()
-        // Granted in system settings while backgrounded → post the
-        // media notification now instead of waiting for a restart.
         val nowGranted = isNotificationGranted()
         if (nowGranted && !lastNotificationGranted) {
             dev.pulse.kmp.playback.PlaybackStore.requestNotificationRefresh()
         }
         lastNotificationGranted = nowGranted
-        // Returning to the foreground refreshes the library from
-        // MediaStore (throttled in the ViewModel).
         if (hasAudioPermission) vm.autoScan()
     }
 
@@ -226,11 +194,8 @@ class MainActivity : ComponentActivity() {
         const val PREFS_NAME = "pulse"
         const val KEY_AUDIO_ASKED = "audioPermissionAsked"
 
-        // v1.0.5 used "notificationPermissionAsked" and set it BEFORE
-        // launching the dialog, so upgraders whose dialog never
-        // surfaced were stuck with the flag set and were never asked
-        // again. v1.0.6 deliberately uses a new key: everyone still
-        // missing the permission gets exactly one auto-request.
+        // New key on purpose: the old "notificationPermissionAsked" was set before launch,
+        // so upgraders could be stuck flagged-but-never-asked. Do not reuse the old key.
         const val KEY_NOTIFICATION_ASKED_V2 = "notificationPermissionAskedV2"
     }
 }

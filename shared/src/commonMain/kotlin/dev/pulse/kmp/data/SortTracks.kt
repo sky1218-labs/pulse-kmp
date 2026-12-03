@@ -1,11 +1,6 @@
 package dev.pulse.kmp.data
 
-/**
- * Library sort orders, ported from the design spec's sortTracks:
- * title / artist / album / date added / duration / file name, with a
- * natural comparison ("Track 2" before "Track 10") and artist/album/
- * title tie-breakers so equal keys stay meaningful.
- */
+/** Library sort orders with natural comparison ("Track 2" before "Track 10") and tie-breakers. */
 object SortTracks {
 
     val KEYS = listOf("title", "artist", "album", "dateAdded", "duration", "fileName")

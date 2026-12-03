@@ -14,7 +14,7 @@ echo "Installing $APK"
 adb install -r "$APK"
 adb logcat -c
 
-# Permission evidence (v1.0.6, DECISIONS (t)): NEITHER permission is
+# Permission evidence (DECISIONS (t)): NEITHER permission is
 # pre-granted. On first open the app must auto-request audio first,
 # then notifications, in sequence — the dialog steps after launch
 # prove both requests happen (pre-granting audio used to mask the
@@ -37,7 +37,7 @@ echo "$START_OUT"
 COLD_MS="$(echo "$START_OUT" | grep -o 'TotalTime: [0-9]*' | grep -o '[0-9]*' | head -1)"
 echo "PERF COLD_START_TOTAL_MS=${COLD_MS:-unknown}"
 sleep 6
-# --- v1.0.6: permission dialogs in sequence (audio, then notification) ---
+# --- permission dialogs in sequence (audio, then notification) ---
 # Helper: poll the UI hierarchy for a button with the given text
 # pattern, screenshot, tap it. Prints "1" when tapped.
 tap_permission_button() {
@@ -191,7 +191,7 @@ if [ -n "${TAP:-}" ]; then
     exit 1
   fi
   echo "PLAYBACK OK: position advanced $pos1 -> $pos2"
-  # --- v1.0.6: performance measurements (informational, DECISIONS (u)) ---
+  # --- performance measurements (informational, DECISIONS (u)) ---
   # Emulator numbers only: same-environment before/after comparison,
   # never a real-device smoothness or battery promise.
   echo "== PERF measurements (playing) =="
@@ -216,7 +216,7 @@ if [ -n "${TAP:-}" ]; then
     exit 1
   fi
 
-  # --- v1.0.3: seek-bar scrub screenshot (evidence, best-effort) ---
+  # --- seek-bar scrub screenshot (evidence, best-effort) ---
   # Slow swipe across the seek bar (found by its content-desc),
   # screenshot mid-drag so the grown track/thumb + time bubble show.
   adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
@@ -282,7 +282,7 @@ PYEOF
     adb shell input tap $SLEEP_TAP || true
     sleep 2
     adb exec-out screencap -p > screenshots/sleep.png || true
-    # --- v1.0.7: sleep countdown must be visible and ticking ---
+    # --- sleep countdown must be visible and ticking ---
     # Pick the 15-minute preset and start it, then read the
     # "剩餘 M:SS" label off the player screen twice, 3 s apart: it
     # must exist and decrease. Reopen the dialog (remaining shown,
@@ -379,10 +379,10 @@ PYEOF
     exit 1
   fi
 
-  # --- v1.0.2: resume-after-kill (HARD GATE) ---
+  # --- resume-after-kill (HARD GATE) ---
   # Play the 30s track past ~12s, force-stop the process, relaunch,
   # tap the same track: playback must resume near the saved position
-  # (SQLite), not restart from 0 (the 1.0.1 wipe bug).
+  # (SQLite), not restart from 0 (the resume-position wipe bug).
   echo "== resume-after-kill test =="
   sleep 8
   pos_before=$(adb shell dumpsys media_session | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
@@ -439,7 +439,7 @@ PYEOF2
     exit 1
   fi
 
-  # --- v1.0.2: transition mid-frame + dialogs (evidence, best-effort) ---
+  # --- transition mid-frame + dialogs (evidence, best-effort) ---
   echo "== transition + dialog screenshots =="
   adb shell input keyevent KEYCODE_BACK || true
   sleep 2
@@ -469,7 +469,7 @@ PYEOF2
   adb shell uimode night no > /dev/null 2>&1 || true
   sleep 3
   adb exec-out screencap -p > screenshots/home-light.png || true
-  # v1.0.3: light-mode player (seek bar light palette evidence).
+  # light-mode player (seek bar light palette evidence).
   adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
   adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
   LIGHT_TAP="$(python3 - <<'PYEOF2' || true
@@ -538,7 +538,7 @@ PYEOF2
   adb shell am start -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
   sleep 2
 
-  # --- v1.0.5: notification shade controls + favourites + menus ---
+  # --- notification shade controls + favourites + menus ---
   # Evidence (best-effort taps, hard evidence via screenshots):
   # expand the shade while playing, screenshot the media controls,
   # tap Pause in the shade and confirm the session pauses; then the
@@ -991,7 +991,7 @@ else
   exit 1
 fi
 
-# --- v1.0.8: sort direction + haptics settings evidence ---
+# --- sort direction + haptics settings evidence ---
 # Sort direction: with two tracks in the library (pulse-test +
 # pulse-long), flipping 升序/降序 in the library sort dialog must
 # flip the first row. Haptics: the Settings toggle row must exist
@@ -1158,7 +1158,7 @@ if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*dev.pulse.kmp"; then
 fi
 echo "V108 SMOKE OK (sort direction + haptics settings evidence captured)"
 
-# --- v1.0.6: permission scenarios (DECISIONS (t)) ---
+# --- permission scenarios (DECISIONS (t)) ---
 # (a) Everything granted -> relaunch shows NO permission dialog.
 # (b) Denied once -> relaunch does NOT bombard; Settings row
 #     re-requests the dialog and granting there works.
