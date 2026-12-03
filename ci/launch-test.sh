@@ -53,6 +53,38 @@ wait_for_session() {
   done
   return 1
 }
+# Dismiss emulator system ANR dialogs (Pixel Launcher etc.) if
+# present: they overlay the app and break both screenshots and
+# taps. Tapping "Wait" does not help when the launcher ANRs
+# again immediately under boot load (seen 9 times in a row in
+# the flaky run), so after repeated dismissals force-stop the
+# launcher itself — it is a system app, not the app under test,
+# and Android restarts it on demand.
+ANR_DISMISSALS=0
+dismiss_anr() {
+  dump_ui
+  if grep -q "isn't responding" window_dump.xml 2>/dev/null; then
+    ANR_DISMISSALS=$((ANR_DISMISSALS + 1))
+    echo "Dismissing system ANR dialog (count: $ANR_DISMISSALS)"
+    coords=$(python3 - <<'PYEOF' 2>/dev/null
+import re
+xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+m = re.search(r'text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+if m:
+    x1, y1, x2, y2 = map(int, m.groups())
+    print(f"{(x1+x2)//2} {(y1+y2)//2}")
+PYEOF
+)
+    if [ -n "$coords" ]; then adb shell input tap $coords || true; fi
+    sleep 2
+    if [ "$ANR_DISMISSALS" -ge 3 ]; then
+      echo "ANR dialog keeps returning; force-stopping launcher"
+      adb shell am force-stop com.google.android.apps.nexuslauncher || true
+      adb shell am force-stop com.android.launcher3 || true
+      sleep 2
+    fi
+  fi
+}
 APK="$(ls androidApp/build/outputs/apk/release/*universal*.apk | head -1)"
 echo "Installing $APK"
 adb install -r "$APK"
@@ -77,16 +109,15 @@ adb push pulse-test.wav /sdcard/Music/pulse-test.wav || true
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/pulse-test.wav || true
 
 # Wait for the system to settle after boot before launching the
-# app: cold-boot indexing load can make the launcher ANR, and its
+# app: boot indexing load can make the launcher ANR, and its
 # dialog then covers every later UI dump (permission dialogs and
 # the test-track row become invisible — the "cannot verify
-# playback without the test track" flake). Poll until the launcher
-# process exists and no ANR dialog is up (max ~30s); proceed
-# anyway on timeout — dismiss_anr remains as backstop.
+# playback without the test track" flake). Actively dismiss ANR
+# dialogs while waiting; proceed anyway on timeout.
 echo "== waiting for system settle =="
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-  dump_ui
-  if adb shell pidof com.google.android.apps.nexuslauncher > /dev/null 2>&1 && ! grep -q "isn't responding" window_dump.xml 2>/dev/null; then
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  dismiss_anr
+  if adb shell pidof com.google.android.apps.nexuslauncher > /dev/null 2>&1 && grep -q "<hierarchy" window_dump.xml 2>/dev/null && ! grep -q "isn't responding" window_dump.xml 2>/dev/null; then
     echo "System settled after $i checks"
     break
   fi
@@ -162,38 +193,6 @@ echo "LAUNCH OK — MainActivity started, process alive, no fatal exception"
 adb shell dumpsys activity activities | grep -A2 "dev.pulse.kmp" | head -20 || true
 
 # --- Screenshots (best-effort evidence, never fail the job) ---
-# Dismiss emulator system ANR dialogs (Pixel Launcher etc.) if present:
-# they overlay the app and break both screenshots and taps.
-ANR_DISMISSALS=0
-dismiss_anr() {
-  dump_ui
-  if grep -q "isn't responding" window_dump.xml 2>/dev/null; then
-    ANR_DISMISSALS=$((ANR_DISMISSALS + 1))
-    echo "Dismissing system ANR dialog (count: $ANR_DISMISSALS)"
-    coords=$(python3 - <<'PYEOF' 2>/dev/null
-import re
-xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
-m = re.search(r'text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
-if m:
-    x1, y1, x2, y2 = map(int, m.groups())
-    print(f"{(x1+x2)//2} {(y1+y2)//2}")
-PYEOF
-)
-    if [ -n "$coords" ]; then adb shell input tap $coords || true; fi
-    sleep 2
-    # Tapping "Wait" does not help when the launcher ANRs again
-    # immediately under boot load (seen 9 times in a row in the
-    # flaky run). After repeated dismissals, force-stop the
-    # launcher itself — it is a system app, not the app under
-    # test, and Android restarts it on demand.
-    if [ "$ANR_DISMISSALS" -ge 3 ]; then
-      echo "ANR dialog keeps returning; force-stopping launcher"
-      adb shell am force-stop com.google.android.apps.nexuslauncher || true
-      adb shell am force-stop com.android.launcher3 || true
-      sleep 2
-    fi
-  fi
-}
 dismiss_anr
 # Wait (up to ~40s) for the auto-scan to surface the test track:
 # MediaStore indexing + the app's observer debounce take a few seconds.

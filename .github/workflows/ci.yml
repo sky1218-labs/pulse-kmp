@@ -39,19 +39,34 @@ jobs:
           restore-keys: gradle-build-cache-
 
       # Cache the SDK packages sdkmanager would otherwise download
-      # on every run. Paths are the ubuntu-latest runner image's
-      # ANDROID_HOME (/usr/local/lib/android/sdk); the install step
-      # below re-checks the directories, so a cache miss or an image
-      # change degrades to the old sdkmanager path, never to a
-      # broken build.
+      # on every run. Staged under ~/sdk-cache (user-owned):
+      # restoring straight into /usr/local/lib/android/sdk fails
+      # on tar utime/mode ("Operation not permitted", run
+      # 47224944749). The link step symlinks staged packages into
+      # ANDROID_HOME; the install step re-checks the directories,
+      # so a cache miss degrades to the old sdkmanager path.
       - name: Cache Android SDK packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sdk-cache
         with:
-          path: |
-            /usr/local/lib/android/sdk/platforms/android-37.1
-            /usr/local/lib/android/sdk/build-tools/36.0.0
-            /usr/local/lib/android/sdk/licenses
+          path: ~/sdk-cache
           key: android-sdk-37.1-bt36
+
+      - name: Link cached SDK packages
+        run: |
+          link_pkg() {
+            if [ -d "$HOME/sdk-cache/$1" ] && [ ! -e "$ANDROID_HOME/$1" ]; then
+              mkdir -p "$(dirname "$ANDROID_HOME/$1")"
+              ln -s "$HOME/sdk-cache/$1" "$ANDROID_HOME/$1"
+              echo "linked $1"
+            fi
+          }
+          link_pkg platforms/android-37.1
+          link_pkg build-tools/36.0.0
+          if [ -d "$HOME/sdk-cache/licenses" ]; then
+            mkdir -p "$ANDROID_HOME/licenses"
+            cp -r "$HOME/sdk-cache/licenses/." "$ANDROID_HOME/licenses/" || true
+          fi
 
       - name: Install Android SDK packages
         run: |
@@ -67,6 +82,14 @@ jobs:
             "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
               "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
           fi
+
+      - name: Stage SDK packages for cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/sdk-cache/platforms ~/sdk-cache/build-tools
+          cp -r "$ANDROID_HOME/platforms/android-37.1" ~/sdk-cache/platforms/ || true
+          cp -r "$ANDROID_HOME/build-tools/36.0.0" ~/sdk-cache/build-tools/ || true
+          cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
 
       # One Gradle invocation for all four checks: separate calls
       # each pay JVM + configuration startup. Fail-fast semantics
@@ -120,19 +143,33 @@ jobs:
           key: gradle-build-cache-${{ hashFiles('**/gradle.lockfile', 'gradle/libs.versions.toml') }}
           restore-keys: gradle-build-cache-
 
-      # Same SDK caching as the build job, plus the emulator and
-      # the API 34 system image (the ~40-50s sdkmanager download
-      # this job used to pay on every run).
+      # Same home-dir SDK caching as the build job, plus the
+      # emulator and the API 34 system image (the ~40-50s
+      # sdkmanager download this job used to pay on every run).
       - name: Cache Android SDK + emulator image
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sdk-cache
         with:
-          path: |
-            /usr/local/lib/android/sdk/platforms/android-37.1
-            /usr/local/lib/android/sdk/build-tools/36.0.0
-            /usr/local/lib/android/sdk/emulator
-            /usr/local/lib/android/sdk/system-images/android-34
-            /usr/local/lib/android/sdk/licenses
+          path: ~/sdk-cache
           key: android-sdk-37.1-bt36-emu34
+
+      - name: Link cached SDK packages
+        run: |
+          link_pkg() {
+            if [ -d "$HOME/sdk-cache/$1" ] && [ ! -e "$ANDROID_HOME/$1" ]; then
+              mkdir -p "$(dirname "$ANDROID_HOME/$1")"
+              ln -s "$HOME/sdk-cache/$1" "$ANDROID_HOME/$1"
+              echo "linked $1"
+            fi
+          }
+          link_pkg platforms/android-37.1
+          link_pkg build-tools/36.0.0
+          link_pkg emulator
+          link_pkg system-images/android-34
+          if [ -d "$HOME/sdk-cache/licenses" ]; then
+            mkdir -p "$ANDROID_HOME/licenses"
+            cp -r "$HOME/sdk-cache/licenses/." "$ANDROID_HOME/licenses/" || true
+          fi
 
       - name: Install Android SDK + emulator image
         run: |
@@ -148,6 +185,16 @@ jobs:
               "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64"
           fi
 
+      - name: Stage SDK packages for cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/sdk-cache/platforms ~/sdk-cache/build-tools ~/sdk-cache/system-images
+          cp -r "$ANDROID_HOME/platforms/android-37.1" ~/sdk-cache/platforms/ || true
+          cp -r "$ANDROID_HOME/build-tools/36.0.0" ~/sdk-cache/build-tools/ || true
+          cp -r "$ANDROID_HOME/emulator" ~/sdk-cache/ || true
+          cp -r "$ANDROID_HOME/system-images/android-34" ~/sdk-cache/system-images/ || true
+          cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
+
       - name: Build signed release APK (throwaway CI key)
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/ci.jks" -storepass ci-test-pass \
@@ -159,6 +206,12 @@ jobs:
             -Ppulse.keyAlias=ci \
             -Ppulse.keyPassword=ci-test-pass --stacktrace
           ls -la androidApp/build/outputs/apk/release/
+
+      # The Gradle daemon would otherwise sit on CPU/RAM while the
+      # emulator (swiftshader, CPU-bound) runs on the same 4-vCPU
+      # runner; stop it so the emulator gets the whole machine.
+      - name: Stop Gradle daemon
+        run: ./gradlew --stop || true
 
       - name: Enable KVM
         run: |
@@ -181,7 +234,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-34-google_apis-x86_64-pixel_6-v1
+          key: avd-34-google_apis-x86_64-pixel_6-v2
 
       - name: Delete AVD lockfiles from cache
         if: steps.avd-cache.outputs.cache-hit == 'true'
@@ -198,7 +251,10 @@ jobs:
           force-avd-creation: false
           disable-animations: false
           emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 4 -memory 4096
-          script: echo "Generated AVD snapshot for caching."
+          # Single line on purpose (see below). The settle script
+          # waits for first-boot work to drain so the saved
+          # snapshot resumes into a quiet system.
+          script: bash ci/avd-settle.sh
 
       - name: Boot emulator and launch the app
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0

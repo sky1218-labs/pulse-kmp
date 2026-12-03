@@ -969,3 +969,16 @@ App 抓到的就是完整變更條列。舊 Release 的 body 不回溯修改。
 Gradle 官方 GitHub Actions 文件（docs.gradle.org，
 setup-gradle 快取 Gradle User Home 含 build cache）、
 GitHub Actions cache 文件。改後數據見 MAINTENANCE.md §2。
+
+第二輪（改後驗證 run 47224944749 暴露，隨即修復）：
+- SDK 快取直接還原到 `/usr/local/lib/android/sdk` 會因 tar
+  utime/mode 權限失敗（檔案有解出但 action 判定失敗）→
+  改為 `~/sdk-cache` home 目錄 staging + symlink 連入
+  ANDROID_HOME + miss 時 stage-out。
+- snapshot 在首次開機後數秒就存下，恢復後系統仍在跑
+  first-boot 工作 → launcher 反覆 ANR（force-stop 也壓
+  不住）→ snapshot 生成腳本（`ci/avd-settle.sh`）先等
+  boot 完成 + 45s 讓索引/dexopt 排空才存；AVD cache key
+  升 v2。另在模擬器啟動前 `./gradlew --stop` 釋放 CPU/RAM；
+  `dismiss_anr` 上移至 helpers，開機穩定等待改為主動
+  dismiss 並延長預算。

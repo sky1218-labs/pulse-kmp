@@ -34,14 +34,31 @@ jobs:
           key: gradle-build-cache-${{ hashFiles('**/gradle.lockfile', 'gradle/libs.versions.toml') }}
           restore-keys: gradle-build-cache-
 
+      # Home-dir SDK cache staging (same as CI): restoring
+      # straight into /usr/local/lib/android/sdk fails on tar
+      # utime/mode permissions.
       - name: Cache Android SDK packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sdk-cache
         with:
-          path: |
-            /usr/local/lib/android/sdk/platforms/android-37.1
-            /usr/local/lib/android/sdk/build-tools/36.0.0
-            /usr/local/lib/android/sdk/licenses
+          path: ~/sdk-cache
           key: android-sdk-37.1-bt36
+
+      - name: Link cached SDK packages
+        run: |
+          link_pkg() {
+            if [ -d "$HOME/sdk-cache/$1" ] && [ ! -e "$ANDROID_HOME/$1" ]; then
+              mkdir -p "$(dirname "$ANDROID_HOME/$1")"
+              ln -s "$HOME/sdk-cache/$1" "$ANDROID_HOME/$1"
+              echo "linked $1"
+            fi
+          }
+          link_pkg platforms/android-37.1
+          link_pkg build-tools/36.0.0
+          if [ -d "$HOME/sdk-cache/licenses" ]; then
+            mkdir -p "$ANDROID_HOME/licenses"
+            cp -r "$HOME/sdk-cache/licenses/." "$ANDROID_HOME/licenses/" || true
+          fi
 
       - name: Install Android SDK packages
         run: |
@@ -57,6 +74,14 @@ jobs:
             "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
               "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
           fi
+
+      - name: Stage SDK packages for cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/sdk-cache/platforms ~/sdk-cache/build-tools
+          cp -r "$ANDROID_HOME/platforms/android-37.1" ~/sdk-cache/platforms/ || true
+          cp -r "$ANDROID_HOME/build-tools/36.0.0" ~/sdk-cache/build-tools/ || true
+          cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
 
       - name: Decode signing keystore
         env:
