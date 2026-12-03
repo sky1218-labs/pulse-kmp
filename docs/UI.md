@@ -1,5 +1,19 @@
 # Design system
 
+> **Status: legacy design contract (kept for history).** This document
+> was carried over from the earlier web-based design reference. The
+> current authorities are `docs/COLOR_PALETTE.md` (colors + contrast)
+> and `PulseTokens.kt` (all visual values); where this file conflicts
+> with them, they win. Known superseded parts: the Color table below
+> (light muted / dark error corrected in COLOR_PALETTE), the Code
+> layout table (CSS/.tsx paths — the app is Kotlin/Compose now),
+> folder-picker import (replaced by MediaStore auto-scan, DECISIONS
+> (g)), ↑↓ reorder controls (replaced by drag-to-reorder, DECISIONS
+> (p)), two-layer page transitions (replaced by opaque full-width
+> slides, DECISIONS (n)), and `navigator.vibrate` haptics (replaced
+> by Compose haptic feedback, DECISIONS (w)). Do not implement from
+> this file alone.
+
 Charcoal surfaces, one blue accent, one glass surface, artwork-tinted player.
 All values live in `androidApp/src/main/java/dev/pulse/kmp/ui/PulseTokens.kt`
 (ported 1:1 from the design spec's `src/styles/tokens.css`) — components consume

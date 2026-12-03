@@ -40,11 +40,17 @@ universal APK.
   (automatic MediaStore scan, manual rescan available), embedded artwork shown
   everywhere including the Now Playing ambient backdrop
 - Per-track position memory — long tracks resume where you left off
-- Playlists (create / rename / reorder / sort), favourites, queue view
-- Sleep timer (timed, end-of-track, optional fade-out), playback speed
-  0.5×–2.0×, skip forward/back
-- Notification & lock-screen controls, background playback
+  (positions stored in framework SQLite; 40–50 hour files supported)
+- Playlists (create / rename / drag-reorder / sort with ascending or
+  descending direction), favourites page, strict keyword search
+- Sleep timer (timed with live remaining-time display, end-of-track,
+  optional fade-out), playback speed 0.5×–2.0×, skip forward/back,
+  precise seek by entering hours:minutes:seconds
+- Notification & lock-screen controls (play/pause, previous/next,
+  favourite, seek), background playback
   (Media3 MediaSessionService foreground service)
+- Haptic feedback on taps and controls (can be turned off in Settings)
+- In-app update check with the full changelog rendered as Markdown
 - English / 繁體中文 / 简体中文
 - Charcoal design system with light + dark themes (see `docs/UI.md`)
 
@@ -59,8 +65,11 @@ shared/      Kotlin Multiplatform shared logic (commonMain):
 androidApp/  Jetpack Compose UI + Media3 playback (ExoPlayer +
              MediaSessionService), MediaStore scanner, library.json
              persistence. Design tokens in ui/PulseTokens.kt.
-docs/        UI.md (design contract), VERSIONS.md (locked versions),
-             DECISIONS.md (feature choices), KMP_BEST_PRACTICES.md
+docs/        MAINTENANCE.md (maintenance handbook: build, test,
+             release checklist, pitfalls), DECISIONS.md (decision
+             log), VERSIONS.md (locked versions), COLOR_PALETTE.md,
+             KMP_BEST_PRACTICES.md, UI.md (legacy design contract),
+             UI_AUDIT.md (spec vs implementation)
 ```
 
 ## Building

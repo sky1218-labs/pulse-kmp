@@ -14,7 +14,7 @@ confirmation · ❌ not done (listed honestly).
 | Dark charcoal layers #121212/#181818/#1F1F1F/#282828, border #292929, text #FFFFFF/#B3B3B3/#A7A7A7 | ✅ | `PulseTokens.DarkPalette` |
 | Light counterparts (#FFFFFF/#F5F5F5/#EEEEEE/#FFFFFF, border #EAEAEA, text #000000/#6A6A6A/#A7A7A7) | ✅ | `PulseTokens.LightPalette` |
 | Accent #0070F3 (never Spotify green #1DB954) | ✅ | `PulseTokens.Accent`; grep-verified no #1DB954 in source |
-| Error #EE0000 | ✅ | `PulseTokens.Error` |
+| Error #EE0000 (light) / #FF6166 (dark, corrected in COLOR_PALETTE) | ✅ | `PulseTokens.Error` / `ErrorDark` |
 | Glass tokens (dark rgba(24,24,24,.72)+border .08+fallback #1E1E1E; light rgba(255,255,255,.78)+.06+#F2F2F2) | ✅ | `PulseTokens` glassBg/glassBorder/glassFallback |
 | Spacing 4/8/12/16/24/32/48 | ✅ | `PulseTokens.Space1..7` |
 | Radius 8/12/16/24/pill (+ mini/dialog 20, sheet 24) | ✅ | `PulseTokens.Radius*` |
@@ -36,32 +36,34 @@ confirmation · ❌ not done (listed honestly).
 | Dialogs/sheets fit phone width, no horizontal scroll | ✅ (inherited) | Material3 AlertDialogs |
 | Press feedback scale 0.94–0.99, no square ripple box | ✅ | `Modifier.pressScale` + `indication = null` on rows/cards/pill/play button (play 0.94, rows 0.99, cards 0.98) |
 | Screen transitions 280ms ease-out | ✅ | `PulseApp` AnimatedContent tween |
-| Haptics 10ms, transport/confirm/sleep only, never scroll/drag | ✅ | `PulseHaptics` (API 26+ VibrationEffect, guarded fallback) |
+| Haptics on all interactive elements (taps, toggles, slider ticks/release, navigation, drag start/end), light and restrained, settings toggle default on | ✅ code / ⏳ feel on device | `PulseHaptics` + shared `HapticPolicy` (DECISIONS (w); supersedes the earlier transport-only 10ms rule) |
 | Touch targets ≥48dp, play button 72dp | ✅ | `MinTouchTarget`, `PlayButtonSize` |
 | Tabular time digits | ✅ | `TextStyle.tabular` (tnum) on time/speed/volume labels |
 | Simple by default, details on tap (speed dialog, no chip wall) | ✅ (inherited) | Speed row opens dialog; volume is one slider row in the bottom card |
 | Recent rail: cover 88 r12 | ✅ | `HomeScreen` |
-| Dark + light themes both defined; follows system | ✅ | `PulseTheme` (dark + light via system setting; no in-app toggle) |
+| Dark + light themes both defined; follows system by default with in-app toggle | ✅ | `PulseTheme` + Settings dark-mode switch (tri-state: unset follows system) |
 | Bottom lists clear the floating pill | ✅ | `MiniPlayerClearance` (88dp) content padding on Home/Playlists/PlaylistDetail/Scanner/Settings |
 
 ## Screenshot comparison
 
-| Page | Legacy ref | KMP screenshot | Result |
-|---|---|---|---|
-| Home | docs/screenshots/legacy/home-library.jpg | ❌ pending | — |
-| Playlists | (none in legacy set) | ❌ pending | — |
-| PlaylistDetail | (none) | ❌ pending | — |
-| Scanner | (none) | ❌ pending | — |
-| Player | docs/screenshots/legacy/player.jpg | ❌ pending | — |
-| Settings | docs/screenshots/legacy/settings.jpg | ❌ pending | — |
-| MiniPlayer | (in home/player shots) | ❌ pending | — |
+Emulator screenshots exist since 1.0.1 and are refreshed per release
+(CI `launch-test` evidence); the README embeds the current set.
+Per-page alignment/overflow/truncation was checked against these
+captures during each release. Real-device visual confirmation
+(dark mode especially — the emulator cannot switch a running app's
+uiMode) remains pending; do not read the ✅ rows above as
+device-verified.
 
-Screenshot capture requires an emulator or device (or a JVM screenshot
-test harness compatible with AGP 9 / Compose 1.13). Until that runs,
-visual parity is verified at code level only (table above) and must be
-confirmed on a real device. This section will be filled with actual
-captures + per-page alignment/overflow/truncation checks when they
-exist — do not read the ✅ rows above as screenshot-verified.
+| Page | Legacy ref | KMP screenshot |
+|---|---|---|
+| Home | docs/screenshots/legacy/home-library.jpg | docs/screenshots/home.png (+ home-light.png) |
+| Playlists / Favorites | (none in legacy set) | docs/screenshots/favorites.png |
+| Player | docs/screenshots/legacy/player.jpg | docs/screenshots/player.png |
+| Precise seek | — | docs/screenshots/seek.png |
+| Sleep timer | — | docs/screenshots/sleep.png |
+| Settings | docs/screenshots/legacy/settings.jpg | docs/screenshots/settings.png |
+| Notification shade | — | docs/screenshots/notification-shade.png |
+| MiniPlayer | (in home/player shots) | (in home/player shots) |
 
 JVM screenshot harness was evaluated 2026-12-02 and deferred:
 Robolectric's latest stable (4.18.1, 2026-11-19) ships Android 17

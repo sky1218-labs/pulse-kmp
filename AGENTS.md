@@ -1,7 +1,42 @@
 # AGENTS.md — working rules for this repo
 
-Pulse (KMP). Read `docs/UI.md` and `docs/VERSIONS.md` before changing
-UI or versions.
+Pulse (KMP). Read `docs/MAINTENANCE.md` first (build/test/release/
+pitfalls), `docs/COLOR_PALETTE.md` before changing UI, and
+`docs/VERSIONS.md` before changing versions. `docs/UI.md` is a
+legacy design contract — where it conflicts with COLOR_PALETTE or
+`PulseTokens.kt`, they win.
+
+## Standing principles
+
+- **Native first, minimal dependencies, smallest APK:** new needs
+  check Android/Compose/Media3 official APIs before any third-party
+  library. Adding a library requires a written reason + size cost
+  in `docs/DECISIONS.md`. Report the APK size delta per release.
+- **Comments: necessary only.** Keep decision rationale, known-
+  pitfall warnings, complex-logic notes, public API docs. No
+  version markers ("added in v1.0.x"), no restating the code.
+  History narrative goes in DECISIONS, not comments.
+- **Docs move with code:** every release updates `CHANGELOG.md`
+  (the in-app updater renders it) and non-trivial changes add a
+  `docs/DECISIONS.md` entry in the same change.
+- **Verification before release:** full tests + lint + CI green
+  (including the emulator `launch-test` gates) + release green +
+  APK unpack checks (package, versionCode, permissions, service
+  declaration, signing cert unchanged). Emulator passes never
+  substitute for real-device confirmation — list device-pending
+  items explicitly.
+
+## Release & history rules (2026-12-04)
+
+- Commits stack forward with history kept. **Never squash** to a
+  single commit.
+- **Never delete** old Releases, tags, or Actions records unless
+  the user explicitly says so.
+- Version bump lives in `gradle/libs.versions.toml`
+  (`versionName`/`versionCode`); tag `v*` triggers the signed
+  release workflow. Signing secrets are injected via Gradle
+  properties / CI secrets only — never write credential values
+  into code, docs, or logs.
 
 ## Performance rules
 

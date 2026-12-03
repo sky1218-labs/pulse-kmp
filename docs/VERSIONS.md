@@ -68,13 +68,18 @@ Maven Central).
 | actions/upload-artifact | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2) |
 | softprops/action-gh-release | `b4309332981a82ec1c5618f44dd2e27cc8bfbfda` (v3.0.0) |
 
-## Release build (1.0.0)
+## Release build
 
-`isMinifyEnabled=false`, `isShrinkResources=false` since 1.0.0 (the
-a pre-release device launch crash shipped R8 with an empty
-`proguard-rules.pro`). Keep rules are written and ready; re-enabling
-minify requires a device-verified release candidate first. See
-`docs/KMP_BEST_PRACTICES.md` §6.
+`isMinifyEnabled=true`, `isShrinkResources=true` since 1.0.1, with
+the full keep rules in `androidApp/proguard-rules.pro` and the CI
+`launch-test` job launching the signed (minified) release APK on an
+emulator before any release. History: 1.0.0 shipped with minify OFF
+after a pre-release device launch crash (R8 with an empty
+`proguard-rules.pro`, release build never launched in CI); 1.0.1
+re-enabled minify only after the keep rules were complete and the
+emulator launch verification passed on the minified APK. Never
+change R8 settings without re-running launch-test. See
+`docs/KMP_BEST_PRACTICES.md` §6 and `docs/MAINTENANCE.md` §4.
 
 ## Upgrade policy
 

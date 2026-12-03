@@ -74,6 +74,10 @@ source, what it says, how Pulse complies, and what was changed in
 - 1.0.0: minify OFF + shrink OFF (shrink depends on minify), full
   keep rules written for a future re-enable behind a device-verified
   candidate. Trade-off: larger APK, zero R8 risk.
+- **Superseded in 1.0.1:** minify + shrink re-enabled with the
+  complete keep rules, gated by the CI `launch-test` job launching
+  the signed minified APK on an emulator. Current state lives in
+  `docs/VERSIONS.md` (Release build).
 
 ## 7. Version compatibility matrix
 
