@@ -918,3 +918,54 @@ App 抓到的就是完整變更條列。舊 Release 的 body 不回溯修改。
 注意事項）、常見問題排除（歷次踩坑的症狀→原因→修法）、
 依賴升級規則、新功能決策流程、發布與歷史規則、待實機
 確認清單。純文件變更，不改程式碼、不發新版。
+
+## (ab) CI 速度與穩定性修復（2026-12-04，純 CI/文件、無版號）
+
+用戶要求：GitHub 工作流太慢且常長時間報錯後才跑對，查明
+原因修復，之後更快更流暢，且不得靠跳過測試換速度。
+
+量測（改前；舊清理規則刪掉多數歷史，只剩 5 個 runs 可查，
+數字來自 Actions API 的 job/step 耗時與失敗 log）：
+- CI 總時長由 launch-test job 決定：程式碼變更時 714–777s
+  （build job 182–187s 與之並行）。launch-test 內：
+  sdkmanager 下載 SDK+系統映像 39–54s、簽名 release 建置
+  196–254s、模擬器步驟 402–435s（冷開機 ~39s + 腳本 ~390s）。
+- `ci/launch-test.sh`：113 個固定 sleep 共 237s、33 次
+  uiautomator dump+pull（每次兩個 adb round trip）。
+- flake 實證（CI #101 attempt 1 log）：冷開機索引負載下
+  Pixel Launcher 連續 ANR，`dismiss_anr` 連按 9 次「Wait」
+  仍反覆出現；ANR 對話框蓋住畫面 → 權限框與測試曲目在 UI
+  dump 裡看不到 → `PLAYBACK FAIL: cannot verify playback
+  without the test track`。attempt 1、2 皆因此失敗，第 3 次
+  才過。根因是模擬器基礎設施（冷開機 + 系統負載），非 App。
+
+修法（gate 一個不少，只改基礎設施與等待方式）：
+- **AVD snapshot 快取**（android-emulator-runner README 的
+  官方做法）：actions/cache 存 `~/.android/avd/*` +
+  `~/.android/adb*`；cache miss 時先跑一次生成乾淨 snapshot，
+  正式跑用 `force-avd-creation: false` + `-no-snapshot-save`
+  從 snapshot 恢復（開機 ~15s 且跳過首次開機索引風暴，
+  從源頭減少 ANR）。另加 `-cores 4 -memory 4096`。
+- **SDK 快取**：actions/cache 存 platforms/build-tools/
+  emulator/system-images/licenses；install step 先檢查目錄，
+  已存在就跳過 sdkmanager 下載（cache miss 或 runner image
+  變更時自動退回舊路徑）。Release workflow 補上與 CI 相同
+  key 的 Gradle build cache。
+- **build job 合併 gradle 呼叫**：四次 `./gradlew` 合一，
+  省 JVM/設定啟動開銷；fail-fast 語意不變。
+- **launch-test.sh**：`dump_ui` 改 `adb exec-out uiautomator
+  dump /dev/tty` 單次 round trip（失敗自動退回舊法）；「等
+  正面訊號」的固定 sleep 改輪詢（`wait_for_text` /
+  `wait_for_session`，上限不變）；開機後先等系統穩定
+  （launcher 程序存在且無 ANR 框，最多 ~30s）；`dismiss_anr`
+  連續 3 次後 force-stop launcher 本身（系統 App，非受測
+  App）。量測間隔（播放位置取樣、睡眠倒數取樣）與「無對話
+  框」缺席檢查的 dwell 時間不動，gate 語意不變。
+- 不加自動重試：先修根因；重試只准用在已證明的基礎設施
+  flake 且須記錄（本次未使用）。
+
+來源：android-emulator-runner README「AVD caching」
+（github.com/ReactiveCircus/android-emulator-runner）、
+Gradle 官方 GitHub Actions 文件（docs.gradle.org，
+setup-gradle 快取 Gradle User Home 含 build cache）、
+GitHub Actions cache 文件。改後數據見 MAINTENANCE.md §2。

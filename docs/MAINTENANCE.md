@@ -70,7 +70,7 @@ build-tools 36.0.0。不要用 JDK 25 跑 AGP 9。
 
 CI（`.github/workflows/ci.yml`）三個 job：
 
-1. `build` — 測試 + Lint + debug APK。
+1. `build` — 測試 + Lint + debug APK（單一 gradle 呼叫）。
 2. `launch-test` — 用臨時 CI 金鑰建簽名 release APK，在 API 34
    模擬器安裝啟動並跑一整套 gate（真播放、續播、通知、
    通知欄按鈕、收藏、長檔、睡眠倒數、權限情境、排序方向、
@@ -78,6 +78,30 @@ CI（`.github/workflows/ci.yml`）三個 job：
    「debug 全綠、release 一開就閃退」的事故。
 3. `lockfiles` — 手動觸發（workflow_dispatch），升版後重產
    Gradle lockfile 再 commit 回來。
+
+CI 速度與穩定性（DECISIONS (ab)，2026-12-04 修復）：
+
+- **AVD snapshot 快取**：`~/.android/avd/*` + `~/.android/adb*`
+  以 `avd-34-google_apis-x86_64-pixel_6-v1` 為 key 快取；
+  miss 時先生成乾淨 snapshot，正式跑以
+  `force-avd-creation: false` + `-no-snapshot-save` 恢復。
+  改 API level/target/arch/profile 或系統映像大更新時，
+  把 key 後綴 `v1` 往上加，否則會恢復到不相容的 AVD。
+- **SDK 快取**：platforms/build-tools/emulator/system-images
+  以 actions/cache 存，install step 檢查目錄存在就跳過
+  sdkmanager；miss 時自動退回下載，不會壞。
+- **Gradle 快取**：setup-gradle 快取 Gradle User Home（含
+  build cache）；另有跨 job 共用的 `gradle-build-cache-*`
+  actions/cache（CI 與 Release 同 key）。
+- **flake 規則**：gate 不准拿掉或改假通過；重試只准用在
+  已證明的基礎設施 flake（例如模擬器 ANR），且要在
+  DECISIONS 記錄。已知 flake：冷開機負載下 launcher ANR
+  蓋住畫面 → 已由 snapshot 開機 + 開機穩定等待 +
+  `dismiss_anr` 連續 3 次 force-stop launcher 處理。
+- 改前基準（2026-12-04 量測）：CI 程式碼變更時 launch-test
+  714–777s、build 182–187s；模擬器冷開機 ~39s；
+  sdkmanager 下載 39–54s。改後數據以 Actions run 紀錄為準，
+  量測方法：Actions API 看 job/step 耗時，失敗看 job log。
 
 驗證標準（發布前全過才算完成）：全測試綠 + Lint 無 error +
 CI 綠 + 模擬器 gate 全過 + Release 綠 + 拆包核對（套件名、

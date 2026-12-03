@@ -24,6 +24,25 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
+      # Same shared Gradle build cache as CI (same key), so the
+      # release build reuses task outputs CI already produced
+      # instead of starting cold on every tag.
+      - name: Cache Gradle build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-*
+          key: gradle-build-cache-${{ hashFiles('**/gradle.lockfile', 'gradle/libs.versions.toml') }}
+          restore-keys: gradle-build-cache-
+
+      - name: Cache Android SDK packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-37.1
+            /usr/local/lib/android/sdk/build-tools/36.0.0
+            /usr/local/lib/android/sdk/licenses
+          key: android-sdk-37.1-bt36
+
       - name: Install Android SDK packages
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -32,8 +51,12 @@ jobs:
           fi
           echo "Using $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
-            "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+            echo "SDK packages already present (cache restore); skipping sdkmanager install"
+          else
+            "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
+              "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          fi
 
       - name: Decode signing keystore
         env:

@@ -9,6 +9,50 @@
 set -euo pipefail
 
 mkdir -p screenshots
+
+# --- UI hierarchy helpers ---
+# dump_ui: one adb round trip via exec-out (the old dump-to-file +
+# pull pair cost two round trips and file IO on a slow emulator,
+# ~33 times per run). Falls back to the file+pull method whenever
+# the streamed dump is empty or malformed, so behaviour is never
+# worse than before.
+dump_ui() {
+  adb exec-out uiautomator dump /dev/tty 2>/dev/null | sed -n '/<?xml/,$p' > window_dump.xml || true
+  if ! grep -q "<hierarchy" window_dump.xml 2>/dev/null; then
+    adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
+    adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  fi
+}
+# wait_for_text <grep-pattern> <timeout-seconds>: poll the UI
+# hierarchy until the pattern appears. Returns 0 when found, 1 on
+# timeout. Replaces fixed sleeps where a positive UI signal is
+# being awaited — same worst-case budget, faster success path.
+wait_for_text() {
+  local pattern="$1" timeout="${2:-10}" waited=0
+  while [ "$waited" -lt "$timeout" ]; do
+    dump_ui
+    if grep -q "$pattern" window_dump.xml 2>/dev/null; then
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  return 1
+}
+# wait_for_session <grep-pattern> <timeout-seconds>: poll
+# dumpsys media_session until the pattern appears (e.g. a state
+# change after a notification-shade tap). Returns 0 when found.
+wait_for_session() {
+  local pattern="$1" timeout="${2:-6}" waited=0
+  while [ "$waited" -lt "$timeout" ]; do
+    if adb shell dumpsys media_session | grep -q "$pattern"; then
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  return 1
+}
 APK="$(ls androidApp/build/outputs/apk/release/*universal*.apk | head -1)"
 echo "Installing $APK"
 adb install -r "$APK"
@@ -32,19 +76,35 @@ PYEOF
 adb push pulse-test.wav /sdcard/Music/pulse-test.wav || true
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/pulse-test.wav || true
 
+# Wait for the system to settle after boot before launching the
+# app: cold-boot indexing load can make the launcher ANR, and its
+# dialog then covers every later UI dump (permission dialogs and
+# the test-track row become invisible — the "cannot verify
+# playback without the test track" flake). Poll until the launcher
+# process exists and no ANR dialog is up (max ~30s); proceed
+# anyway on timeout — dismiss_anr remains as backstop.
+echo "== waiting for system settle =="
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  dump_ui
+  if adb shell pidof com.google.android.apps.nexuslauncher > /dev/null 2>&1 && ! grep -q "isn't responding" window_dump.xml 2>/dev/null; then
+    echo "System settled after $i checks"
+    break
+  fi
+  sleep 2
+done
+
 START_OUT="$(adb shell am start -W -n dev.pulse.kmp/.MainActivity)"
 echo "$START_OUT"
 COLD_MS="$(echo "$START_OUT" | grep -o 'TotalTime: [0-9]*' | grep -o '[0-9]*' | head -1)"
 echo "PERF COLD_START_TOTAL_MS=${COLD_MS:-unknown}"
-sleep 6
+sleep 2
 # --- permission dialogs in sequence (audio, then notification) ---
 # Helper: poll the UI hierarchy for a button with the given text
 # pattern, screenshot, tap it. Prints "1" when tapped.
 tap_permission_button() {
   local pattern="$1" shot="$2" found=""
   for i in 1 2 3 4 5 6 7 8; do
-    adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-    adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+    dump_ui
     found="$(PATTERN="$pattern" python3 - <<'PYEOF' 2>/dev/null || true
 import os, re
 try:
@@ -64,7 +124,7 @@ PYEOF
       echo "1"
       return
     fi
-    sleep 2
+    sleep 1
   done
   echo "0"
 }
@@ -88,7 +148,7 @@ else
   echo "WARN: notification permission not granted via dialog; falling back to pm grant"
   adb shell pm grant dev.pulse.kmp android.permission.POST_NOTIFICATIONS || true
 fi
-sleep 4
+sleep 2
 echo "== process =="
 adb shell pidof dev.pulse.kmp || { echo "APP PROCESS NOT RUNNING"; adb logcat -d | tail -n 200; exit 1; }
 echo "== fatal check =="
@@ -104,11 +164,12 @@ adb shell dumpsys activity activities | grep -A2 "dev.pulse.kmp" | head -20 || t
 # --- Screenshots (best-effort evidence, never fail the job) ---
 # Dismiss emulator system ANR dialogs (Pixel Launcher etc.) if present:
 # they overlay the app and break both screenshots and taps.
+ANR_DISMISSALS=0
 dismiss_anr() {
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   if grep -q "isn't responding" window_dump.xml 2>/dev/null; then
-    echo "Dismissing system ANR dialog"
+    ANR_DISMISSALS=$((ANR_DISMISSALS + 1))
+    echo "Dismissing system ANR dialog (count: $ANR_DISMISSALS)"
     coords=$(python3 - <<'PYEOF' 2>/dev/null
 import re
 xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
@@ -120,27 +181,36 @@ PYEOF
 )
     if [ -n "$coords" ]; then adb shell input tap $coords || true; fi
     sleep 2
+    # Tapping "Wait" does not help when the launcher ANRs again
+    # immediately under boot load (seen 9 times in a row in the
+    # flaky run). After repeated dismissals, force-stop the
+    # launcher itself — it is a system app, not the app under
+    # test, and Android restarts it on demand.
+    if [ "$ANR_DISMISSALS" -ge 3 ]; then
+      echo "ANR dialog keeps returning; force-stopping launcher"
+      adb shell am force-stop com.google.android.apps.nexuslauncher || true
+      adb shell am force-stop com.android.launcher3 || true
+      sleep 2
+    fi
   fi
 }
 dismiss_anr
 # Wait (up to ~40s) for the auto-scan to surface the test track:
 # MediaStore indexing + the app's observer debounce take a few seconds.
-for i in 1 2 3 4 5 6 7 8; do
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  dump_ui
   if grep -q "pulse-test" window_dump.xml 2>/dev/null && ! grep -q "isn't responding" window_dump.xml 2>/dev/null; then
     echo "Test track visible in library after $i checks"
     break
   fi
   dismiss_anr
-  sleep 5
+  sleep 2
 done
 adb exec-out screencap -p > screenshots/home.png || true
 # Tap the test track row (find its bounds in the UI hierarchy) to open
 # the Player page, then screenshot it.
 dismiss_anr
-adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+dump_ui
 TAP="$(python3 - <<'PYEOF' || true
 import re
 try:
@@ -157,7 +227,7 @@ PYEOF
 if [ -n "${TAP:-}" ]; then
   echo "Tapping test track at $TAP"
   adb shell input tap $TAP || true
-  sleep 4
+  wait_for_text '播放進度' 8 || true
   adb exec-out screencap -p > screenshots/player.png || true
   if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*dev.pulse.kmp"; then
     echo "CRASH AFTER TRACK TAP"
@@ -219,8 +289,7 @@ if [ -n "${TAP:-}" ]; then
   # --- seek-bar scrub screenshot (evidence, best-effort) ---
   # Slow swipe across the seek bar (found by its content-desc),
   # screenshot mid-drag so the grown track/thumb + time bubble show.
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   SCRUB="$(python3 - <<'PYEOF' || true
 import re
 try:
@@ -243,8 +312,7 @@ PYEOF
   fi
 
   # Precise-seek + sleep dialogs: screenshot evidence (best-effort).
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   SEEK_TAP="$(python3 - <<'PYEOF' || true
 import re
 try:
@@ -264,8 +332,7 @@ PYEOF
     adb shell input keyevent KEYCODE_BACK || true
     sleep 1
   fi
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   SLEEP_TAP="$(python3 - <<'PYEOF' || true
 import re
 try:
@@ -288,8 +355,7 @@ PYEOF
     # must exist and decrease. Reopen the dialog (remaining shown,
     # Stop present), stop the timer, and the label must disappear.
     sleep_remaining_secs() {
-      adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-      adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+      dump_ui
       python3 - <<'PYEOF' || true
 import re
 try:
@@ -303,8 +369,7 @@ except Exception:
 PYEOF
     }
     tap_by_text() {
-      adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-      adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+      dump_ui
       TAP_XY="$(python3 - "$1" <<'PYEOF' || true
 import re, sys
 try:
@@ -390,7 +455,13 @@ PYEOF
   adb shell am force-stop dev.pulse.kmp
   sleep 2
   adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
-  sleep 4
+  # Poll for the restored session instead of a fixed sleep: sample
+  # as soon as it is PLAYING (max ~10s), so the 30s track cannot
+  # wrap past its end before the sample.
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if adb shell dumpsys media_session | grep -q "PLAYING(3)"; then break; fi
+    sleep 1
+  done
   # Session restore (auto-resume) should already be playing from the
   # saved position. Sample NOW: the 30s track wraps past its end if
   # we wait through the tap dance below (that wrap fooled the first
@@ -398,8 +469,7 @@ PYEOF
   restored_pos=$(adb shell dumpsys media_session | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
   echo "restored position right after relaunch: $restored_pos (before kill: $pos_before)"
   dismiss_anr
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   RESUME_TAP="$(python3 - <<'PYEOF2' || true
 import re
 try:
@@ -443,8 +513,7 @@ PYEOF2
   echo "== transition + dialog screenshots =="
   adb shell input keyevent KEYCODE_BACK || true
   sleep 2
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   SETTINGS_TAP="$(python3 - <<'PYEOF2' || true
 import re
 try:
@@ -470,8 +539,7 @@ PYEOF2
   sleep 3
   adb exec-out screencap -p > screenshots/home-light.png || true
   # light-mode player (seek bar light palette evidence).
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   LIGHT_TAP="$(python3 - <<'PYEOF2' || true
 import re
 try:
@@ -496,8 +564,7 @@ PYEOF2
   adb shell uimode night yes > /dev/null 2>&1 || true
   sleep 3
   adb exec-out screencap -p > screenshots/home-dark.png || true
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   DARK_TAP="$(python3 - <<'PYEOF2' || true
 import re
 try:
@@ -550,8 +617,7 @@ PYEOF2
   # the media controls live there, not in expand-notifications.
   adb shell am start -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
   sleep 3
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   SHADE_TRACK_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -603,7 +669,7 @@ PYEOF2
   PAUSE_XY="$(shade_xy 0.864 0.306)"
   echo "Tapping Pause in notification shade at $PAUSE_XY"
   adb shell input tap $PAUSE_XY || true
-  sleep 2
+  wait_for_session "state=PAUSED(2)" 6 || true
   adb exec-out screencap -p > screenshots/notification-shade-paused.png || true
   if adb shell dumpsys media_session | grep -q "state=PAUSED(2)"; then
     echo "SHADE PAUSE OK: media session paused from notification"
@@ -613,7 +679,7 @@ PYEOF2
   # Play again (same spot, button toggles).
   echo "Tapping Play in notification shade at $PAUSE_XY"
   adb shell input tap $PAUSE_XY || true
-  sleep 2
+  wait_for_session "state=PLAYING(3)" 6 || true
   if adb shell dumpsys media_session | grep -q "state=PLAYING(3)"; then
     echo "SHADE PLAY OK: media session resumed from notification"
   else
@@ -623,7 +689,7 @@ PYEOF2
   NEXT_XY="$(shade_xy 0.669 0.377)"
   echo "Tapping Next in notification shade at $NEXT_XY"
   adb shell input tap $NEXT_XY || true
-  sleep 2
+  wait_for_session "state=PLAYING(3)" 6 || true
   if adb shell dumpsys media_session | grep -q "state=PLAYING(3)"; then
     echo "SHADE NEXT OK: still playing after next (wrapped single-track queue)"
   else
@@ -635,7 +701,7 @@ PYEOF2
   FAV_XY="$(shade_xy 0.785 0.377)"
   echo "Tapping favourite in notification shade at $FAV_XY"
   adb shell input tap $FAV_XY || true
-  sleep 2
+  wait_for_session "Remove from favorites" 6 || true
   adb exec-out screencap -p > screenshots/notification-shade-fav.png || true
   if adb shell dumpsys media_session | grep -q "Remove from favorites"; then
     echo "SHADE FAVOURITE OK: custom action flipped to Remove from favorites"
@@ -674,8 +740,7 @@ PYEOF2
   adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
   sleep 3
   dismiss_anr
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   MENU_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -696,8 +761,7 @@ PYEOF2
     sleep 1
   fi
   # Strict search evidence: keyword hit vs no-match empty state.
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   SEARCH_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -730,8 +794,7 @@ PYEOF2
     sleep 1
   fi
   # Favourites flow: open player, tap heart, back, Playlists, Favorites card.
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   FAV_TRACK_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -746,8 +809,7 @@ PYEOF2
   if [ -n "${FAV_TRACK_TAP:-}" ]; then
     adb shell input tap $FAV_TRACK_TAP || true
     sleep 3
-    adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-    adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+    dump_ui
     HEART_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -788,8 +850,7 @@ PYEOF2
     fi
     adb shell input keyevent KEYCODE_BACK || true
     sleep 2
-    adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-    adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+    dump_ui
     PL_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -806,8 +867,7 @@ PYEOF2
       adb shell input tap $PL_TAP || true
       sleep 2
       adb exec-out screencap -p > screenshots/playlists.png || true
-      adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-      adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+      dump_ui
       FAV_CARD_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -824,8 +884,7 @@ PYEOF2
         adb shell input tap $FAV_CARD_TAP || true
         sleep 2
         adb exec-out screencap -p > screenshots/favorites.png || true
-        adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-        adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+        dump_ui
         # Count text ("1 首") is the reliable signal; the mini player
         # also contains the track title, so don't grep the title.
         if grep -q 'text="1 首"' window_dump.xml 2>/dev/null; then
@@ -839,8 +898,7 @@ PYEOF2
       # Unfavourite round-trip: player heart off -> track leaves Favorites.
       adb shell input keyevent KEYCODE_BACK || true
       sleep 1
-      adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-      adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+      dump_ui
       UNFAV_TRACK_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -859,8 +917,7 @@ PYEOF2
         sleep 1
         adb shell input keyevent KEYCODE_BACK || true
         sleep 2
-        adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-        adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+        dump_ui
         PL2_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -876,8 +933,7 @@ PYEOF2
         if [ -n "${PL2_TAP:-}" ]; then
           adb shell input tap $PL2_TAP || true
           sleep 2
-          adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-          adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+          dump_ui
           FAV2_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -894,8 +950,7 @@ PYEOF2
             adb shell input tap $FAV2_TAP || true
             sleep 2
             adb exec-out screencap -p > screenshots/favorites-empty.png || true
-            adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-            adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+            dump_ui
             if grep -q 'text="0 首"' window_dump.xml 2>/dev/null; then
               echo "FAVORITES REMOVE OK: track left Favorites page after unfavourite"
             else
@@ -936,15 +991,14 @@ w.close()
 PYEOF
   adb push pulse-long.wav /sdcard/Music/pulse-long.wav || true
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/pulse-long.wav || true
-  sleep 6
+  sleep 2
   adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
   sleep 3
-  for i in 1 2 3 4 5 6; do
-    adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-    adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    dump_ui
     if grep -q "pulse-long" window_dump.xml 2>/dev/null; then break; fi
     dismiss_anr
-    sleep 5
+    sleep 2
   done
   LONG_TAP="$(python3 - <<'PYEOF' || true
 import re
@@ -1001,15 +1055,13 @@ echo "== v1.0.8 sort direction + haptics settings =="
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 3
 dismiss_anr
-adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+dump_ui
 # Back out of the player only if we actually landed there (a blind
 # BACK on Home would exit the app).
 if grep -q 'content-desc="播放進度"' window_dump.xml 2>/dev/null; then
   adb shell input keyevent KEYCODE_BACK || true
   sleep 2
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
 fi
 first_track() {
   python3 - <<'PYEOF2' 2>/dev/null || true
@@ -1038,10 +1090,6 @@ try:
 except Exception:
     pass
 PYEOF2
-}
-dump_ui() {
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
 }
 SORT_BTN="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
@@ -1168,8 +1216,7 @@ adb shell am force-stop dev.pulse.kmp
 sleep 1
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 5
-adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+dump_ui
 adb exec-out screencap -p > screenshots/relaunch-no-dialog.png || true
 if grep -q 'text="Allow"' window_dump.xml 2>/dev/null; then
   echo "WARN: permission dialog shown on relaunch despite all granted"
@@ -1191,8 +1238,7 @@ adb shell am force-stop dev.pulse.kmp
 sleep 1
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 5
-adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+dump_ui
 adb exec-out screencap -p > screenshots/after-denial-relaunch.png || true
 if grep -q 'text="Allow"' window_dump.xml 2>/dev/null; then
   echo "WARN: notification dialog re-popped on relaunch after denial (bombardment)"
@@ -1201,8 +1247,7 @@ else
 fi
 # Settings -> 通知播放控制 row must re-request the dialog.
 dismiss_anr
-adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+dump_ui
 SET_TAP2="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -1223,8 +1268,7 @@ if [ -n "${SET_TAP2:-}" ]; then
   sleep 1
   adb shell input swipe 540 1800 540 700 400 || true
   sleep 1
-  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+  dump_ui
   NOTIF_ROW_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:

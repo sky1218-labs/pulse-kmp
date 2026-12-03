@@ -38,6 +38,21 @@ jobs:
           key: gradle-build-cache-${{ hashFiles('**/gradle.lockfile', 'gradle/libs.versions.toml') }}
           restore-keys: gradle-build-cache-
 
+      # Cache the SDK packages sdkmanager would otherwise download
+      # on every run. Paths are the ubuntu-latest runner image's
+      # ANDROID_HOME (/usr/local/lib/android/sdk); the install step
+      # below re-checks the directories, so a cache miss or an image
+      # change degrades to the old sdkmanager path, never to a
+      # broken build.
+      - name: Cache Android SDK packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-37.1
+            /usr/local/lib/android/sdk/build-tools/36.0.0
+            /usr/local/lib/android/sdk/licenses
+          key: android-sdk-37.1-bt36
+
       - name: Install Android SDK packages
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -46,20 +61,18 @@ jobs:
           fi
           echo "Using $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
-            "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+            echo "SDK packages already present (cache restore); skipping sdkmanager install"
+          else
+            "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
+              "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          fi
 
-      - name: Shared logic tests (JVM)
-        run: ./gradlew :shared:jvmTest --stacktrace
-
-      - name: Android unit tests
-        run: ./gradlew :androidApp:testDebugUnitTest --stacktrace
-
-      - name: Lint
-        run: ./gradlew :androidApp:lintDebug --stacktrace
-
-      - name: Build debug APK
-        run: ./gradlew :androidApp:assembleDebug --stacktrace
+      # One Gradle invocation for all four checks: separate calls
+      # each pay JVM + configuration startup. Fail-fast semantics
+      # are unchanged (a failing task still fails the job).
+      - name: Tests, lint, debug APK
+        run: ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest :androidApp:lintDebug :androidApp:assembleDebug --stacktrace
 
       - name: Upload test reports
         if: always()
@@ -107,6 +120,20 @@ jobs:
           key: gradle-build-cache-${{ hashFiles('**/gradle.lockfile', 'gradle/libs.versions.toml') }}
           restore-keys: gradle-build-cache-
 
+      # Same SDK caching as the build job, plus the emulator and
+      # the API 34 system image (the ~40-50s sdkmanager download
+      # this job used to pay on every run).
+      - name: Cache Android SDK + emulator image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-37.1
+            /usr/local/lib/android/sdk/build-tools/36.0.0
+            /usr/local/lib/android/sdk/emulator
+            /usr/local/lib/android/sdk/system-images/android-34
+            /usr/local/lib/android/sdk/licenses
+          key: android-sdk-37.1-bt36-emu34
+
       - name: Install Android SDK + emulator image
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -114,8 +141,12 @@ jobs:
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
           fi
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" || \
-            "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64"
+          if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ] && [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
+            echo "SDK + emulator image already present (cache restore); skipping sdkmanager install"
+          else
+            "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" || \
+              "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64"
+          fi
 
       - name: Build signed release APK (throwaway CI key)
         run: |
@@ -135,6 +166,40 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # AVD snapshot caching (android-emulator-runner README,
+      # "AVD caching"): cache the AVD + quickboot snapshot so the
+      # emulator resumes from a clean booted state (~15s) instead
+      # of a cold first boot every run. Cold first boots also put
+      # the system under indexing load, which made the launcher
+      # ANR and flake this job ("cannot verify playback without
+      # the test track"). Bump the key suffix if the system image
+      # or profile changes.
+      - name: AVD cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-34-google_apis-x86_64-pixel_6-v1
+
+      - name: Delete AVD lockfiles from cache
+        if: steps.avd-cache.outputs.cache-hit == 'true'
+        run: rm -f ~/.android/avd/*.avd/*.lock ~/.android/avd/*/*.lock
+
+      - name: Create AVD and generate snapshot for caching
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          disable-animations: false
+          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 4 -memory 4096
+          script: echo "Generated AVD snapshot for caching."
+
       - name: Boot emulator and launch the app
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -142,8 +207,9 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          force-avd-creation: false
           disable-animations: true
-          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          emulator-options: -no-snapshot-save -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 4 -memory 4096
           # Single line on purpose: the runner executes script lines
           # separately, so multi-line shell state (variables) is lost.
           script: bash ci/launch-test.sh
