@@ -100,8 +100,18 @@ CI 速度與穩定性（DECISIONS (ab)，2026-12-04 修復）：
   `dismiss_anr` 連續 3 次 force-stop launcher 處理。
 - 改前基準（2026-12-04 量測）：CI 程式碼變更時 launch-test
   714–777s、build 182–187s；模擬器冷開機 ~39s；
-  sdkmanager 下載 39–54s。改後數據以 Actions run 紀錄為準，
-  量測方法：Actions API 看 job/step 耗時，失敗看 job log。
+  sdkmanager 下載 39–54s；文件-only 的 run 曾因 ANR flake
+  連續失敗 2 次、第 3 次才過。
+- 改後（2026-12-04，文件/CI-only 變更，Gradle 任務多為
+  cache hit，build 數字不可直接與程式碼變更時相比；
+  launch-test 模擬器步驟可比）：暖快取 run 47227986441
+  總時長 497s（launch-test 493s、build 52s），attempt 1
+  通過、零 ANR；模擬器步驟 336–371s（改前 402–435s）；
+  sdkmanager 安裝步驟 6s（改前 39–54s）；snapshot 開機
+  ~12s（改前冷開機 ~39s）。冷快取 run（含一次性 snapshot
+  生成與 cache stage-out）約 620–633s。
+- 量測方法：Actions API 看 job/step 耗時，失敗看 job log；
+  歷史 runs 不要刪（2026-12-04 規則），量測才有依據。
 
 驗證標準（發布前全過才算完成）：全測試綠 + Lint 無 error +
 CI 綠 + 模擬器 gate 全過 + Release 綠 + 拆包核對（套件名、

@@ -982,3 +982,17 @@ GitHub Actions cache 文件。改後數據見 MAINTENANCE.md §2。
   升 v2。另在模擬器啟動前 `./gradlew --stop` 釋放 CPU/RAM；
   `dismiss_anr` 上移至 helpers，開機穩定等待改為主動
   dismiss 並延長預算。
+
+改後驗證（4 次 run）：47223247473 冷快取 620s 過、
+47224944749 暖快取因上述 snapshot 未穩定 ANR 失敗（第二
+輪修復的依據）、47226258937 第二輪冷快取 633s 過、
+47227986441 暖快取 497s 過（零 ANR、attempt 1）。模擬器
+步驟 402–435s → 336–371s；sdkmanager 安裝 39–54s → 6s
+（暖快取）；snapshot 開機 ~12s。注意：改後 runs 皆為
+文件/CI-only 變更，Gradle 任務多為 cache hit，build job
+數字與改前程式碼變更時不可直接相比；launch-test 模擬器
+步驟每 run 全跑，可比。仍存在的限制：模擬器步驟本身仍
+約 5.5 分鐘（1267 行腳本的循序 gate + 截圖證據），再壓
+需要拆 job 並行，屬另一個決策；ANR flake 已大幅降低但
+無法證明歸零，失敗時先看 log 是否為基礎設施 flake 再
+重跑。
