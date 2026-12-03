@@ -1,0 +1,310 @@
+package dev.pulse.kmp.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.pulse.kmp.data.SortTracks
+import dev.pulse.kmp.data.Track
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+fun HomeScreen(
+    vm: AppViewModel,
+    goScanner: () -> Unit,
+    goPlaylists: () -> Unit,
+    goSettings: () -> Unit,
+    openPlayer: () -> Unit,
+) {
+    val data by vm.data.collectAsStateWithLifecycle()
+    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    val updateHint by vm.updateHint.collectAsStateWithLifecycle()
+
+    var query by remember { mutableStateOf("") }
+    var favOnly by remember { mutableStateOf(false) }
+    var menuTrack by remember { mutableStateOf<Track?>(null) }
+    var confirmClearLibrary by remember { mutableStateOf(false) }
+    var showSort by remember { mutableStateOf(false) }
+    var showHomeMenu by remember { mutableStateOf(false) }
+
+    val sortKey = data.settings.librarySortKey
+    val sortDir = data.settings.librarySortDir
+
+    val visible = remember(data.tracks, query, favOnly, sortKey, sortDir) {
+        val base = if (favOnly) data.tracks.filter { it.favorite } else data.tracks
+        // Strict search (v1.0.5): every keyword must literally occur
+        // in title/artist/album/file name — no unrelated results.
+        val filtered = dev.pulse.kmp.data.TrackSearch.filter(base, query)
+        SortTracks.sort(filtered, sortKey, sortDir)
+    }
+    val recent = remember(data.tracks) {
+        val stamped = data.tracks.filter { it.addedAt > 0 }
+        if (stamped.size < 4) emptyList()
+        else stamped.sortedByDescending { it.addedAt }.take(8)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        // Header
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(vm.t("musicLibrary"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(vm.t("exploreYourMusic"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = goSettings) { Icon(Icons.Filled.Settings, contentDescription = vm.t("settings")) }
+            // Overflow as a compact dropdown anchored to the button
+            // (v1.0.5) — replaces the one-item AlertDialog with its
+            // big empty body. Items are existing features only.
+            Box {
+                IconButton(onClick = { showHomeMenu = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = "menu") }
+                DropdownMenu(
+                    expanded = showHomeMenu,
+                    onDismissRequest = { showHomeMenu = false },
+                    containerColor = pulsePalette.elevated,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(vm.t("rescan"), color = pulsePalette.text) },
+                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = pulsePalette.textSecondary) },
+                        onClick = { showHomeMenu = false; vm.autoScan(force = true) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(vm.t("sortBy"), color = pulsePalette.text) },
+                        leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = null, tint = pulsePalette.textSecondary) },
+                        onClick = { showHomeMenu = false; showSort = true },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(vm.t("clearLibrary"), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { showHomeMenu = false; confirmClearLibrary = true },
+                    )
+                }
+            }
+        }
+
+        // Update hint bar
+        if (updateHint != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    vm.t("updateHint", "v$updateHint"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { vm.checkForUpdateNow() }) { Text(vm.t("downloadUpdate")) }
+                IconButton(onClick = { vm.dismissUpdateHint() }) {
+                    Icon(Icons.Filled.Close, contentDescription = "dismiss")
+                }
+            }
+        }
+
+        // Actions
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = goScanner, modifier = Modifier.weight(1f)) { Text(vm.t("scanMusic")) }
+            OutlinedButton(onClick = goPlaylists, modifier = Modifier.weight(1f)) { Text(vm.t("playlist")) }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Search (shared PulseTextField style, v1.0.2)
+        PulseTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = vm.t("searchHint"),
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            showClear = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        )
+
+        // Recently added rail
+        if (query.isBlank() && !favOnly && recent.isNotEmpty()) {
+            Text(
+                vm.t("recentlyAdded"),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
+            )
+            LazyRow(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(recent, key = { it.id }) { tr ->
+                    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Column(
+                        Modifier
+                            .width(112.dp)
+                            .pressScale(interaction, pressedScale = 0.97f)
+                            .clickable(interactionSource = interaction, indication = null) {
+                                vm.playTrack(tr, recent); openPlayer()
+                            }
+                            .padding(8.dp),
+                    ) {
+                        ArtworkImage(tr.playableUri, 88, cornerRadius = PulseTokens.RadiusArt)
+                        Text(tr.displayTitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(tr.artist, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        // List head: count + favourites filter + sort
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (query.isBlank()) "${visible.size}" else "${vm.t("results")} · ${visible.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { favOnly = !favOnly }) {
+                Icon(
+                    if (favOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = vm.t("favorites"),
+                    tint = if (favOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = { showSort = true }) {
+                Icon(Icons.Filled.Sort, contentDescription = null)
+                Spacer(Modifier.width(4.dp))
+                Text(vm.t("sort" + sortKey.replaceFirstChar { it.uppercase() }))
+                Text(if (sortDir == "asc") " ↑" else " ↓")
+            }
+        }
+
+        if (data.tracks.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(vm.t("emptyLibrary"), style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Text(vm.t("emptyLibraryHint"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = goScanner) { Text(vm.t("scanMusic")) }
+                }
+            }
+        } else if (visible.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(vm.t("noResults"), style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (query.isBlank()) vm.t("tryOtherKeywords") else vm.t("noResultsFor", query.trim()),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    bottom = PulseTokens.MiniPlayerClearance,
+                ),
+            ) {
+                items(visible, key = { it.id }) { tr ->
+                    TrackRow(
+                        track = tr,
+                        isCurrent = snapshot.currentId == tr.id,
+                        isPlaying = snapshot.playing,
+                        onClick = { vm.playTrack(tr, visible); openPlayer() },
+                        onMenu = { menuTrack = tr },
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- dialogs ----
+
+    if (showSort) {
+        PulseSortDialog(
+            vm = vm,
+            title = vm.t("sortBy"),
+            options = SortTracks.KEYS.map { it to vm.t("sort" + it.replaceFirstChar { c -> c.uppercase() }) },
+            selectedKey = sortKey,
+            ascending = sortDir == "asc",
+            showDirectionButtons = true,
+            onSelect = { key ->
+                if (key == sortKey) {
+                    vm.updateSettings { it.copy(librarySortDir = if (sortDir == "asc") "desc" else "asc") }
+                } else {
+                    vm.updateSettings { it.copy(librarySortKey = key, librarySortDir = SortTracks.defaultDir(key)) }
+                }
+                showSort = false
+            },
+            onDirection = { asc ->
+                vm.updateSettings { it.copy(librarySortDir = if (asc) "asc" else "desc") }
+            },
+            onDismiss = { showSort = false },
+        )
+    }
+
+    menuTrack?.let { tr ->
+        TrackMenuHost(vm = vm, track = tr, playlistId = null, onDismiss = { menuTrack = null })
+    }
+
+    if (confirmClearLibrary) {
+        AlertDialog(
+            onDismissRequest = { confirmClearLibrary = false },
+            title = { Text(vm.t("clearLibrary")) },
+            text = { Text(vm.t("clearLibraryConfirm")) },
+            confirmButton = {
+                TextButton(onClick = { vm.clearLibrary(); confirmClearLibrary = false; vm.showToast(vm.t("libraryCleared")) }) {
+                    Text(vm.t("delete"))
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearLibrary = false }) { Text(vm.t("cancel")) } },
+        )
+    }
+}

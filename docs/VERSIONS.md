@@ -1,0 +1,83 @@
+# Versions — locked 2026-12-02
+
+Every version is **exact-pinned** (no floating versions, no alpha/beta/rc
+in the release path). Sources of truth: `gradle/libs.versions.toml`
+(version catalog), `gradle/wrapper/gradle-wrapper.properties` (Gradle),
+and the Gradle lockfiles (`gradle.lockfile`, generated with
+`--write-locks` and committed). All versions below were verified as the
+latest **stable** releases on 2026-12-02 against official sources
+(Android Developers release pages, JetBrains/Kotlin compatibility docs,
+Maven Central).
+
+## Toolchain
+
+| Component | Version | Notes |
+|---|---|---|
+| Kotlin / KMP plugin | 2.4.21 | Latest stable; also the Kotlin version Haze 2.1.0 was built with |
+| Android Gradle Plugin | 9.3.3 | AGP 9.5.3 exists but exceeds the JetBrains KMP compatibility table (Gradle ≤ 9.7.0 / AGP ≤ 9.3.1), so 9.3.3 is the newest *verified-compatible* stable for KMP |
+| Gradle wrapper | 9.7.1 | Within the KMP compatibility table |
+| JDK | 17 (Temurin 17.0.21) | AGP 9 requires JDK 17+; 17 is the LTS line AGP is tested against. Do not run AGP on JDK 25 |
+| compileSdk | 37.1 (37 + minor 1) | Required by Compose 1.13 |
+| targetSdk | 37 | |
+| minSdk | 24 | Nothing in the locked stable toolchain forces higher: Media3 1.11.1 stable requires API 23, Compose BOM 2026.11.01 + AGP 9.3.x are used with minSdk 24 in current projects, Haze supports API 23+. |
+| Build Tools | 36.0.0 | AGP 9 minimum |
+
+## Libraries (all stable, exact-pinned in the version catalog)
+
+| Library | Version | Purpose / verification |
+|---|---|---|
+| Compose BOM | 2026.11.01 | Compose 1.13, Material 3 1.5.0. Requires Kotlin ≥ 2.2 + compileSdk 37.1 (both satisfied) |
+| Media3 (exoplayer, session, common) | 1.11.1 | Latest stable (1.12.0 is rc — excluded). ExoPlayer + MediaSessionService foreground playback, Google's official architecture |
+| kotlinx-coroutines | 1.11.0 | |
+| kotlinx-serialization-json | 1.13.0 | `library.json` persistence |
+| AndroidX lifecycle | 2.11.1 | runtime-ktx, runtime-compose, viewmodel-compose |
+| activity-compose | 1.13.0 | |
+| core-ktx | 1.19.1 | |
+| material-icons-extended | BOM-managed (1.7.8 via BOM 2026.11.01) | 1.0.0: standalone pin removed. Official BOM mapping lists icons-extended → 1.7.8, identical to the old pin, so there was no mismatch; BOM management prevents future drift. See `docs/KMP_BEST_PRACTICES.md` §7 |
+| Haze + Haze Blur | 2.1.0 | Backdrop blur for the MiniPlayer glass pill — the only glass surface. Apache-2.0, actively maintained (2.1.0 released 2026-11-02, built with Kotlin 2.4.21 + Compose Multiplatform 1.12.2). Android API 23+. If blur is unavailable (Android < 12), Haze draws a translucent scrim and the pill keeps its glass-token fill — same fallback behaviour as the old CSS `@supports` rule |
+| sh.calvin.reorderable | 3.1.0 | Playlist drag-to-reorder (long-press handle). Apache-2.0, KMP, Maven Central. Small single library; hand-rolled `dragAndDrop` has known first-item gesture bugs (docs/DECISIONS.md (p)) |
+| JUnit | 4.13.2 | Android unit tests |
+| kotlin-test / kotlin-test-junit | 2.4.21 | Shared-module tests (jvmTest) |
+
+## Deliberately NOT used
+
+- **Room / SQLDelight** — not used. The library stays a single
+  `library.json` document; playback positions (the one high-frequency
+  table) use framework SQLite via `SQLiteOpenHelper` (zero added
+  dependencies — docs/DECISIONS.md (m)/(p)). SQLDelight 2.4.1 was
+  evaluated and rejected for a single table on APK-size grounds.
+- **Compose Multiplatform UI** — UI is Jetpack Compose (Android). The
+  `shared` module holds logic only (commonMain). iOS targets are
+  declared for structure; no iOS app is built or shipped.
+- **Navigation library / Coil** — the app uses its own back-stack state
+  (6 screens) and a small MediaMetadataRetriever artwork cache; adding
+  libraries here would be surface area without benefit.
+- **Experimental APIs** — none in the release path. The one experimental
+  feature evaluated (Haze `HazeInput.Backdrop` native window blur on
+  Android 17+) is **not** enabled; the stable `HazeInput.Sources`
+  path is used instead.
+
+## CI actions (SHA-pinned)
+
+| Action | Pin |
+|---|---|
+| actions/checkout | `3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1) |
+| actions/setup-java | `ad2b38190b15e4d6bdf0c97fb4fca8412226d287` (v5.3.0) |
+| gradle/actions/setup-gradle | `8da46b539cd8fe6ab27ca75128919a18d757604c` (v6.4.1) |
+| actions/cache | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` (v6.1.0) |
+| actions/upload-artifact | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2) |
+| softprops/action-gh-release | `b4309332981a82ec1c5618f44dd2e27cc8bfbfda` (v3.0.0) |
+
+## Release build (1.0.0)
+
+`isMinifyEnabled=false`, `isShrinkResources=false` since 1.0.0 (the
+a pre-release device launch crash shipped R8 with an empty
+`proguard-rules.pro`). Keep rules are written and ready; re-enabling
+minify requires a device-verified release candidate first. See
+`docs/KMP_BEST_PRACTICES.md` §6.
+
+## Upgrade policy
+
+Bump one axis at a time (Kotlin → AGP/Gradle → Compose → Media3),
+re-run the full verification (tests + release build + APK inspection),
+and update this table in the same commit. Never float a version.

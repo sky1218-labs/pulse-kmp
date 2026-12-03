@@ -1,0 +1,125 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0
+        with:
+          distribution: temurin
+          java-version: "17.0.21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
+          fi
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
+            "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 secret is missing" >&2
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Run tests
+        run: ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest --stacktrace
+
+      - name: Build signed release AAB, then APKs
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          # ABI splits + resource shrinking break bundleRelease
+          # (multiple shrunk-resources files, issuetracker 402800800):
+          # build the bundle with splits disabled, stash it, then
+          # clean and build the split APKs.
+          SIGNING="-Ppulse.keystoreFile=$RUNNER_TEMP/release.jks -Ppulse.keystorePassword=$KEYSTORE_PASSWORD -Ppulse.keyAlias=$KEY_ALIAS -Ppulse.keyPassword=$KEY_PASSWORD"
+          ./gradlew :androidApp:bundleRelease -Ppulse.noSplits=true $SIGNING --stacktrace
+          mkdir -p dist
+          cp androidApp/build/outputs/bundle/release/*.aab dist/pulse-android.aab
+          ./gradlew :androidApp:clean :androidApp:assembleRelease $SIGNING --stacktrace
+
+      - name: Verify signatures and collect artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          for apk in androidApp/build/outputs/apk/release/*.apk; do
+            name="$(basename "$apk")"
+            case "$name" in
+              *arm64-v8a*) out="pulse-android-arm64-v8a.apk" ;;
+              *armeabi-v7a*) out="pulse-android-armeabi-v7a.apk" ;;
+              *universal*) out="pulse-android-universal.apk" ;;
+              *) out="$name" ;;
+            esac
+            echo "== $apk -> dist/$out"
+            "$APKSIGNER" verify --verbose --print-certs "$apk"
+            "$AAPT" dump badging "$apk" | head -5
+            cp "$apk" "dist/$out"
+          done
+          # AAB was stashed into dist/ by the build step (before clean).
+          test -f dist/pulse-android.aab
+          ls -la dist
+          sha256sum dist/*
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pulse-release
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
+        with:
+          files: dist/*
+          generate_release_notes: false
+          body: |
+            ## Pulse ${{ github.ref_name }} — Kotlin Multiplatform
+
+            Local-first music player for Android (KMP shared logic +
+            Jetpack Compose + Media3). No account. No cloud.
+
+            ### Download
+            - `pulse-android-arm64-v8a.apk` — most modern phones
+            - `pulse-android-armeabi-v7a.apk` — older 32-bit devices
+            - `pulse-android-universal.apk` — any device
+            - `pulse-android.aab` — app bundle
+
+            ### Installing — read this
+            - This is a **standalone app** (package `dev.pulse.kmp`,
+              own signing key, version line from 1.0.0). It does not
+              upgrade any earlier Pulse build.
+            - If an older Pulse app is installed, **uninstall it
+              first**, then install this APK. Playlists and playback
+              positions start fresh; music files are untouched.
+            - Minimum Android: API 24 (Android 7.0).
+
+            See CHANGELOG.md for details.
