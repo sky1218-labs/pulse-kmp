@@ -29,14 +29,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      # Speed: persist the Gradle build cache across runs (setup-gradle
-      # already caches dependencies/wrapper; this keeps task outputs).
-      - name: Cache Gradle build cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.gradle/caches/build-cache-*
-          key: gradle-build-cache-${{ hashFiles('**/gradle.lockfile', 'gradle/libs.versions.toml') }}
-          restore-keys: gradle-build-cache-
+      # No separate build-cache actions/cache step: setup-gradle
+      # already caches the Gradle User Home including the local
+      # build cache (Gradle docs, "Gradle on GitHub Actions"). The
+      # extra step duplicated that directory and, with an exact-key
+      # hit every run, never saved fresh entries back.
 
       # Cache the SDK packages sdkmanager would otherwise download
       # on every run. Staged under ~/sdk-cache (user-owned):
@@ -135,13 +132,6 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-
-      - name: Cache Gradle build cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.gradle/caches/build-cache-*
-          key: gradle-build-cache-${{ hashFiles('**/gradle.lockfile', 'gradle/libs.versions.toml') }}
-          restore-keys: gradle-build-cache-
 
       # Same home-dir SDK caching as the build job, plus the
       # emulator and the API 34 system image (the ~40-50s
