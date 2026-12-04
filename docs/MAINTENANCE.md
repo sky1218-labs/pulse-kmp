@@ -30,7 +30,8 @@ androidApp/   Jetpack Compose UI + Media3 播放（ExoPlayer +
               MediaSessionService 前台服務）、MediaStore 掃描、
               library.json 持久化、框架 SQLite 播放位置。
               設計 token 在 ui/PulseTokens.kt。
-ci/           CI 模擬器驗證腳本（launch-test.sh 與各 gate）。
+ci/           CI 模擬器驗證腳本（launch-common.sh 共用 setup
+              + launch-core.sh / launch-ui.sh 兩組 gate）。
 .github/      ci.yml（測試+Lint+模擬器真播放驗證）、
               release.yml（tag 觸發簽名發布）。
 ```
@@ -68,31 +69,39 @@ build-tools 36.0.0。不要用 JDK 25 跑 AGP 9。
 ./gradlew :androidApp:assembleRelease :androidApp:bundleRelease
 ```
 
-CI（`.github/workflows/ci.yml`）三個 job：
+CI（`.github/workflows/ci.yml`）四個 job：
 
-1. `build` — 測試 + Lint + debug APK（單一 gradle 呼叫）。
-2. `launch-test` — 用臨時 CI 金鑰建簽名 release APK，在 API 34
-   模擬器安裝啟動並跑一整套 gate（真播放、續播、通知、
-   通知欄按鈕、收藏、長檔、睡眠倒數、權限情境、排序方向、
-   觸覺設定等）。**這是發布前最重要的驗證**：歷史上出過
-   「debug 全綠、release 一開就閃退」的事故。
+1. `build` — 測試 + Lint + debug APK + 簽名 release APK
+   （臨時 CI 金鑰，單一 gradle 呼叫），release APK 以
+   artifact 傳給 launch job。
+2. `launch-core` / `launch-ui` — 並行的模擬器 gate（共用
+   `ci/launch-common.sh`）：core 跑真播放、睡眠倒數、續播、
+   長檔；ui 跑轉場截圖、通知欄按鈕、收藏、排序方向、觸覺
+   設定、權限情境。**這是發布前最重要的驗證**：歷史上出過
+   「debug 全綠、release 一開就閃退」的事故。兩 job 不跑
+   Gradle、不寫 Gradle 快取。
 3. `lockfiles` — 手動觸發（workflow_dispatch），升版後重產
-   Gradle lockfile 再 commit 回來。
+   Gradle lockfile 再 commit 回來（快取唯讀）。
 
 CI 速度與穩定性（DECISIONS (ab)，2026-12-04 修復）：
 
 - **AVD snapshot 快取**：`~/.android/avd/*` + `~/.android/adb*`
-  以 `avd-34-google_apis-x86_64-pixel_6-v1` 為 key 快取；
+  以 `avd-34-google_apis-x86_64-pixel_6-v2` 為 key 快取；
   miss 時先生成乾淨 snapshot，正式跑以
   `force-avd-creation: false` + `-no-snapshot-save` 恢復。
   改 API level/target/arch/profile 或系統映像大更新時，
-  把 key 後綴 `v1` 往上加，否則會恢復到不相容的 AVD。
+  把 key 後綴往上加，否則會恢復到不相容的 AVD。
 - **SDK 快取**：platforms/build-tools/emulator/system-images
-  以 actions/cache 存，install step 檢查目錄存在就跳過
-  sdkmanager；miss 時自動退回下載，不會壞。
-- **Gradle 快取**：setup-gradle 快取 Gradle User Home（含
-  build cache）；另有跨 job 共用的 `gradle-build-cache-*`
-  actions/cache（CI 與 Release 同 key）。
+  以 actions/cache 存（固定 key），install step 檢查目錄
+  存在就跳過 sdkmanager；miss 時自動退回下載，不會壞。
+- **Gradle 快取**：只用 setup-gradle 內建快取（Gradle User
+  Home 含 build cache）。不要再加自訂 build-cache
+  actions/cache：與內建存同一目錄，且 exact-key 命中時
+  永不回存，會凍結（DECISIONS (ac) 實證）。setup-gradle 的
+  gradle-home 條目 key 含 commit SHA，每 commit 每個有跑
+  Gradle 的 job 會新增一份 ~4.8 MB——屬正常，靠 7 天未讀
+  刪除 + 10 GB LRU 收斂；不要讓不跑 Gradle 的 job 也寫
+  快取（launch job 已不設 Gradle，lockfiles 唯讀）。
 - **flake 規則**：gate 不准拿掉或改假通過；重試只准用在
   已證明的基礎設施 flake（例如模擬器 ANR），且要在
   DECISIONS 記錄。已知 flake：冷開機負載下 launcher ANR
@@ -110,6 +119,13 @@ CI 速度與穩定性（DECISIONS (ab)，2026-12-04 修復）：
   sdkmanager 安裝步驟 6s（改前 39–54s）；snapshot 開機
   ~12s（改前冷開機 ~39s）。冷快取 run（含一次性 snapshot
   生成與 cache stage-out）約 620–633s。
+- 第二輪改後（DECISIONS (ac)，2026-12-04）：暖快取 run
+  47264571461 總時長 **399s**（build 66s、launch-core
+  251s、launch-ui 328s）；build job Gradle step 26s
+  （66/135 FROM-CACHE）。Release dry-run（workflow_dispatch，
+  不發版）暖快取 96s（build step 41s、test 48s 並行）；
+  舊單 job 實測 337s。注意新 job 名的 Gradle 快取首跑
+  冷（build step 曾 402s），第二次起才暖。
 - 量測方法：Actions API 看 job/step 耗時，失敗看 job log；
   歷史 runs 不要刪（2026-12-04 規則），量測才有依據。
 
@@ -132,7 +148,7 @@ versionCode、權限、service 宣告、簽名憑證與上一版一致）。
 4. **commit 疊加推送**：正常往後疊 commit。**不要 squash、
    不要刪舊 Release/tag/Actions 紀錄**（2026-12-04 規則，
    除非用戶明說要刪）。
-5. **等 CI 綠**（含 launch-test gate）。
+5. **等 CI 綠**（含 launch-core / launch-ui gate）。
 6. **打 tag** `vX.Y.Z` 推送 → `release.yml` 自動建簽名
    APK（arm64-v8a / armeabi-v7a / universal）+ AAB、驗簽名、
    發 GitHub Release。
@@ -198,7 +214,7 @@ versionCode、權限、service 宣告、簽名憑證與上一版一致）。
 5. 註解只留必要的：決策理由、已知坑警告、複雜邏輯、
    公開 API 文件；不要寫版本標記（「v1.0.x 加入」）、不要
    重述程式碼。歷史敘事寫 DECISIONS，不寫註解。
-6. 完成後：全測試 + Lint + CI（含 launch-test）全綠才發布；
+6. 完成後：全測試 + Lint + CI（含 launch gate）全綠才發布；
    CHANGELOG + DECISIONS 同步；實機未驗的項目如實列出。
 
 性能紅線（詳見 AGENTS.md）：播放進度不得觸發整頁重組；

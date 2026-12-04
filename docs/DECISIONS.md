@@ -996,3 +996,75 @@ GitHub Actions cache 文件。改後數據見 MAINTENANCE.md §2。
 需要拆 job 並行，屬另一個決策；ANR flake 已大幅降低但
 無法證明歸零，失敗時先看 log 是否為基礎設施 flake 再
 重跑。
+
+## (ac) CI 第二輪加速 + Actions 快取整理（2026-12-04，純 CI/文件、無版號）
+
+用戶要求：打包再加速、參考成熟專案做法、整理 GitHub Actions
+快取（覺得每次 run 都建一堆垃圾 cache）、做到最好且 gate 一個
+不少。
+
+量測（Actions API + job log 實測，改前基準為 (ab) 改後狀態）：
+- Gradle build cache 命中：build job 40/81 actionable tasks
+  FROM-CACHE（49%）、launch-test 34/78（44%），連續 5 個 run
+  完全相同（程式碼未變）；其餘 executed 多為不可快取任務
+  （test/lint/package）與輸入有變的任務。
+- Actions caches 共 27 份、9.78 GB（上限 10 GB/repo，LRU
+  淘汰 + 7 天未讀刪除，GitHub 官方文件）：AVD v1 2.95 GB
+  （已被 v2 取代）、AVD v2 2.68 GB、SDK emu34 1.94 GB、
+  dependencies 四份（365+366+122+122 MB，不同 job 解析圖）、
+  transforms 三份、自訂 gradle-build-cache 229 MB、wrapper
+  151 MB、gradle-home-v2 九份（每 commit 每 job 一份 ~4.8 MB，
+  setup-gradle 內建 key 含 commit SHA）。
+- 自訂 `gradle-build-cache-*` actions/cache 與 setup-gradle
+  內建快取（Gradle User Home 含 build cache，官方文件
+  docs.gradle.org「Gradle on GitHub Actions」）存同一目錄；
+  且 exact-key 每 run 命中 → 永不回存新內容，自 2026-12-03
+  21:21 凍結。移除後 FROM-CACHE 不變（40/34，run
+  47262009119 實證），證實純重複。
+- Release 歷史耗時（舊紀錄多已被清理，只剩可查者）：run
+  47212332939 總 337s（單 job：tests 58s + bundle/assemble
+  233s）；47207961324 被取消不計。
+
+修法（來源：Gradle 官方 GitHub Actions 指南、setup-gradle
+文件、android-emulator-runner README、GitHub cache 文件）：
+- 移除三處自訂 build-cache actions/cache（ci.yml ×2、
+  release.yml ×1），只留 setup-gradle 內建快取。
+- launch-test 拆兩個並行 job：`launch-core`（播放/睡眠
+  倒數/續播/長檔）與 `launch-ui`（轉場截圖/通知欄/收藏/
+  排序/觸覺/權限情境），共用 `ci/launch-common.sh`；gate
+  內容逐行搬移、OK 行與 exit 1 數量核對一致。release APK
+  改由 build job 一次建好（單一 Gradle 呼叫含 tests+lint+
+  debug+release）以 artifact 傳給兩個 launch job；launch
+  job 不再跑 Gradle（不設 JDK/Gradle、不寫 Gradle 快取，
+  是快取不再每 run 新增的主因之一）。lockfiles job 改
+  `cache-read-only: true`（官方文件：非主要 job 只讀不寫）。
+- Release workflow 拆 `test`/`build`/`publish`：test 與
+  build 並行，publish needs 兩者；workflow_dispatch 即
+  dry-run（publish 步驟以 tag ref 把關，不會誤發）。
+- 快取清理（API 刪除 10 份）：AVD v1、重複的舊 SDK 條目、
+  未被還原過的 dependencies、舊 commit 的 gradle-home-v2
+  六份、自訂 build-cache。9.78 GB → 6.33 GB（清理當下）；
+  之後新 job 會再建自己的條目，總量由 7 天未讀 + LRU
+  自然收斂，重點是 key 穩定複用而非每次新建：SDK/AVD 用
+  固定 key，Gradle 類由 setup-gradle 管理。
+- 已知坑（本次 dry-run 實證）：release build job 的 key
+  alias secret 名是 `ANDROID_KEY_ALIAS`，寫錯會產出未簽名
+  APK 且 apksigner 驗證失敗（run 47265637528）。
+
+改後驗證：
+- CI run 47262009119（僅移除自訂快取）：478s、FROM-CACHE
+  不變。run 47263027170（拆 job 首跑，build job 冷跑
+  release 變體 313s）：694s 全綠、兩 job gate OK 行齊全。
+  run 47264571461（暖）：**399s**（build 66s，其中 Gradle
+  step 26s、66/135 FROM-CACHE；launch-core 251s；
+  launch-ui 328s）。對照 (ab) 改後 497s → 399s。
+- Release dry-run：47265637528 失敗（secret 名寫錯，見上）；
+  47266698931 成功 354s（build step 304s，新 job 名快取
+  未暖）；47267461599 成功 **96s**（build step 41s，幾乎
+  全 FROM-CACHE；test 48s 並行）。真 tag 發布另加 release
+  notes + publish 約 10s（推估，未實測）。
+- 仍存在的限制：launch-ui 的模擬器步驟仍約 4 分鐘（腳本
+  內截圖/等待為主，量測間隔與缺席檢查 dwell 不動）；再壓
+  需把 launch job 改為自建 APK 取消對 build 的等待，但會
+  變回多個 Gradle 快取寫入者，未做。ANR flake 無法證明
+  歸零（同 (ab)）。
