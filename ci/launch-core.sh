@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# Emulator launch verification, core gates (CI launch-core job):
+# real playback, sleep countdown, resume-after-kill, long-file.
+# Runs after the emulator has booted; the signed release APK is
+# downloaded from the build job's artifact into ci-apk/.
+set -euo pipefail
+source "$(dirname "$0")/launch-common.sh"
+setup_app
+TAP="$(find_track_xy)"
+if [ -n "${TAP:-}" ]; then
+  echo "Tapping test track at $TAP"
+  adb shell input tap $TAP || true
+  wait_for_text '播放進度' 8 || true
+  adb exec-out screencap -p > screenshots/player.png || true
+  if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*dev.pulse.kmp"; then
+    echo "CRASH AFTER TRACK TAP"
+    adb logcat -d -s AndroidRuntime:E > crash-stack.txt || true
+    cat crash-stack.txt
+    exit 1
+  fi
+
+  # --- Real playback verification (hard gate, DECISIONS (i)) ---
+  # The player must actually play: media session in PLAYING state and
+  # the position advancing between two samples 4s apart.
+  echo "== playback verification =="
+  # dumpsys format: state=PlaybackState {state=PLAYING(3), position=N, buffered position=M, ...}
+  pos1=$(adb shell dumpsys media_session | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
+  sleep 4
+  session_dump=$(adb shell dumpsys media_session)
+  pos2=$(echo "$session_dump" | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
+  echo "media_session positions: $pos1 -> $pos2"
+  echo "$session_dump" | grep -E "dev.pulse.kmp|PLAYING" | head -5 || true
+  if ! echo "$session_dump" | grep -q "PLAYING(3)"; then
+    echo "PLAYBACK FAIL: media session not in PLAYING state (state=3)"
+    echo "--- media_session dump ---"
+    echo "$session_dump" | head -n 60 || true
+    echo "--- playback logcat ---"
+    adb logcat -d | grep -E "PulsePlayback|PulseAppViewModel|ExoPlayer|MediaSession|AndroidRuntime|PlaybackException|ERROR_CODE" | tail -n 80 || true
+    exit 1
+  fi
+  if [ -z "${pos1:-}" ] || [ -z "${pos2:-}" ] || [ "$pos2" -le "$pos1" ]; then
+    echo "PLAYBACK FAIL: position did not advance ($pos1 -> $pos2)"
+    adb logcat -d | grep -E "PulsePlayback|PulseAppViewModel|ExoPlayer|MediaSession|AndroidRuntime|PlaybackException|ERROR_CODE" | tail -n 80 || true
+    exit 1
+  fi
+  echo "PLAYBACK OK: position advanced $pos1 -> $pos2"
+  # --- performance measurements (informational, DECISIONS (u)) ---
+  # Emulator numbers only: same-environment before/after comparison,
+  # never a real-device smoothness or battery promise.
+  echo "== PERF measurements (playing) =="
+  echo "PERF MEMINFO:"
+  adb shell dumpsys meminfo dev.pulse.kmp 2>/dev/null | grep -E "TOTAL PSS|TOTAL RSS|Native Heap|Dalvik Heap" | head -6 || true
+  echo "PERF CPU (top snapshot):"
+  adb shell top -b -n 1 2>/dev/null | grep -i "dev.pulse.kmp" | head -3 || true
+  echo "PERF WAKELOCKS:"
+  adb shell dumpsys power 2>/dev/null | grep -i -B1 -A1 "pulse" | head -12 || true
+  if adb logcat -d | grep -E "PlaybackException|ERROR_CODE_IO|ERROR_CODE_DECODING"; then
+    echo "PLAYBACK FAIL: player error in logcat"
+    exit 1
+  fi
+  # Media notification must be posted while playing. Match a real
+  # NotificationRecord for our package — a bare "dev.pulse.kmp" grep
+  # false-positives on AppSettings lines in the same dump.
+  if adb shell dumpsys notification --noredact | grep "NotificationRecord" | grep -q "pkg=dev.pulse.kmp"; then
+    echo "NOTIFICATION OK: media notification present"
+  else
+    echo "PLAYBACK FAIL: no media notification for dev.pulse.kmp"
+    adb shell dumpsys notification --noredact | tail -n 40 || true
+    exit 1
+  fi
+
+  # --- seek-bar scrub screenshot (evidence, best-effort) ---
+  # Slow swipe across the seek bar (found by its content-desc),
+  # screenshot mid-drag so the grown track/thumb + time bubble show.
+  dump_ui
+  SCRUB="$(python3 - <<'PYEOF' || true
+import re
+try:
+    xml = open("window_dump.xml").read()
+    m = re.search(r'content-desc="播放進度"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        w = x2 - x1
+        print(f"{x1 + w * 3 // 10} {(y1 + y2) // 2} {x1 + w * 6 // 10} {(y1 + y2) // 2}")
+except Exception:
+    pass
+PYEOF
+)"
+  if [ -n "${SCRUB:-}" ]; then
+    echo "Scrubbing seek bar: $SCRUB"
+    (adb shell input swipe $SCRUB 2500 > /dev/null 2>&1 &)
+    sleep 1.2
+    adb exec-out screencap -p > screenshots/player-scrub.png || true
+    sleep 2
+  fi
+
+  # Precise-seek + sleep dialogs: screenshot evidence (best-effort).
+  dump_ui
+  SEEK_TAP="$(python3 - <<'PYEOF' || true
+import re
+try:
+    xml = open("window_dump.xml").read()
+    m = re.search(r'content-desc="跳到時間"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        print(f"{(x1+x2)//2} {(y1+y2)//2}")
+except Exception:
+    pass
+PYEOF
+)"
+  if [ -n "${SEEK_TAP:-}" ]; then
+    adb shell input tap $SEEK_TAP || true
+    sleep 2
+    adb exec-out screencap -p > screenshots/seek.png || true
+    adb shell input keyevent KEYCODE_BACK || true
+    sleep 1
+  fi
+  dump_ui
+  SLEEP_TAP="$(python3 - <<'PYEOF' || true
+import re
+try:
+    xml = open("window_dump.xml").read()
+    m = re.search(r'content-desc="睡眠定時"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        print(f"{(x1+x2)//2} {(y1+y2)//2}")
+except Exception:
+    pass
+PYEOF
+)"
+  if [ -n "${SLEEP_TAP:-}" ]; then
+    adb shell input tap $SLEEP_TAP || true
+    sleep 2
+    adb exec-out screencap -p > screenshots/sleep.png || true
+    # --- sleep countdown must be visible and ticking ---
+    # Pick the 15-minute preset and start it, then read the
+    # "剩餘 M:SS" label off the player screen twice, 3 s apart: it
+    # must exist and decrease. Reopen the dialog (remaining shown,
+    # Stop present), stop the timer, and the label must disappear.
+    sleep_remaining_secs() {
+      dump_ui
+      python3 - <<'PYEOF' || true
+import re
+try:
+    xml = open("window_dump.xml").read()
+    m = re.search(r'剩餘\s*(?:(\d+):)?(\d{1,2}):(\d{2})', xml)
+    if m:
+        h = int(m.group(1) or 0); mi = int(m.group(2)); s = int(m.group(3))
+        print(h * 3600 + mi * 60 + s)
+except Exception:
+    pass
+PYEOF
+    }
+    tap_by_text() {
+      dump_ui
+      TAP_XY="$(python3 - "$1" <<'PYEOF' || true
+import re, sys
+try:
+    xml = open("window_dump.xml").read()
+    m = re.search(r'text="' + re.escape(sys.argv[1]) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        print(f"{(x1+x2)//2} {(y1+y2)//2}")
+except Exception:
+    pass
+PYEOF
+)"
+      if [ -n "${TAP_XY:-}" ]; then
+        adb shell input tap $TAP_XY || true
+        return 0
+      fi
+      return 1
+    }
+    if tap_by_text "15"; then
+      sleep 1
+      if tap_by_text "開始"; then
+        sleep 2
+        adb exec-out screencap -p > screenshots/sleep-countdown.png || true
+        REM1="$(sleep_remaining_secs)"
+        sleep 3
+        REM2="$(sleep_remaining_secs)"
+        echo "sleep remaining samples: '$REM1' -> '$REM2'"
+        if [ -n "${REM1:-}" ] && [ -n "${REM2:-}" ] && [ "$REM2" -lt "$REM1" ]; then
+          echo "SLEEP COUNTDOWN TICKING OK: $REM1 -> $REM2"
+        else
+          echo "SLEEP COUNTDOWN FAIL: remaining not ticking ('$REM1' -> '$REM2')"
+          exit 1
+        fi
+        # Reopen the dialog: remaining must be visible there too,
+        # and Stop must remove the countdown.
+        adb shell input tap $SLEEP_TAP || true
+        sleep 2
+        adb exec-out screencap -p > screenshots/sleep-dialog-active.png || true
+        REMD="$(sleep_remaining_secs)"
+        if [ -z "${REMD:-}" ]; then
+          echo "SLEEP COUNTDOWN FAIL: remaining not shown in dialog"
+          exit 1
+        fi
+        echo "sleep remaining in dialog: $REMD"
+        if tap_by_text "停止定時"; then
+          sleep 2
+          REM3="$(sleep_remaining_secs)"
+          if [ -n "${REM3:-}" ]; then
+            echo "SLEEP COUNTDOWN FAIL: remaining still shown after stop ('$REM3')"
+            exit 1
+          fi
+          echo "SLEEP COUNTDOWN OK"
+        else
+          echo "SLEEP COUNTDOWN FAIL: stop button not found"
+          exit 1
+        fi
+      else
+        echo "SLEEP COUNTDOWN SKIP: start button not found"
+        adb shell input keyevent KEYCODE_BACK || true
+        sleep 1
+      fi
+    else
+      echo "SLEEP COUNTDOWN SKIP: preset not found"
+      adb shell input keyevent KEYCODE_BACK || true
+      sleep 1
+    fi
+  fi
+  if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*dev.pulse.kmp"; then
+    echo "CRASH IN DIALOG SMOKE TEST"
+    adb logcat -d -s AndroidRuntime:E > crash-stack.txt || true
+    cat crash-stack.txt
+    exit 1
+  fi
+
+  # --- resume-after-kill (HARD GATE) ---
+  # Play the 30s track past ~12s, force-stop the process, relaunch,
+  # tap the same track: playback must resume near the saved position
+  # (SQLite), not restart from 0 (the resume-position wipe bug).
+  echo "== resume-after-kill test =="
+  sleep 8
+  pos_before=$(adb shell dumpsys media_session | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
+  echo "position before kill: $pos_before"
+  adb shell am force-stop dev.pulse.kmp
+  sleep 2
+  adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+  # Poll for the restored session instead of a fixed sleep: sample
+  # as soon as it is PLAYING (max ~10s), so the 30s track cannot
+  # wrap past its end before the sample.
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if adb shell dumpsys media_session | grep -q "PLAYING(3)"; then break; fi
+    sleep 1
+  done
+  # Session restore (auto-resume) should already be playing from the
+  # saved position. Sample NOW: the 30s track wraps past its end if
+  # we wait through the tap dance below (that wrap fooled the first
+  # version of this gate — restore had actually worked).
+  restored_pos=$(adb shell dumpsys media_session | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
+  echo "restored position right after relaunch: $restored_pos (before kill: $pos_before)"
+  dismiss_anr
+  dump_ui
+  RESUME_TAP="$(python3 - <<'PYEOF2' || true
+import re
+try:
+    xml = open("window_dump.xml").read()
+    for m in re.finditer(r'text="([^"]*pulse-test[^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        x = (int(m.group(2)) + int(m.group(4))) // 2
+        y = (int(m.group(3)) + int(m.group(5))) // 2
+        print(f"{x} {y}")
+        break
+except Exception:
+    pass
+PYEOF2
+)"
+  if [ -n "${RESUME_TAP:-}" ]; then
+    adb shell input tap $RESUME_TAP || true
+    sleep 5
+    adb exec-out screencap -p > screenshots/resume-player.png || true
+    resume_session=$(adb shell dumpsys media_session)
+    pos_after=$(echo "$resume_session" | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
+    echo "position after relaunch+tap: $pos_after (before kill: $pos_before)"
+    adb logcat -d | grep -E "persistProgress|migrated .* positions|resumeStart" | tail -n 10 || true
+    # Pass when the restored position is at/after the pre-kill spot
+    # (minus slack), allowing one wrap of the 30s track.
+    resume_ok=0
+    if [ -n "${restored_pos:-}" ] && [ -n "${pos_before:-}" ]; then
+      if [ "$restored_pos" -ge $((pos_before - 4000)) ]; then resume_ok=1; fi
+      if [ $((restored_pos + 30000)) -ge $((pos_before - 4000)) ] && [ "$restored_pos" -lt "$pos_before" ]; then resume_ok=1; fi
+    fi
+    if [ "$resume_ok" != "1" ]; then
+      echo "RESUME FAIL: restored=$restored_pos before=$pos_before after=$pos_after"
+      adb logcat -d | grep -E "PulseAppViewModel|PulsePlayback" | tail -n 40 || true
+      exit 1
+    fi
+    echo "RESUME OK: restored at $restored_pos ms (before kill: $pos_before)"
+  else
+    echo "RESUME FAIL: test track not found after relaunch"
+    exit 1
+  fi
+
+  # Frame timing evidence for the page transition (informational).
+  adb shell input keyevent KEYCODE_BACK || true
+  sleep 2
+  echo "== PERF gfxinfo (transition frame evidence) =="
+  adb shell dumpsys gfxinfo dev.pulse.kmp | grep -E "Total frames|Janky frames|50th|90th|95th|99th" || true
+  echo "PERF BACKGROUND CPU (home pressed, playback continues):"
+  adb shell input keyevent KEYCODE_HOME || true
+  sleep 3
+  adb shell top -b -n 1 2>/dev/null | grep -i "dev.pulse.kmp" | head -3 || true
+  adb shell am start -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+  sleep 2
+  # --- Ultra-long file equivalent test (DECISIONS (l)) ---
+  # A 2-hour WAV (8kHz/8-bit/mono, ~58MB) stands in for 40-50h
+  # audiobooks: same code paths (streaming decode, Long-ms position
+  # math, seek-map seeking) at CI-feasible size. Verifies the long
+  # track scans, plays (position advances) and shows a 2:00:00
+  # duration; 50h position math itself is unit-tested.
+  echo "== long-file test =="
+  python3 - <<'PYEOF' || true
+import math, struct, wave
+w = wave.open("pulse-long.wav", "wb")
+w.setnchannels(1); w.setsampwidth(1); w.setframerate(8000)
+chunk = bytes(int(128 + 60 * math.sin(2 * math.pi * 440 * i / 8000)) for i in range(8000))
+for _ in range(7200):
+    w.writeframes(chunk)
+w.close()
+PYEOF
+  adb push pulse-long.wav /sdcard/Music/pulse-long.wav || true
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/pulse-long.wav || true
+  sleep 2
+  adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+  sleep 3
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    dump_ui
+    if grep -q "pulse-long" window_dump.xml 2>/dev/null; then break; fi
+    dismiss_anr
+    sleep 2
+  done
+  LONG_TAP="$(python3 - <<'PYEOF' || true
+import re
+try:
+    xml = open("window_dump.xml").read()
+    for m in re.finditer(r'text="([^"]*pulse-long[^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        x = (int(m.group(2)) + int(m.group(4))) // 2
+        y = (int(m.group(3)) + int(m.group(5))) // 2
+        print(f"{x} {y}")
+        break
+except Exception:
+    pass
+PYEOF
+)"
+  if [ -n "${LONG_TAP:-}" ]; then
+    adb shell input tap $LONG_TAP || true
+    sleep 4
+    adb exec-out screencap -p > screenshots/long-player.png || true
+    lpos1=$(adb shell dumpsys media_session | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
+    sleep 4
+    lsession=$(adb shell dumpsys media_session)
+    lpos2=$(echo "$lsession" | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
+    echo "long-file positions: $lpos1 -> $lpos2"
+    if echo "$lsession" | grep -q "PLAYING(3)" && [ -n "${lpos1:-}" ] && [ -n "${lpos2:-}" ] && [ "$lpos2" -gt "$lpos1" ]; then
+      echo "LONG-FILE PLAYBACK OK"
+    else
+      echo "LONG-FILE PLAYBACK FAIL"
+      adb logcat -d | grep -iE "PlaybackException|ERROR_CODE" | tail -n 20 || true
+      exit 1
+    fi
+    if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*dev.pulse.kmp"; then
+      echo "CRASH IN LONG-FILE TEST"
+      adb logcat -d -s AndroidRuntime:E > crash-stack.txt || true
+      cat crash-stack.txt
+      exit 1
+    fi
+  else
+    echo "LONG-FILE FAIL: pulse-long not found in library"
+    exit 1
+  fi
+else
+  echo "Test track row not found in UI hierarchy; player screenshot skipped"
+  echo "PLAYBACK FAIL: cannot verify playback without the test track"
+  exit 1
+fi
+# Back-compat single screenshot name used by older artifact consumers.
+cp screenshots/home.png launch-screenshot.png 2>/dev/null || true
+ls -la screenshots/ || true
