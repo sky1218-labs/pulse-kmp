@@ -8,8 +8,11 @@ on:
 permissions:
   contents: write
 
+# test and build run in parallel; publish needs both. A
+# workflow_dispatch run exercises test+build only (the publish
+# steps are gated on tag refs), so it doubles as a dry run.
 jobs:
-  release:
+  test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -77,6 +80,70 @@ jobs:
           cp -r "$ANDROID_HOME/build-tools/36.0.0" ~/sdk-cache/build-tools/ || true
           cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
 
+      - name: Run tests
+        run: ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest --stacktrace
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0
+        with:
+          distribution: temurin
+          java-version: "17.0.21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Cache Android SDK packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sdk-cache
+        with:
+          path: ~/sdk-cache
+          key: android-sdk-37.1-bt36
+
+      - name: Link cached SDK packages
+        run: |
+          link_pkg() {
+            if [ -d "$HOME/sdk-cache/$1" ] && [ ! -e "$ANDROID_HOME/$1" ]; then
+              mkdir -p "$(dirname "$ANDROID_HOME/$1")"
+              ln -s "$HOME/sdk-cache/$1" "$ANDROID_HOME/$1"
+              echo "linked $1"
+            fi
+          }
+          link_pkg platforms/android-37.1
+          link_pkg build-tools/36.0.0
+          if [ -d "$HOME/sdk-cache/licenses" ]; then
+            mkdir -p "$ANDROID_HOME/licenses"
+            cp -r "$HOME/sdk-cache/licenses/." "$ANDROID_HOME/licenses/" || true
+          fi
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
+          fi
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+            echo "SDK packages already present (cache restore); skipping sdkmanager install"
+          else
+            "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
+              "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          fi
+
+      - name: Stage SDK packages for cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/sdk-cache/platforms ~/sdk-cache/build-tools
+          cp -r "$ANDROID_HOME/platforms/android-37.1" ~/sdk-cache/platforms/ || true
+          cp -r "$ANDROID_HOME/build-tools/36.0.0" ~/sdk-cache/build-tools/ || true
+          cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
+
       - name: Decode signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -87,13 +154,10 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
 
-      - name: Run tests
-        run: ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest --stacktrace
-
       - name: Build signed release AAB, then APKs
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           # ABI splits + resource shrinking break bundleRelease
@@ -136,6 +200,19 @@ jobs:
           name: pulse-release
           path: dist/*
           if-no-files-found: error
+
+  publish:
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pulse-release
+          path: dist
 
       # Release body = this version's full CHANGELOG section, so the
       # in-app update dialog (which fetches this body and renders it
