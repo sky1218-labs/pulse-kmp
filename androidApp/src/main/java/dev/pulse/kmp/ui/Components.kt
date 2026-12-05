@@ -877,7 +877,7 @@ fun TrackMenuHost(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = onDismiss) { Text(vm.t("close")) } },
+            confirmButton = { TextButton(onClick = { haptics.tap(); onDismiss() }) { Text(vm.t("close")) } },
         )
     }
 
@@ -904,7 +904,7 @@ fun TrackMenuHost(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showPickPlaylist = false; onDismiss() }) { Text(vm.t("close")) }
+                TextButton(onClick = { haptics.tap(); showPickPlaylist = false; onDismiss() }) { Text(vm.t("close")) }
             },
         )
     }
@@ -929,7 +929,7 @@ fun TrackMenuHost(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showInfo = false; onDismiss() }) { Text(vm.t("close")) }
+                TextButton(onClick = { haptics.tap(); showInfo = false; onDismiss() }) { Text(vm.t("close")) }
             },
         )
     }
@@ -955,7 +955,7 @@ fun TrackMenuHost(
                 }) { Text(vm.t("delete"), color = PulseTokens.Error) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteFile = false; onDismiss() }) { Text(vm.t("cancel")) }
+                TextButton(onClick = { haptics.tap(); showDeleteFile = false; onDismiss() }) { Text(vm.t("cancel")) }
             },
         )
     }

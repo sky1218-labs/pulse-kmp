@@ -408,7 +408,7 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
                         }) { Text(vm.t("updateOpenSettings")) }
                     },
                     dismissButton = {
-                        androidx.compose.material3.TextButton(onClick = { vm.resetUpdateState() }) {
+                        androidx.compose.material3.TextButton(onClick = { haptics.tap(); vm.resetUpdateState() }) {
                             Text(vm.t("updateLater"))
                         }
                     },
