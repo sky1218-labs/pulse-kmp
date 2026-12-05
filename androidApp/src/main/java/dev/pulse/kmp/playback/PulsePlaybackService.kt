@@ -93,11 +93,12 @@ class PulsePlaybackService : MediaSessionService() {
             val switched = oldPosition.mediaItemIndex != newPosition.mediaItemIndex
             if (!switched && !ended) return
             val oldId = oldPosition.mediaItem?.mediaId ?: return
-            val duration = oldPosition.durationMs
+            // PositionInfo carries no duration; the queue knows it.
+            val duration = PlaybackStore.fullQueue.firstOrNull { it.id == oldId }?.durationMs ?: 0L
             PlaybackStore.persistOutgoingPosition(
                 oldId,
                 oldPosition.positionMs.coerceAtLeast(0L),
-                if (duration == C.TIME_UNSET) 0L else duration.coerceAtLeast(0L),
+                duration.coerceAtLeast(0L),
                 ended,
             )
         }
