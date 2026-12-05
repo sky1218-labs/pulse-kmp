@@ -382,6 +382,46 @@ object PlaybackStore {
     /** Invoked after any favourite change so the service can refresh the heart icon. */
     @Volatile var onFavoriteStateChanged: (() -> Unit)? = null
 
+    /**
+     * Outgoing-position save bridge (DECISIONS (af)): the service reports
+     * every track switch / pause from ANY controller here so the position
+     * is force-saved before it is lost. Null after UI teardown — the
+     * fallback below writes straight to PositionStore.
+     */
+    @Volatile var onPersistOutgoingPosition: ((trackId: String, positionMs: Long, durationMs: Long, ended: Boolean) -> Unit)? = null
+
+    private val positionThread = HandlerThread("pulse-position").apply { start() }
+    private val positionHandler = Handler(positionThread.looper)
+
+    /** Force-save an outgoing track's position; never throttled, never on the caller's thread for the fallback. */
+    fun persistOutgoingPosition(trackId: String, positionMs: Long, durationMs: Long, ended: Boolean) {
+        if (trackId.isBlank()) return
+        val handler = onPersistOutgoingPosition
+        if (handler != null) {
+            try {
+                handler(trackId, positionMs, durationMs, ended)
+            } catch (t: Throwable) {
+                Log.e(TAG, "outgoing position save failed", t)
+            }
+            return
+        }
+        // UI not alive: write straight to the position store (same rules).
+        val ctx = appContext ?: return
+        positionHandler.post {
+            try {
+                val store = dev.pulse.kmp.data.PositionStore(ctx)
+                when (dev.pulse.kmp.data.ResumeLogic.outgoingAction(positionMs, durationMs, ended)) {
+                    dev.pulse.kmp.data.ResumeLogic.OutgoingAction.SAVE -> store.upsert(trackId, positionMs)
+                    dev.pulse.kmp.data.ResumeLogic.OutgoingAction.CLEAR -> store.delete(trackId)
+                    dev.pulse.kmp.data.ResumeLogic.OutgoingAction.SKIP -> Unit
+                }
+                Log.i(TAG, "persistOutgoing id=$trackId pos=$positionMs ended=$ended via=fallback")
+            } catch (t: Throwable) {
+                Log.e(TAG, "fallback outgoing position save failed", t)
+            }
+        }
+    }
+
     /** Force Media3 to repost notification (DECISIONS (t)); needed after mid-playback permission grant. */
     @Volatile var onRefreshNotificationRequest: (() -> Unit)? = null
 

@@ -41,6 +41,22 @@ object ResumeLogic {
         return durationMs > 0L && durationMs - positionMs <= NEAR_END_MS
     }
 
+    /** What to do with an outgoing track's position at a switch/pause event. */
+    enum class OutgoingAction { SAVE, CLEAR, SKIP }
+
+    /**
+     * Outgoing-position decision for track switches and pauses from ANY
+     * controller (in-app, notification, lock screen, headset): ended or
+     * near-end clears; a zero/negative position never overwrites a saved
+     * one (a track restarted at 0 by a skip must not erase its resume
+     * point); anything else saves.
+     */
+    fun outgoingAction(positionMs: Long, durationMs: Long, ended: Boolean): OutgoingAction = when {
+        shouldClearOnSave(positionMs, durationMs, ended) -> OutgoingAction.CLEAR
+        positionMs <= 0L -> OutgoingAction.SKIP
+        else -> OutgoingAction.SAVE
+    }
+
     /** Migration merge: per track keep the larger position so neither copy rewinds the other. */
     fun mergePositions(primary: Map<String, Long>, fallback: Map<String, Long>): Map<String, Long> {
         val merged = fallback.toMutableMap()

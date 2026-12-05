@@ -77,6 +77,31 @@ class PulsePlaybackService : MediaSessionService() {
             refreshMediaButtons()
         }
 
+        /**
+         * Every track switch from ANY controller (in-app, notification,
+         * lock screen, headset, auto-advance) force-saves the outgoing
+         * position here (DECISIONS (af)). External skips call the player
+         * directly and never pass the ViewModel's pre-save, so this
+         * listener is the only hook that sees them all.
+         */
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            val ended = reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+            val switched = oldPosition.mediaItemIndex != newPosition.mediaItemIndex
+            if (!switched && !ended) return
+            val oldId = oldPosition.mediaItem?.mediaId ?: return
+            val duration = oldPosition.durationMs
+            PlaybackStore.persistOutgoingPosition(
+                oldId,
+                oldPosition.positionMs.coerceAtLeast(0L),
+                if (duration == C.TIME_UNSET) 0L else duration.coerceAtLeast(0L),
+                ended,
+            )
+        }
+
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             PlaybackStore.enforceSpeed()
         }
@@ -90,6 +115,19 @@ class PulsePlaybackService : MediaSessionService() {
             if (isPlaying) {
                 PlaybackStore.pauseIfSleepHeld()
                 PlaybackStore.clearError()
+            } else {
+                // Pause from any controller: force-save now, not at the next throttled tick.
+                val p = exoPlayer
+                val id = p?.currentMediaItem?.mediaId
+                if (p != null && !id.isNullOrBlank()) {
+                    val duration = p.duration
+                    PlaybackStore.persistOutgoingPosition(
+                        id,
+                        p.currentPosition.coerceAtLeast(0L),
+                        if (duration == C.TIME_UNSET) 0L else duration.coerceAtLeast(0L),
+                        p.playbackState == Player.STATE_ENDED,
+                    )
+                }
             }
             PlaybackStore.notifyChanged()
         }

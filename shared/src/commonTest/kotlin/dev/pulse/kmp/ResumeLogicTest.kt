@@ -53,6 +53,44 @@ class ResumeLogicTest {
     }
 
     @Test
+    fun outgoingActionSavesClearsOrSkips() {
+        // Mid-track switch: save the outgoing position.
+        assertEquals(
+            ResumeLogic.OutgoingAction.SAVE,
+            ResumeLogic.outgoingAction(100_000, 180_000, ended = false),
+        )
+        // Unknown duration still saves (long files report duration late).
+        assertEquals(
+            ResumeLogic.OutgoingAction.SAVE,
+            ResumeLogic.outgoingAction(100_000, 0, ended = false),
+        )
+        // Played to the end (auto-advance): clear so the next tap starts at 0.
+        assertEquals(
+            ResumeLogic.OutgoingAction.CLEAR,
+            ResumeLogic.outgoingAction(179_900, 180_000, ended = true),
+        )
+        // Near-end counts as finished.
+        assertEquals(
+            ResumeLogic.OutgoingAction.CLEAR,
+            ResumeLogic.outgoingAction(179_500, 180_000, ended = false),
+        )
+        // Restarted at 0 by a skip: never overwrite the saved resume point.
+        assertEquals(
+            ResumeLogic.OutgoingAction.SKIP,
+            ResumeLogic.outgoingAction(0, 180_000, ended = false),
+        )
+        assertEquals(
+            ResumeLogic.OutgoingAction.SKIP,
+            ResumeLogic.outgoingAction(-5, 180_000, ended = false),
+        )
+        // Ended wins over the zero rule (a finished track clears even at 0 report).
+        assertEquals(
+            ResumeLogic.OutgoingAction.CLEAR,
+            ResumeLogic.outgoingAction(0, 180_000, ended = true),
+        )
+    }
+
+    @Test
     fun oldPlaybackStateWithoutSchemaVersionDecodes() {
         val legacy = """{"positions":{"t1":12345},"lastQueueIds":["t1"],"lastCurrentId":"t1","lastPositionMs":12345}"""
         val decoded = json.decodeFromString(PlaybackStateData.serializer(), legacy)

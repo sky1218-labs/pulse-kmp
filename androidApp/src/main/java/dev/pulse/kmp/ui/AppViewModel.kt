@@ -143,6 +143,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var guardTrackId: String? = null
     @Volatile private var guardPositionMs: Long = 0L
 
+    /** Last track seen in a snapshot; a change means a switch happened (possibly external). */
+    @Volatile private var lastSnapshotTrackId: String = ""
+
     private fun armResumeGuard(trackId: String, positionMs: Long) {
         if (positionMs > 0L) {
             guardTrackId = trackId
@@ -263,6 +266,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             persistPlaybackProgress()
         }
 
+        // Outgoing-position saves from the service (any controller's
+        // switch/pause): docs/DECISIONS.md (af).
+        PlaybackStore.onPersistOutgoingPosition = { trackId, positionMs, durationMs, ended ->
+            persistOutgoingFromService(trackId, positionMs, durationMs, ended)
+        }
+
         // Bad persisted queue degrades to empty, never a crash.
         try {
             val d = _data.value
@@ -328,6 +337,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Releasing a dead controller must not crash teardown.
         }
         PlaybackStore.onStateChanged = null
+        PlaybackStore.onPersistOutgoingPosition = null
         PlaybackStore.onToggleFavoriteRequest = null
         PlaybackStore.favoriteStateProvider = null
         observerHandler.removeCallbacks(observerScan)
@@ -342,6 +352,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshSnapshot() {
         val snap = PlaybackStore.snapshot()
         _snapshot.value = snap
+        // Track changed (possibly via notification/headset): protect the
+        // new track's saved position from near-zero reports until playback
+        // passes it — a skip-back restart at 0 must not erase the resume
+        // point (DECISIONS (af)).
+        if (snap.playerBound && snap.currentId.isNotBlank() && snap.currentId != lastSnapshotTrackId) {
+            lastSnapshotTrackId = snap.currentId
+            _data.value.positions[snap.currentId]?.let { saved ->
+                if (snap.positionMs < saved) armResumeGuard(snap.currentId, saved)
+            }
+        }
         // Sleep timer fired natively: clear local mirror.
         if (_sleepDeadline.value > 0L && PlaybackStore.sleepDeadlineMs <= 0L &&
             System.currentTimeMillis() >= _sleepDeadline.value - 500L
@@ -368,10 +388,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastPositionSaveAt = now
         val queueIds = _queue.value.map { it.id }
         val clear = ResumeLogic.shouldClearOnSave(snap.positionMs, snap.durationMs, snap.ended)
-        val newPositions = if (clear) {
-            _data.value.positions - snap.currentId
-        } else {
-            _data.value.positions + (snap.currentId to snap.positionMs)
+        // A zero report (track just restarted at 0) must never overwrite a
+        // saved resume point; PositionStore.upsert already ignores <= 0.
+        val newPositions = when {
+            clear -> _data.value.positions - snap.currentId
+            snap.positionMs > 0L -> _data.value.positions + (snap.currentId to snap.positionMs)
+            else -> _data.value.positions
         }
         val savedPosition = if (clear) 0L else snap.positionMs
         // Sync in-memory copy without scheduling a full library.json write.
@@ -420,6 +442,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val snap = _snapshot.value
         if (!ResumeLogic.mayPersist(snap.playerBound, snap.currentId)) return
         persistPlaybackProgress(force = true)
+    }
+
+    /**
+     * Service-reported outgoing save (switch/pause from any controller,
+     * DECISIONS (af)). Writes only the per-track position — session state
+     * (lastCurrentId etc.) stays owned by [persistPlaybackProgress], which
+     * already points at the incoming track. Guard rules apply unchanged.
+     */
+    private fun persistOutgoingFromService(trackId: String, positionMs: Long, durationMs: Long, ended: Boolean) {
+        if (ResumeLogic.guardBlocksSave(guardTrackId, guardPositionMs, trackId, positionMs, ended)) return
+        val action = ResumeLogic.outgoingAction(positionMs, durationMs, ended)
+        if (action == ResumeLogic.OutgoingAction.SKIP) return
+        val clear = action == ResumeLogic.OutgoingAction.CLEAR
+        _data.value = _data.value.copy(
+            positions = if (clear) _data.value.positions - trackId
+            else _data.value.positions + (trackId to positionMs),
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (clear) positionStore.delete(trackId) else positionStore.upsert(trackId, positionMs)
+            } catch (t: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "outgoing position save failed", t)
+            }
+        }
+        android.util.Log.i(
+            "PulseAppViewModel",
+            "persistOutgoing id=" + trackId + " pos=" + positionMs + " clear=" + clear + " via=service",
+        )
     }
 
     private fun updateData(transform: (LibraryData) -> LibraryData) {
