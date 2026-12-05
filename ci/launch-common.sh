@@ -110,6 +110,9 @@ PYEOF
   echo "0"
 }
 setup_app() {
+# Evidence screenshots land here; the dir is not in git (empty dirs
+# cannot be tracked), so every screencap failed silently without this.
+mkdir -p screenshots
 APK="$(ls ci-apk/*universal*.apk | head -1)"
 echo "Installing $APK"
 adb install -r "$APK"
