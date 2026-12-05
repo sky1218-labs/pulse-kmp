@@ -231,6 +231,75 @@ PYEOF2
   else
     echo "WARN: media notification missing while backgrounded"
   fi
+  # --- external-skip position save (DECISIONS (af), HARD GATE) ---
+  # Play the 2h track, skip with media keyevents (the notification/
+  # headset path: MediaSession -> player directly, no ViewModel
+  # pre-save), skip back, and prove via logcat that the outgoing
+  # position was force-saved and never overwritten by the restart at 0.
+  echo "== external skip position-save gate =="
+  adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+  sleep 3
+  dismiss_anr
+  dump_ui
+  LONG_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
+import re
+try:
+    xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+    for m in re.finditer(r'text="([^"]*pulse-long[^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        print(f"{(int(m.group(2))+int(m.group(4)))//2} {(int(m.group(3))+int(m.group(5)))//2}")
+        break
+except Exception:
+    pass
+PYEOF2
+)"
+  if [ -n "${LONG_TAP:-}" ]; then
+    adb shell input tap $LONG_TAP || true
+    wait_for_session "state=PLAYING(3)" 8 || true
+    sleep 10
+    skip_pos_before=$(adb shell dumpsys media_session | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
+    echo "position before external next: $skip_pos_before"
+    adb logcat -c || true
+    adb shell input keyevent KEYCODE_MEDIA_NEXT || true
+    sleep 2
+    adb shell input keyevent KEYCODE_MEDIA_PREVIOUS || true
+    sleep 6
+    adb exec-out screencap -p > screenshots/skip-back-player.png || true
+    skip_parse="$(adb logcat -d | python3 -c "
+import re, sys
+saved_id = ''
+saved_pos = -1
+wipe = None
+for line in sys.stdin:
+    m = re.search(r'persistOutgoing id=(\S+) pos=(\d+)', line)
+    if m and int(m.group(2)) > saved_pos:
+        saved_id, saved_pos = m.group(1), int(m.group(2))
+    m2 = re.search(r'persistProgress id=(\S+) pos=(\d+)', line)
+    if m2 and saved_id and m2.group(1) == saved_id:
+        p = int(m2.group(2))
+        wipe = p if wipe is None else min(wipe, p)
+print(f'{saved_id} {saved_pos} {wipe if wipe is not None else -1}')
+" || true)"
+    skip_saved_id=$(echo "$skip_parse" | awk '{print $1}')
+    skip_saved_pos=$(echo "$skip_parse" | awk '{print $2}')
+    skip_wipe=$(echo "$skip_parse" | awk '{print $3}')
+    echo "outgoing save: id=$skip_saved_id pos=$skip_saved_pos smallest-later-persist=$skip_wipe"
+    skip_ok=0
+    if [ -n "${skip_saved_pos:-}" ] && [ -n "${skip_pos_before:-}" ] && [ "$skip_saved_pos" -ge 0 ]; then
+      if [ "$skip_saved_pos" -ge $((skip_pos_before - 4000)) ]; then skip_ok=1; fi
+    fi
+    if [ -n "${skip_wipe:-}" ] && [ "$skip_wipe" -ge 0 ] && [ "$skip_wipe" -lt $((skip_saved_pos - 4000)) ]; then skip_ok=0; fi
+    if [ "$skip_ok" != "1" ]; then
+      echo "SHADE SKIP SAVE FAIL: before=$skip_pos_before saved=${skip_saved_pos:-none} wipe=${skip_wipe:-none}"
+      adb logcat -d | grep -E "persistOutgoing|persistProgress" | tail -n 20 || true
+      exit 1
+    fi
+    echo "SHADE SKIP SAVE OK: outgoing position $skip_saved_pos ms saved on external next, not wiped after previous"
+    adb shell input keyevent KEYCODE_BACK || true
+    sleep 1
+  else
+    echo "SHADE SKIP SAVE FAIL: pulse-long row not found"
+    exit 1
+  fi
   # Lock screen: set a PIN so wakeup lands on a real lock screen
   # (default emulator has no lock and wakes straight to launcher).
   # Media notification is vis=PUBLIC, so controls must render there.
@@ -657,6 +726,60 @@ if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*dev.pulse.kmp"; then
   exit 1
 fi
 echo "V108 SMOKE OK (sort direction + haptics settings evidence captured)"
+
+# --- home header collapse evidence (DECISIONS (ae)) ---
+# Extra tracks make the list scrollable; after a swipe the search
+# field must be gone (header scrolled away) while the sticky sort
+# row stays. Screenshots are the evidence; row counts informational.
+echo "== home scroll header evidence =="
+python3 - <<'PYEOF' || true
+import math, struct, wave
+for n in range(1, 9):
+    w = wave.open(f"scroll-{n:02d}.wav", "wb")
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+    frames = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * (300 + n * 40) * i / 44100))) for i in range(44100 * 5))
+    w.writeframes(frames); w.close()
+PYEOF
+for n in 01 02 03 04 05 06 07 08; do
+  adb push scroll-$n.wav /sdcard/Music/scroll-$n.wav > /dev/null 2>&1 || true
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/scroll-$n.wav > /dev/null 2>&1 || true
+done
+adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+sleep 3
+dismiss_anr
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  dump_ui
+  if grep -q "scroll-08" window_dump.xml 2>/dev/null; then echo "scroll tracks indexed after $i checks"; break; fi
+  sleep 2
+done
+WM_SIZE2="$(adb shell wm size 2>/dev/null | grep -o '[0-9]*x[0-9]*' | tail -1)"
+WM_W2="${WM_SIZE2%x*}"; WM_H2="${WM_SIZE2#*x}"
+[ -z "$WM_W2" ] && WM_W2=1080
+[ -z "$WM_H2" ] && WM_H2=2400
+count_rows() { python3 -c "
+import re
+try:
+    xml = open('window_dump.xml', encoding='utf-8', errors='ignore').read()
+    print(len(re.findall(r'text=\"[^\"]*(?:scroll-|pulse-)[^\"]*\"', xml)))
+except Exception:
+    print(0)
+"; }
+dump_ui
+rows_before=$(count_rows)
+adb exec-out screencap -p > screenshots/home-top.png || true
+adb shell input swipe $((WM_W2/2)) $((WM_H2*3/4)) $((WM_W2/2)) $((WM_H2/4)) 300 || true
+sleep 1
+dump_ui
+rows_after=$(count_rows)
+adb exec-out screencap -p > screenshots/home-scrolled.png || true
+echo "visible track titles before=$rows_before after=$rows_after"
+if grep -q "搜尋歌曲" window_dump.xml 2>/dev/null; then
+  echo "HOME SCROLL FAIL: search field still visible after scroll"
+  exit 1
+fi
+echo "HOME SCROLL OK: header scrolled away, sticky sort row remains (titles $rows_before -> $rows_after)"
+adb shell input swipe $((WM_W2/2)) $((WM_H2/4)) $((WM_W2/2)) $((WM_H2*3/4)) 300 || true
+sleep 1
 
 # --- permission scenarios (DECISIONS (t)) ---
 # (a) Everything granted -> relaunch shows NO permission dialog.

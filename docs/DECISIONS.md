@@ -1068,3 +1068,82 @@ GitHub Actions cache 文件。改後數據見 MAINTENANCE.md §2。
   需把 launch job 改為自建 APK 取消對 build 的等待，但會
   變回多個 Gradle 快取寫入者，未做。ANR flake 無法證明
   歸零（同 (ab)）。
+
+## (ad) 觸覺回饋全覆蓋盤點補齊（1.0.9）
+
+用戶實機回報：不是每個按鈕都有震動，要求每個可點元素都要震。
+逐頁逐元件盤點（IconButton／Button／TextButton／clickable／
+DropdownMenuItem／Switch／滑桿／拖曳 handle／對話框按鈕／
+MiniPlayer）：絕大多數已由共用元件（TrackRow、MenuItem、
+PulseSwitch、PulseThinSlider、PulseSortDialog、PulseSpeedChips、
+WheelPicker、PulseTextField 清除鈕）或畫面層 `haptics.*` 覆蓋。
+
+原本缺的共 5 處，皆為對話框次要按鈕：TrackMenuHost 主對話框
+「關閉」、選歌單對話框「關閉」、歌曲資訊對話框「關閉」、刪檔
+確認對話框「取消」，以及 UpdateFlowDialog 已下載狀態的「稍後」
+按鈕。全部補上 `haptics.tap()`，走既有 `rememberPulseHaptics()`
+helper；設定頁開關關閉時全 App 不震的行為不變（(w) 的 gating
+未動）。播放頁無曲目狀態的停用按鈕（enabled=false）不可點，
+不震是正確行為。
+
+## (ae) 首頁頂部區塊改為隨列表捲動收起（1.0.9）
+
+用戶實機回報：首頁最上面固定不動，往下滑還卡在那邊，可見
+歌曲太少。原結構是 Column：標題列＋更新提示＋掃描/歌單按鈕＋
+搜尋欄＋最近新增＋計數/排序列全部固定，只有歌曲 LazyColumn
+在下方捲動。
+
+做法（Compose 官方模式，零新增依賴）：整頁改為單一 LazyColumn，
+頂部區塊（標題、更新提示、動作按鈕、搜尋、最近新增）成為列表
+item 隨捲動收起，往上滑即回到頂部找回搜尋等功能；計數/最愛/
+排序列改為 `stickyHeader`（foundation 官方 API）黏在頂部，
+排序入口隨時可達且只佔一列高度，背景用 palette.bg 不透明
+避免列透出。空歌庫/無結果狀態改為列表內的固定高度 item。
+來源：Compose LazyColumn 官方文件（stickyHeader、item key）—
+https://developer.android.com/develop/ui/compose/lists
+
+## (af) 位置記錄策略檢視 + 外部切歌強制存檔（1.0.9）
+
+用戶實機回報：用通知欄切下一首，上一首的播放位置沒被記錄，
+切回來進度消失；要求所有切歌路徑切換前強制存檔，且整體記錄
+策略要不耗資源、流暢、回饋即時。
+
+根因（查程式實證，兩個疊加）：
+1. App 內 next/previous 走 ViewModel，先 `persistOutgoingPosition`
+   強制存檔再切；但通知欄/鎖屏/耳機經 MediaSession 直接呼叫
+   ExoPlayer.seekToNext/seekToPrevious，繞過 ViewModel。切換後
+   唯一的存檔是 onStateChanged 的節流存檔（5 秒封頂），且
+   snapshot 已指向新曲目——舊曲目位置只能靠上一次週期存檔
+   （背景 10 秒 tick，最壞約 10 秒舊）。
+2. 更致命：切回舊曲目時播放器從 0 開始，週期存檔把
+   positions[舊曲目] 覆寫成約 0（in-memory map 無條件寫入；
+   PositionStore.upsert 雖忽略 ≤0，但 >0 的小值會寫入），
+   長檔的續播點就此消失。
+
+現行策略檢視（符合要求，不為改而改的部分）：事件驅動為主
+（暫停、seek 後 350ms、App 內切歌前、onStop、onCleared 同步
+flush）、週期為輔（前景 500ms tick、背景 10 秒 tick (u)、存檔
+5 秒節流封頂）、寫入全走 Dispatchers.IO（SQLite 單列 upsert，
+(m)）、恢復走 resumePositionMs + guard 即時無感。背景喚醒
+6 次/分鐘（(u) 實測）。
+
+修法（補上缺的事件路徑，沿用既有規則）：
+- 服務層 `Player.Listener.onPositionDiscontinuity`：任何控制器
+  的切歌（index 改變）或自動播完（AUTO_TRANSITION，ended=true）
+  都把舊曲目位置經 `PlaybackStore.persistOutgoingPosition` 橋
+  強制存檔；`onIsPlayingChanged(false)` 同樣強制存檔（外部暫停）。
+- 橋的 ViewModel 實作沿用 ResumeLogic：guard 阻擋、near-end/
+  ended 清除、只寫 positions（SQLite + in-memory map），不碰
+  session state（lastCurrentId 仍由週期存檔負責，已指向新曲目）。
+- UI 已不在時橋為 null，PlaybackStore 直接寫 PositionStore
+  （專用 HandlerThread，不卡主執行緒），規則相同。
+- `ResumeLogic.outgoingAction`（shared，單元測試）：ended/
+  near-end→CLEAR、position≤0→SKIP（零永不覆寫已存位置）、
+  其餘→SAVE。
+- `persistPlaybackProgress` 不再把 ≤0 寫進 positions map。
+- refreshSnapshot 偵測到 currentId 改變（外部切歌）時，以該曲目
+  已存位置 arm resume guard：切回舊曲目從 0 播時，週期存檔
+  在播過已存位置前被 guard 擋下，不會再覆寫。
+
+寫入頻率（改後）：事件存檔每次切歌/暫停 1 次單列寫入；週期
+存檔維持 5 秒封頂、背景 10 秒 tick 不變。恢復路徑不變。

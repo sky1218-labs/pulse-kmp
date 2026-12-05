@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.0.9 — position saving on every skip path, collapsing home header, haptics completion (2026-12-05)
+
+- **Playback position is now force-saved on every track switch and
+  pause, from every controller** (device report: skipping to the next
+  track from the notification shade lost the previous track's
+  position). External skips (notification, lock screen, headset) call
+  the player directly and never passed the in-app pre-save; worse,
+  returning to a track restarted at 0 let the periodic save overwrite
+  its saved resume point with ~0. The playback service now reports
+  every position discontinuity and pause to a force-save bridge
+  (service-side fallback writes straight to SQLite when the UI is
+  gone), a zero position can never overwrite a saved one, and the
+  resume guard arms on any track change. Strategy unchanged where it
+  was already right: event-driven saves first, throttled periodic
+  saves as backup (5s cap, 10s background tick), all writes off the
+  main thread. See docs/DECISIONS.md (af).
+- **Home header scrolls away** (device report: the fixed top block
+  left too little room for the track list). The home screen is now
+  one list — title, actions, search and "recently added" scroll away
+  with the tracks, scrolling back up brings them back, and only the
+  slim count/sort row sticks. See docs/DECISIONS.md (ae).
+- **Haptics completion pass**: every interactive element was audited
+  page by page; five dialog buttons that lacked feedback (track-menu
+  close/cancel buttons, update-dialog "later") now tick like the
+  rest. See docs/DECISIONS.md (ad).
+
 ## 1.0.8 — haptic feedback, sort direction, Markdown update notes (2026-12-04)
 
 - **Haptic feedback everywhere** (device request: every tappable
