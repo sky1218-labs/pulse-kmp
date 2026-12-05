@@ -1,9 +1,12 @@
 package dev.pulse.kmp.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,6 +58,7 @@ import dev.pulse.kmp.data.Track
 import java.text.DateFormat
 import java.util.Date
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     vm: AppViewModel,
@@ -89,168 +93,188 @@ fun HomeScreen(
         else stamped.sortedByDescending { it.addedAt }.take(8)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(vm.t("musicLibrary"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text(vm.t("exploreYourMusic"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = { haptics.tap(); goSettings() }) { Icon(Icons.Filled.Settings, contentDescription = vm.t("settings")) }
-            Box {
-                IconButton(onClick = { haptics.tap(); showHomeMenu = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = "menu") }
-                DropdownMenu(
-                    expanded = showHomeMenu,
-                    onDismissRequest = { showHomeMenu = false },
-                    containerColor = pulsePalette.elevated,
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(vm.t("rescan"), color = pulsePalette.text) },
-                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = pulsePalette.textSecondary) },
-                        onClick = { haptics.tap(); showHomeMenu = false; vm.autoScan(force = true) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(vm.t("sortBy"), color = pulsePalette.text) },
-                        leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = null, tint = pulsePalette.textSecondary) },
-                        onClick = { haptics.tap(); showHomeMenu = false; showSort = true },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(vm.t("clearLibrary"), color = MaterialTheme.colorScheme.error) },
-                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                        onClick = { haptics.tap(); showHomeMenu = false; confirmClearLibrary = true },
-                    )
-                }
-            }
-        }
-
-        if (updateHint != null) {
+    // One scrolling list: the header block (title, actions, search, recent)
+    // scrolls away with the tracks so the visible list grows; scrolling
+    // back up brings it back. Only the slim count/sort row sticks
+    // (docs/DECISIONS.md (ae)).
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = PulseTokens.MiniPlayerClearance),
+    ) {
+        item(key = "header-title") {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
+                Modifier.fillMaxWidth().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    vm.t("updateHint", "v$updateHint"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { haptics.tap(); vm.checkForUpdateNow() }) { Text(vm.t("downloadUpdate")) }
-                IconButton(onClick = { haptics.tap(); vm.dismissUpdateHint() }) {
-                    Icon(Icons.Filled.Close, contentDescription = "dismiss")
+                Column(Modifier.weight(1f)) {
+                    Text(vm.t("musicLibrary"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text(vm.t("exploreYourMusic"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
-        }
-
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { haptics.tap(); goScanner() }, modifier = Modifier.weight(1f)) { Text(vm.t("scanMusic")) }
-            OutlinedButton(onClick = { haptics.tap(); goPlaylists() }, modifier = Modifier.weight(1f)) { Text(vm.t("playlist")) }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        PulseTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = vm.t("searchHint"),
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            showClear = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        )
-
-        if (query.isBlank() && !favOnly && recent.isNotEmpty()) {
-            Text(
-                vm.t("recentlyAdded"),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
-            )
-            LazyRow(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(recent, key = { it.id }) { tr ->
-                    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                    Column(
-                        Modifier
-                            .width(112.dp)
-                            .pressScale(interaction, pressedScale = 0.97f)
-                            .clickable(interactionSource = interaction, indication = null) {
-                                haptics.tap(); vm.playTrack(tr, recent); openPlayer()
-                            }
-                            .padding(8.dp),
+                IconButton(onClick = { haptics.tap(); goSettings() }) { Icon(Icons.Filled.Settings, contentDescription = vm.t("settings")) }
+                Box {
+                    IconButton(onClick = { haptics.tap(); showHomeMenu = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = "menu") }
+                    DropdownMenu(
+                        expanded = showHomeMenu,
+                        onDismissRequest = { showHomeMenu = false },
+                        containerColor = pulsePalette.elevated,
                     ) {
-                        ArtworkImage(tr.playableUri, 88, cornerRadius = PulseTokens.RadiusArt)
-                        Text(tr.displayTitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(tr.artist, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        DropdownMenuItem(
+                            text = { Text(vm.t("rescan"), color = pulsePalette.text) },
+                            leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = pulsePalette.textSecondary) },
+                            onClick = { haptics.tap(); showHomeMenu = false; vm.autoScan(force = true) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(vm.t("sortBy"), color = pulsePalette.text) },
+                            leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = null, tint = pulsePalette.textSecondary) },
+                            onClick = { haptics.tap(); showHomeMenu = false; showSort = true },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(vm.t("clearLibrary"), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { haptics.tap(); showHomeMenu = false; confirmClearLibrary = true },
+                        )
                     }
                 }
             }
         }
 
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                if (query.isBlank()) "${visible.size}" else "${vm.t("results")} · ${visible.size}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = { haptics.toggle(!favOnly); favOnly = !favOnly }) {
-                Icon(
-                    if (favOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = vm.t("favorites"),
-                    tint = if (favOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(onClick = { haptics.tap(); showSort = true }) {
-                Icon(Icons.Filled.Sort, contentDescription = null)
-                Spacer(Modifier.width(4.dp))
-                Text(vm.t("sort" + sortKey.replaceFirstChar { it.uppercase() }))
-                Text(if (sortDir == "asc") " ↑" else " ↓")
+        if (updateHint != null) {
+            item(key = "header-update") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        vm.t("updateHint", "v$updateHint"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { haptics.tap(); vm.checkForUpdateNow() }) { Text(vm.t("downloadUpdate")) }
+                    IconButton(onClick = { haptics.tap(); vm.dismissUpdateHint() }) {
+                        Icon(Icons.Filled.Close, contentDescription = "dismiss")
+                    }
+                }
             }
         }
 
-        if (data.tracks.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(vm.t("emptyLibrary"), style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.height(8.dp))
-                    Text(vm.t("emptyLibraryHint"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = { haptics.tap(); goScanner() }) { Text(vm.t("scanMusic")) }
+        item(key = "header-actions") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = { haptics.tap(); goScanner() }, modifier = Modifier.weight(1f)) { Text(vm.t("scanMusic")) }
+                OutlinedButton(onClick = { haptics.tap(); goPlaylists() }, modifier = Modifier.weight(1f)) { Text(vm.t("playlist")) }
+            }
+        }
+
+        item(key = "header-search") {
+            Column {
+                Spacer(Modifier.height(12.dp))
+                PulseTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = vm.t("searchHint"),
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    showClear = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+            }
+        }
+
+        if (query.isBlank() && !favOnly && recent.isNotEmpty()) {
+            item(key = "header-recent-title") {
+                Text(
+                    vm.t("recentlyAdded"),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
+                )
+            }
+            item(key = "header-recent") {
+                LazyRow(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(recent, key = { it.id }) { tr ->
+                        val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                        Column(
+                            Modifier
+                                .width(112.dp)
+                                .pressScale(interaction, pressedScale = 0.97f)
+                                .clickable(interactionSource = interaction, indication = null) {
+                                    haptics.tap(); vm.playTrack(tr, recent); openPlayer()
+                                }
+                                .padding(8.dp),
+                        ) {
+                            ArtworkImage(tr.playableUri, 88, cornerRadius = PulseTokens.RadiusArt)
+                            Text(tr.displayTitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tr.artist, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
-        } else if (visible.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(vm.t("noResults"), style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (query.isBlank()) vm.t("tryOtherKeywords") else vm.t("noResultsFor", query.trim()),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        } else {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    bottom = PulseTokens.MiniPlayerClearance,
-                ),
+        }
+
+        stickyHeader(key = "header-sort") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(pulsePalette.bg)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(visible, key = { it.id }) { tr ->
-                    TrackRow(
-                        track = tr,
-                        isCurrent = snapshot.currentId == tr.id,
-                        isPlaying = snapshot.playing,
-                        onClick = { vm.playTrack(tr, visible); openPlayer() },
-                        onMenu = { menuTrack = tr },
+                Text(
+                    if (query.isBlank()) "${visible.size}" else "${vm.t("results")} · ${visible.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { haptics.toggle(!favOnly); favOnly = !favOnly }) {
+                    Icon(
+                        if (favOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = vm.t("favorites"),
+                        tint = if (favOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                TextButton(onClick = { haptics.tap(); showSort = true }) {
+                    Icon(Icons.Filled.Sort, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text(vm.t("sort" + sortKey.replaceFirstChar { it.uppercase() }))
+                    Text(if (sortDir == "asc") " ↑" else " ↓")
+                }
+            }
+        }
+
+        when {
+            data.tracks.isEmpty() -> item(key = "empty-library") {
+                Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(vm.t("emptyLibrary"), style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(8.dp))
+                        Text(vm.t("emptyLibraryHint"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { haptics.tap(); goScanner() }) { Text(vm.t("scanMusic")) }
+                    }
+                }
+            }
+            visible.isEmpty() -> item(key = "no-results") {
+                Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(vm.t("noResults"), style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (query.isBlank()) vm.t("tryOtherKeywords") else vm.t("noResultsFor", query.trim()),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            else -> items(visible, key = { it.id }) { tr ->
+                TrackRow(
+                    track = tr,
+                    isCurrent = snapshot.currentId == tr.id,
+                    isPlaying = snapshot.playing,
+                    onClick = { vm.playTrack(tr, visible); openPlayer() },
+                    onMenu = { menuTrack = tr },
+                )
             }
         }
     }
