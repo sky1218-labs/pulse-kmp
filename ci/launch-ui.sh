@@ -807,7 +807,10 @@ python3 - <<PYEOF || true
 import math, struct, wave
 w = wave.open("$LONG_NAME.wav", "wb")
 w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
-frames = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(44100 * 5))
+# 60s, not 5s: a 5s track ends and auto-advances to the next
+# queue item before the assertion dump, so the player no longer
+# shows the long title (root cause of the first gate failures).
+frames = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(44100 * 60))
 w.writeframes(frames); w.close()
 PYEOF
 adb push "$LONG_NAME.wav" "/sdcard/Music/$LONG_NAME.wav" > /dev/null 2>&1 || true
