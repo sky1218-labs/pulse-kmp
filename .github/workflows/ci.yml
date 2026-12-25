@@ -301,7 +301,7 @@ jobs:
         id: sdk-cache
         with:
           path: ~/sdk-cache
-          key: android-sdk-emu34-v2
+          key: android-sdk-37.1-bt36-emu34
 
       - name: Link cached SDK packages
         run: |
@@ -345,7 +345,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/sdk-cache
-          key: android-sdk-emu34-v2
+          key: android-sdk-37.1-bt36-emu34
 
       - name: Enable KVM
         run: |
@@ -388,6 +388,11 @@ jobs:
           # waits for first-boot work to drain so the saved
           # snapshot resumes into a quiet system.
           script: bash ci/avd-settle.sh
+
+      - name: Start adb server
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" kill-server || true
+          "$ANDROID_HOME/platform-tools/adb" start-server || true
 
       - name: Boot emulator and run core gates
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -435,7 +440,7 @@ jobs:
         id: sdk-cache
         with:
           path: ~/sdk-cache
-          key: android-sdk-emu34-v2
+          key: android-sdk-37.1-bt36-emu34
 
       - name: Link cached SDK packages
         run: |
@@ -479,7 +484,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/sdk-cache
-          key: android-sdk-emu34-v2
+          key: android-sdk-37.1-bt36-emu34
 
       - name: Enable KVM
         run: |
@@ -512,6 +517,11 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 4 -memory 4096
           script: bash ci/avd-settle.sh
+
+      - name: Start adb server
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" kill-server || true
+          "$ANDROID_HOME/platform-tools/adb" start-server || true
 
       - name: Boot emulator and run UI gates
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0

@@ -1248,3 +1248,7 @@ build 3m47s 平行、publish 23s）。
   每次都跑。emu 快取改 restore/save 分離（gate 失敗也存
   快取，避免重建-失敗循環），且不再重裝 platform-tools
   （runner 自帶 adb，覆寫它曾讓模擬器連不上 adb daemon）。
+- 修正：emu 快取瘦身 key（v2）讓模擬器新裝後連不上 adb
+  daemon 連續兩輪失敗，省下的約 0.11 GiB 不值得，key 退回
+  已知可用的 android-sdk-37.1-bt36-emu34（link/install 仍
+  精簡），並在開機前明確 start adb server。
