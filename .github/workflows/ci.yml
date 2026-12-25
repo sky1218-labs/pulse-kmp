@@ -267,10 +267,20 @@ jobs:
         with:
           name: ci-release-apk
           retention-days: 7
-          path: |
-            androidApp/build/outputs/apk/release/*universal*.apk
-            androidApp/build/outputs/mapping/release/mapping.txt
+          # Single directory only: adding mapping.txt from another
+          # tree changes the artifact's common ancestor and breaks
+          # the launch jobs' ci-apk/*universal*.apk glob
+          # (runs 51747305291/51747939264/51748566171).
+          path: androidApp/build/outputs/apk/release/*universal*.apk
           if-no-files-found: error
+
+      - name: Upload R8 mapping
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pulse-mapping
+          retention-days: 14
+          path: androidApp/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore
 
   # Real launch verification, split into two parallel jobs (core
   # playback gates / UI gates) that share ci/launch-common.sh.

@@ -1252,3 +1252,8 @@ build 3m47s 平行、publish 23s）。
   daemon 連續兩輪失敗，省下的約 0.11 GiB 不值得，key 退回
   已知可用的 android-sdk-37.1-bt36-emu34（link/install 仍
   精簡），並在開機前明確 start adb server。
+- 真正根因（51747305291 起三輪 launch 失敗）：release-apk
+  artifact 多加了 mapping.txt，upload-artifact 的共同祖先
+  目錄改變，APK 在 artifact 內變成 apk/release/ 子路徑，
+  launch 的 ci-apk/*universal*.apk glob 找不到檔案
+  （adb daemon 錯誤只是伴隨噪音）。mapping 改獨立 artifact。
