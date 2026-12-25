@@ -826,7 +826,15 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   dismiss_anr
   sleep 2
 done
-LONG_TAP="$(python3 - <<'PYEOF' 2>/dev/null || true
+# Tap-and-verify with retries: the list can shift between dump and
+# tap (scan/recently-added insertions), landing on a neighbouring
+# row; verify the player actually shows the long title, else back
+# out and re-find. The assertion itself is unchanged.
+LONG_OK=0
+for attempt in 1 2 3 4; do
+  sleep 2
+  dump_ui
+  LONG_TAP="$(python3 - <<'PYEOF' 2>/dev/null || true
 import re
 try:
     xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
@@ -841,17 +849,26 @@ except Exception:
     pass
 PYEOF
 )"
-if [ -z "${LONG_TAP:-}" ]; then
-  echo "LONG TITLE FAIL: long-title track row not found"
-  exit 1
-fi
-echo "Tapping long-title track at $LONG_TAP"
-adb shell input tap $LONG_TAP || true
-wait_for_text '播放進度' 8 || true
-sleep 2
-dump_ui
+  if [ -z "${LONG_TAP:-}" ]; then
+    echo "long-title row not found on attempt $attempt"
+    dismiss_anr
+    continue
+  fi
+  echo "Tapping long-title track at $LONG_TAP (attempt $attempt)"
+  adb shell input tap $LONG_TAP || true
+  wait_for_text '播放進度' 8 || true
+  sleep 2
+  dump_ui
+  if grep -q 'content-desc="[^"]*ENDMARKER' window_dump.xml 2>/dev/null; then
+    LONG_OK=1
+    break
+  fi
+  echo "player does not show long title yet; backing out to retry"
+  adb shell input keyevent KEYCODE_BACK || true
+  sleep 2
+done
 adb exec-out screencap -p > screenshots/player-long-title.png || true
-if ! grep -q 'content-desc="[^"]*ENDMARKER' window_dump.xml 2>/dev/null; then
+if [ "$LONG_OK" != "1" ]; then
   echo "LONG TITLE FAIL: full title (ENDMARKER tail) not exposed on player"
   exit 1
 fi
