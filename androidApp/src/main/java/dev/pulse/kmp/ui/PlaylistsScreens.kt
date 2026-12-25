@@ -109,7 +109,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     Text(if (sortDir == "asc") " ↑" else " ↓")
                 }
             }
-            // Cover = first track artwork (docs/UI.md). Pinned Favorites card is always first.
+            // Cover = first track artwork. Pinned Favorites card is always first.
             val byId = data.tracks.associateBy { it.id }
             val favCount = remember(data.tracks) {
                 dev.pulse.kmp.data.Favorites.favoriteTracks(data.tracks).size

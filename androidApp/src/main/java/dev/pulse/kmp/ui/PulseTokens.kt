@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * Pulse design tokens — single source of truth for every visual value (docs/UI.md).
+ * Pulse design tokens — single source of truth for every visual value.
  * Raw hex / arbitrary spacing live here and nowhere else. Never Spotify green; see docs/COLOR_PALETTE.md.
  */
 object PulseTokens {

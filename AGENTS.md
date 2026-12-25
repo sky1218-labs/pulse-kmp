@@ -2,9 +2,8 @@
 
 Pulse (KMP). Read `docs/MAINTENANCE.md` first (build/test/release/
 pitfalls), `docs/COLOR_PALETTE.md` before changing UI, and
-`docs/VERSIONS.md` before changing versions. `docs/UI.md` is a
-legacy design contract — where it conflicts with COLOR_PALETTE or
-`PulseTokens.kt`, they win.
+`docs/VERSIONS.md` before changing versions. Visual values come
+from `PulseTokens.kt`; colors from COLOR_PALETTE.
 
 ## Standing principles
 

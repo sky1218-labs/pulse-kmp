@@ -33,7 +33,7 @@ Maven Central).
 | AndroidX lifecycle | 2.11.1 | runtime-ktx, runtime-compose, viewmodel-compose |
 | activity-compose | 1.13.0 | |
 | core-ktx | 1.19.1 | |
-| material-icons-extended | BOM-managed (1.7.8 via BOM 2026.11.01) | 1.0.0: standalone pin removed. Official BOM mapping lists icons-extended → 1.7.8, identical to the old pin, so there was no mismatch; BOM management prevents future drift. See `docs/KMP_BEST_PRACTICES.md` §7 |
+| material-icons-extended | BOM-managed (1.7.8 via BOM 2026.11.01) | 1.0.0: standalone pin removed. Official BOM mapping lists icons-extended → 1.7.8, identical to the old pin, so there was no mismatch; BOM management prevents future drift. |
 | Haze + Haze Blur | 2.1.0 | Backdrop blur for the MiniPlayer glass pill — the only glass surface. Apache-2.0, actively maintained (2.1.0 released 2026-11-02, built with Kotlin 2.4.21 + Compose Multiplatform 1.12.2). Android API 23+. If blur is unavailable (Android < 12), Haze draws a translucent scrim and the pill keeps its glass-token fill — same fallback behaviour as the old CSS `@supports` rule |
 | sh.calvin.reorderable | 3.1.0 | Playlist drag-to-reorder (long-press handle). Apache-2.0, KMP, Maven Central. Small single library; hand-rolled `dragAndDrop` has known first-item gesture bugs (docs/DECISIONS.md (p)) |
 | JUnit | 4.13.2 | Android unit tests |
@@ -79,7 +79,7 @@ after a pre-release device launch crash (R8 with an empty
 re-enabled minify only after the keep rules were complete and the
 emulator launch verification passed on the minified APK. Never
 change R8 settings without re-running launch-test. See
-`docs/KMP_BEST_PRACTICES.md` §6 and `docs/MAINTENANCE.md` §4.
+`docs/MAINTENANCE.md` (pitfalls).
 
 ## Upgrade policy
 

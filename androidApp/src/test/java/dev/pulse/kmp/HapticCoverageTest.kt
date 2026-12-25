@@ -15,7 +15,7 @@ import java.io.File
 class HapticCoverageTest {
 
     private fun uiSources(): List<File> {
-        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(5) {
             val candidates = listOf(
                 File(dir, "src/main/java/dev/pulse/kmp/ui"),
