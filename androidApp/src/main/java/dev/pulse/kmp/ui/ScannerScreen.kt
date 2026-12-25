@@ -11,12 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,13 +31,12 @@ fun ScannerScreen(
     hasAudioPermission: Boolean,
     requestPermission: () -> Unit,
 ) {
-    val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
     val scanState by vm.scanState.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+            PulseIconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
             Column {
                 Text(vm.t("scanMusic"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(vm.t("autoScanDesc"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -50,7 +46,7 @@ fun ScannerScreen(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!hasAudioPermission) {
                 Text(vm.t("permissionNeeded"))
-                Button(onClick = { haptics.tap(); requestPermission() }) { Text(vm.t("grantPermission")) }
+                PulseButton(onClick = { requestPermission() }) { Text(vm.t("grantPermission")) }
             }
 
             Text(
@@ -68,17 +64,16 @@ fun ScannerScreen(
                 ScanState.Idle -> {}
             }
 
-            Button(
-                onClick = { haptics.tap(); vm.rescanLibrary() },
+            PulseButton(
+                onClick = { vm.rescanLibrary() },
                 enabled = hasAudioPermission && scanState !is ScanState.Scanning,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null)
                 Text(" ${vm.t("rescan")}")
             }
-            OutlinedButton(
+            PulseOutlinedButton(
                 onClick = {
-                    haptics.tap()
                     val n = vm.cleanupMissing()
                     vm.showToast(vm.t("cleanupDone", n))
                 },

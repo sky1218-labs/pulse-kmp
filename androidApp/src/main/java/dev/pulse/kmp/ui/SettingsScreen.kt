@@ -1,6 +1,5 @@
 package dev.pulse.kmp.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,12 +22,8 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +46,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+            PulseIconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
             Text(vm.t("settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
 
@@ -65,8 +60,8 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
         )
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((code, label) in listOf("zh-TW" to "繁體中文", "zh-CN" to "简体中文", "en" to "English")) {
-                TextButton(
-                    onClick = { haptics.tap(); vm.updateSettings { it.copy(locale = code) } },
+                PulseTextButton(
+                    onClick = { vm.updateSettings { it.copy(locale = code) } },
                 ) {
                     Text(
                         label,
@@ -257,20 +252,20 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
 
     if (confirmReset) {
         AlertDialog(
-            onDismissRequest = { confirmReset = false },
+            onDismissRequest = { haptics.tap(); confirmReset = false },
             title = { Text(vm.t("resetSettings")) },
             text = { Text(vm.t("clearAllDataConfirm")) },
-            confirmButton = { TextButton(onClick = { haptics.confirm(); vm.resetSettings(); confirmReset = false }) { Text(vm.t("confirm")) } },
-            dismissButton = { TextButton(onClick = { haptics.tap(); confirmReset = false }) { Text(vm.t("cancel")) } },
+            confirmButton = { PulseTextButton(kind = HapticKind.CONFIRM, onClick = { vm.resetSettings(); confirmReset = false }) { Text(vm.t("confirm")) } },
+            dismissButton = { PulseTextButton(onClick = { confirmReset = false }) { Text(vm.t("cancel")) } },
         )
     }
     if (confirmClearAll) {
         AlertDialog(
-            onDismissRequest = { confirmClearAll = false },
+            onDismissRequest = { haptics.tap(); confirmClearAll = false },
             title = { Text(vm.t("clearAllData")) },
             text = { Text(vm.t("clearAllDataConfirm")) },
-            confirmButton = { TextButton(onClick = { haptics.reject(); vm.clearAllData(); confirmClearAll = false }) { Text(vm.t("delete")) } },
-            dismissButton = { TextButton(onClick = { haptics.tap(); confirmClearAll = false }) { Text(vm.t("cancel")) } },
+            confirmButton = { PulseTextButton(kind = HapticKind.REJECT, onClick = { vm.clearAllData(); confirmClearAll = false }) { Text(vm.t("delete")) } },
+            dismissButton = { PulseTextButton(onClick = { confirmClearAll = false }) { Text(vm.t("cancel")) } },
         )
     }
 }
@@ -330,9 +325,8 @@ private fun SettingSlider(
 
 @Composable
 private fun SwitchRow(title: String, desc: String, on: Boolean, onToggle: () -> Unit) {
-    val haptics = rememberPulseHaptics()
     Row(
-        Modifier.fillMaxWidth().clickable { haptics.toggle(!on); onToggle() }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().pulseClickable(kind = HapticPolicy.toggleKind(!on)) { onToggle() }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -353,9 +347,8 @@ private fun ActionRow(
     danger: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val haptics = rememberPulseHaptics()
     Row(
-        Modifier.fillMaxWidth().clickable { haptics.tap(); onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().pulseClickable { onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)

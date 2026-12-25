@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.11 — every interaction vibrates, by construction (2026-12-25)
+
+- **Every button and interaction now gives haptic feedback** (when
+  the Settings haptics switch is on): play/pause, next/previous,
+  seek, favourite, menus, settings switches, sliders, dialogs —
+  including the paths that were missing it before: tapping outside
+  a dialog or menu to dismiss it, the system Back button, links
+  in update notes, and tapping a value on the sleep-timer wheel
+  to roll to it.
+- **Taps feel firmer**: ordinary taps now use the standard
+  key-press haptic instead of the lightest text-handle tick, which
+  was easy to miss. Toggle/confirm/delete/slider feedback keeps
+  its distinct feel.
+- Under the hood, all controls now come from one haptic-by-default
+  component set and a CI test fails if a future button is added
+  without vibration, so coverage cannot silently regress.
+  See docs/DECISIONS.md (ai).
+
 ## 1.0.10 — long track names scroll instead of truncating (2026-12-25)
 
 - **Long titles and artists are now fully readable on the player

@@ -8,7 +8,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 
 /**
- * App-wide haptic feedback (docs/DECISIONS.md (w)). Semantic methods map to platform
+ * App-wide haptic feedback (docs/DECISIONS.md (w), (ai)). Semantic methods map to platform
  * [HapticFeedbackType] via [LocalHapticFeedback], so the system touch-feedback setting
  * is respected. Gating rule lives in shared [HapticPolicy].
  */
@@ -28,8 +28,6 @@ class PulseHaptics(
 
     fun tap() = perform(HapticKind.TAP)
 
-    fun tick() = tap()
-
     fun toggle(nowOn: Boolean) = perform(HapticPolicy.toggleKind(nowOn))
 
     fun longPress() = perform(HapticKind.LONG_PRESS)
@@ -47,7 +45,7 @@ class PulseHaptics(
     fun dragEnd() = perform(HapticKind.DRAG_END)
 
     private fun typeFor(kind: HapticKind): HapticFeedbackType = when (kind) {
-        HapticKind.TAP -> HapticFeedbackType.TextHandleMove
+        HapticKind.TAP -> HapticFeedbackType.VirtualKey
         HapticKind.TOGGLE_ON -> HapticFeedbackType.ToggleOn
         HapticKind.TOGGLE_OFF -> HapticFeedbackType.ToggleOff
         HapticKind.LONG_PRESS -> HapticFeedbackType.LongPress

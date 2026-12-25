@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,13 +39,9 @@ import androidx.compose.ui.window.Dialog
 import dev.pulse.kmp.data.SleepRemaining
 import dev.pulse.kmp.data.TimeSeek
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,7 +82,6 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
     val speed by vm.speed.collectAsStateWithLifecycle()
     val sleepDeadline by vm.sleepDeadline.collectAsStateWithLifecycle()
     val sleepEndOfTrack by vm.sleepEndOfTrack.collectAsStateWithLifecycle()
-    val haptics = rememberPulseHaptics()
     val palette = pulsePalette
 
     val selected by vm.selectedTrack.collectAsStateWithLifecycle()
@@ -143,7 +137,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
             )
             Column(Modifier.fillMaxSize().padding(PulseTokens.Space4)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { haptics.tap(); goBack() }) {
+                    PulseIconButton(onClick = { goBack() }) {
                         Icon(Icons.Filled.ExpandMore, contentDescription = vm.t("back"), tint = headerTint)
                     }
                     Spacer(Modifier.weight(1f))
@@ -157,7 +151,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             withPrefix = false,
                         )
                     }
-                    IconButton(onClick = { haptics.tap(); showSleep = true }) {
+                    PulseIconButton(onClick = { showSleep = true }) {
                         Icon(
                             Icons.Filled.Bedtime,
                             contentDescription = vm.t("sleepTimer"),
@@ -198,7 +192,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = {}, enabled = false, modifier = Modifier.size(PulseTokens.MinTouchTarget)) {
+                        PulseIconButton(onClick = {}, enabled = false, modifier = Modifier.size(PulseTokens.MinTouchTarget)) {
                             Icon(Icons.Filled.SkipPrevious, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(26.dp))
                         }
                         Box(
@@ -210,7 +204,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(36.dp))
                         }
-                        IconButton(onClick = {}, enabled = false, modifier = Modifier.size(PulseTokens.MinTouchTarget)) {
+                        PulseIconButton(onClick = {}, enabled = false, modifier = Modifier.size(PulseTokens.MinTouchTarget)) {
                             Icon(Icons.Filled.SkipNext, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(26.dp))
                         }
                     }
@@ -248,10 +242,10 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = PulseTokens.MinTouchTarget)
-                            .clickable(
+                            .pulseClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                            ) { haptics.tap(); titleExpanded = !titleExpanded },
+                            ) { titleExpanded = !titleExpanded },
                     ) {
                         if (titleExpanded) {
                             Text(
@@ -285,8 +279,9 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             )
                         }
                     }
-                    IconButton(
-                        onClick = { haptics.toggle(!liveTrack.favorite); vm.toggleFavorite(track.id) },
+                    PulseIconButton(
+                        kind = HapticPolicy.toggleKind(!liveTrack.favorite),
+                        onClick = { vm.toggleFavorite(track.id) },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .size(PulseTokens.MinTouchTarget),
@@ -318,14 +313,14 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(
-                        onClick = { haptics.tick(); vm.seekBy(-data.settings.skipBackwardSeconds * 1000L) },
+                    PulseIconButton(
+                        onClick = { vm.seekBy(-data.settings.skipBackwardSeconds * 1000L) },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
                         Icon(Icons.Filled.FastRewind, contentDescription = vm.t("skipBackward"), tint = palette.text)
                     }
-                    IconButton(
-                        onClick = { haptics.tick(); vm.previous() },
+                    PulseIconButton(
+                        onClick = { vm.previous() },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
                         Icon(Icons.Filled.SkipPrevious, contentDescription = null, tint = palette.text, modifier = Modifier.size(26.dp))
@@ -337,10 +332,10 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             .clip(CircleShape)
                             .background(palette.playBg)
                             .pressScale(playInteraction, pressedScale = 0.94f)
-                            .clickable(
+                            .pulseClickable(
                                 interactionSource = playInteraction,
                                 indication = null,
-                            ) { haptics.tick(); vm.togglePlay() },
+                            ) { vm.togglePlay() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -350,14 +345,14 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             modifier = Modifier.size(36.dp),
                         )
                     }
-                    IconButton(
-                        onClick = { haptics.tick(); vm.next() },
+                    PulseIconButton(
+                        onClick = { vm.next() },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
                         Icon(Icons.Filled.SkipNext, contentDescription = null, tint = palette.text, modifier = Modifier.size(26.dp))
                     }
-                    IconButton(
-                        onClick = { haptics.tick(); vm.seekBy(data.settings.skipForwardSeconds * 1000L) },
+                    PulseIconButton(
+                        onClick = { vm.seekBy(data.settings.skipForwardSeconds * 1000L) },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
                         Icon(Icons.Filled.FastForward, contentDescription = vm.t("skipForward"), tint = palette.text)
@@ -372,7 +367,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         Modifier
                             .clip(RoundedCornerShape(PulseTokens.RadiusPill))
                             .background(palette.surface)
-                            .clickable { haptics.tap(); showSpeed = true }
+                            .pulseClickable { showSpeed = true }
                             .padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -494,8 +489,7 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
             )
         }
     }
-        val haptics = rememberPulseHaptics()
-        IconButton(onClick = { haptics.tap(); onJump() }) {
+        PulseIconButton(onClick = { onJump() }) {
             Icon(
                 Icons.Outlined.Timer,
                 contentDescription = vm.t("jumpToTime"),
@@ -514,7 +508,7 @@ private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
     var draft by remember { mutableStateOf<Float?>(null) }
     val shown = draft ?: speed
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { haptics.tap(); onClose() },
         containerColor = pulsePalette.elevated,
         shape = RoundedCornerShape(PulseTokens.RadiusDialog),
         title = { Text(vm.t("playbackSpeed"), color = pulsePalette.text) },
@@ -540,7 +534,7 @@ private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { haptics.tap(); onClose() }) { Text(vm.t("close")) } },
+        confirmButton = { PulseTextButton(onClick = { onClose() }) { Text(vm.t("close")) } },
     )
 }
 
@@ -588,7 +582,7 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
     val customMs = TimeSeek.fromHms(customH, customM, customS)
     val canStart = isCustom || selectedPreset != null
 
-    Dialog(onDismissRequest = onClose) {
+    Dialog(onDismissRequest = { haptics.tap(); onClose() }) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -651,7 +645,7 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                                     if (selected) PulseTokens.Accent else palette.border,
                                     RoundedCornerShape(PulseTokens.Radius2),
                                 )
-                                .clickable { haptics.tick(); selectedPreset = preset; isCustom = false }
+                                .pulseClickable { selectedPreset = preset; isCustom = false }
                                 .padding(vertical = PulseTokens.Space3),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -685,7 +679,7 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(PulseTokens.Radius2))
                     .background(if (isCustom) PulseTokens.Accent.copy(alpha = 0.12f) else Color.Transparent)
-                    .clickable { haptics.tick(); isCustom = true; selectedPreset = null }
+                    .pulseClickable { isCustom = true; selectedPreset = null }
                     .padding(vertical = PulseTokens.Space3),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
@@ -725,18 +719,18 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space3)) {
                 if (active) {
-                    Button(
-                        onClick = { haptics.tick(); vm.stopSleep(); onClose() },
+                    PulseButton(
+                        onClick = { vm.stopSleep(); onClose() },
                         modifier = Modifier.weight(1f),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error,
                         ),
                     ) { Text(vm.t("stopTimer")) }
                 }
-                TextButton(onClick = { haptics.tap(); onClose() }, modifier = Modifier.weight(1f)) { Text(vm.t("cancel")) }
-                Button(
+                PulseTextButton(onClick = { onClose() }, modifier = Modifier.weight(1f)) { Text(vm.t("cancel")) }
+                PulseButton(
+                    kind = HapticKind.CONFIRM,
                     onClick = {
-                        haptics.confirm()
                         when {
                             isCustom -> if (customMs > 0) vm.startSleepTimed(customMs) else vm.startSleepEndOfTrack()
                             selectedPreset == -1 -> vm.startSleepEndOfTrack()
@@ -767,7 +761,7 @@ private fun TimeJumpDialog(vm: AppViewModel, onClose: () -> Unit) {
     val valid = TimeSeek.isValid(selectedMs, durationMs)
     val maxHours = (durationMs / 3_600_000L).toInt().coerceAtLeast(0)
 
-    Dialog(onDismissRequest = onClose) {
+    Dialog(onDismissRequest = { haptics.tap(); onClose() }) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -810,11 +804,11 @@ private fun TimeJumpDialog(vm: AppViewModel, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(PulseTokens.Space5))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { haptics.tap(); onClose() }) { Text(vm.t("cancel")) }
+                PulseTextButton(onClick = { onClose() }) { Text(vm.t("cancel")) }
                 Spacer(Modifier.size(PulseTokens.Space3))
-                Button(
+                PulseButton(
+                    kind = HapticKind.CONFIRM,
                     onClick = {
-                        haptics.confirm()
                         vm.seekTo(TimeSeek.clamp(selectedMs, durationMs))
                         onClose()
                     },

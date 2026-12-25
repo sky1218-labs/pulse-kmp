@@ -1,7 +1,6 @@
 package dev.pulse.kmp.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,16 +39,10 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,7 +81,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+                PulseIconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
                 Column {
                     Text(vm.t("playlist"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(vm.t("playlist"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -109,7 +102,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { haptics.tap(); showSort = true }) {
+                PulseTextButton(onClick = { showSort = true }) {
                     Icon(Icons.Filled.Sort, contentDescription = null)
                     Spacer(Modifier.padding(4.dp))
                     Text(vm.t("playlistSort" + sortKey.replaceFirstChar { it.uppercase() }))
@@ -138,7 +131,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     Column(
                         Modifier
                             .pressScale(interaction, pressedScale = 0.98f)
-                            .clickable(interactionSource = interaction, indication = null) { haptics.tap(); openFavorites() },
+                            .pulseClickable(interactionSource = interaction, indication = null) { openFavorites() },
                     ) {
                         Box(
                             Modifier
@@ -183,7 +176,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                             Spacer(Modifier.height(8.dp))
                             Text(vm.t("playlistsEmptyHint"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(16.dp))
-                            Button(onClick = { haptics.tap(); name = ""; creating = true }) { Text(vm.t("createPlaylist")) }
+                            PulseButton(onClick = { name = ""; creating = true }) { Text(vm.t("createPlaylist")) }
                         }
                     }
                 }
@@ -194,7 +187,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                         Column(
                             Modifier
                                 .pressScale(interaction, pressedScale = 0.98f)
-                                .clickable(interactionSource = interaction, indication = null) { haptics.tap(); openPlaylist(p.id) },
+                                .pulseClickable(interactionSource = interaction, indication = null) { openPlaylist(p.id) },
                         ) {
                             Box(Modifier.fillMaxWidth()) {
                                 if (coverTrack != null) {
@@ -222,23 +215,23 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                                     }
                                 }
                                 Box(Modifier.align(Alignment.TopEnd)) {
-                                    IconButton(onClick = { haptics.tap(); menu = p }) {
+                                    PulseIconButton(onClick = { menu = p }) {
                                         Icon(Icons.Filled.MoreVert, contentDescription = "menu", tint = pulsePalette.text)
                                     }
                                     DropdownMenu(
                                         expanded = menu == p,
-                                        onDismissRequest = { menu = null },
+                                        onDismissRequest = { haptics.tap(); menu = null },
                                         containerColor = pulsePalette.elevated,
                                     ) {
-                                        DropdownMenuItem(
+                                        PulseDropdownMenuItem(
                                             text = { Text(vm.t("rename"), color = pulsePalette.text) },
                                             leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, tint = pulsePalette.textSecondary) },
-                                            onClick = { haptics.tap(); renameText = p.name; renaming = p; menu = null },
+                                            onClick = { renameText = p.name; renaming = p; menu = null },
                                         )
-                                        DropdownMenuItem(
+                                        PulseDropdownMenuItem(
                                             text = { Text(vm.t("deletePlaylist"), color = MaterialTheme.colorScheme.error) },
                                             leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                            onClick = { haptics.tap(); confirmDelete = p; menu = null },
+                                            onClick = { confirmDelete = p; menu = null },
                                         )
                                     }
                                 }
@@ -263,8 +256,8 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     }
                 }
         }
-        FloatingActionButton(
-            onClick = { haptics.tap(); name = ""; creating = true },
+        PulseFab(
+            onClick = { name = ""; creating = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 96.dp),
         ) { Icon(Icons.Filled.Add, contentDescription = vm.t("createPlaylist")) }
     }
@@ -297,7 +290,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
     }
 
     if (creating) {
-        Dialog(onDismissRequest = { creating = false }) {
+        Dialog(onDismissRequest = { haptics.tap(); creating = false }) {
             PulseDialogSurface {
                 Text(
                     vm.t("createPlaylist"),
@@ -316,15 +309,15 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                 )
                 Spacer(Modifier.height(PulseTokens.Space5))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { haptics.tap(); creating = false }) { Text(vm.t("cancel")) }
+                    PulseTextButton(onClick = { creating = false }) { Text(vm.t("cancel")) }
                     Spacer(Modifier.width(PulseTokens.Space2))
-                    Button(onClick = { haptics.confirm(); vm.createPlaylist(name); creating = false }) { Text(vm.t("create")) }
+                    PulseButton(kind = HapticKind.CONFIRM, onClick = { vm.createPlaylist(name); creating = false }) { Text(vm.t("create")) }
                 }
             }
         }
     }
     renaming?.let { p ->
-        Dialog(onDismissRequest = { renaming = null }) {
+        Dialog(onDismissRequest = { haptics.tap(); renaming = null }) {
             PulseDialogSurface {
                 Text(
                     vm.t("rename"),
@@ -343,22 +336,22 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                 )
                 Spacer(Modifier.height(PulseTokens.Space5))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { haptics.tap(); renaming = null }) { Text(vm.t("cancel")) }
+                    PulseTextButton(onClick = { renaming = null }) { Text(vm.t("cancel")) }
                     Spacer(Modifier.width(PulseTokens.Space2))
-                    Button(onClick = { haptics.confirm(); vm.renamePlaylist(p.id, renameText); renaming = null }) { Text(vm.t("confirm")) }
+                    PulseButton(kind = HapticKind.CONFIRM, onClick = { vm.renamePlaylist(p.id, renameText); renaming = null }) { Text(vm.t("confirm")) }
                 }
             }
         }
     }
     confirmDelete?.let { p ->
         AlertDialog(
-            onDismissRequest = { confirmDelete = null },
+            onDismissRequest = { haptics.tap(); confirmDelete = null },
             title = { Text(vm.t("deletePlaylist")) },
             text = { Text(vm.t("deletePlaylistConfirm")) },
             confirmButton = {
-                TextButton(onClick = { haptics.reject(); vm.deletePlaylist(p.id); confirmDelete = null }) { Text(vm.t("delete")) }
+                PulseTextButton(kind = HapticKind.REJECT, onClick = { vm.deletePlaylist(p.id); confirmDelete = null }) { Text(vm.t("delete")) }
             },
-            dismissButton = { TextButton(onClick = { haptics.tap(); confirmDelete = null }) { Text(vm.t("cancel")) } },
+            dismissButton = { PulseTextButton(onClick = { confirmDelete = null }) { Text(vm.t("cancel")) } },
         )
     }
 }
@@ -379,15 +372,15 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+            PulseIconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
             Column(Modifier.weight(1f)) {
                 Text(playlist.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(vm.t("songsCount", tracks.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = { haptics.tap(); showTrackSort = true }) {
+            PulseIconButton(onClick = { showTrackSort = true }) {
                 Icon(Icons.Filled.Sort, contentDescription = vm.t("sortPlaylistTracks"))
             }
-            Button(onClick = { if (tracks.isNotEmpty()) { haptics.tap(); vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
+            PulseButton(onClick = { if (tracks.isNotEmpty()) { vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
                 Text(vm.t("nowPlaying"))
             }
         }
@@ -490,12 +483,12 @@ fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { haptics.tap(); goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+            PulseIconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
             Column(Modifier.weight(1f)) {
                 Text(vm.t("favorites"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(vm.t("songsCount", tracks.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = { if (tracks.isNotEmpty()) { haptics.tap(); vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
+            PulseButton(onClick = { if (tracks.isNotEmpty()) { vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
                 Text(vm.t("nowPlaying"))
             }
         }

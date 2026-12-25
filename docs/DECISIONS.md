@@ -1257,3 +1257,68 @@ build 3m47s 平行、publish 23s）。
   目錄改變，APK 在 artifact 內變成 apk/release/ 子路徑，
   launch 的 ci-apk/*universal*.apk glob 找不到檔案
   （adb daemon 錯誤只是伴隨噪音）。mapping 改獨立 artifact。
+
+## (ai) 全 App 震動回饋收斂為預設行為（1.0.11）
+
+用戶回報：每個按鈕與互動環節都要震（設定開啟時），感覺目前
+只有做一半，要求統一管理、後續好維護，並先查大廠做法。
+
+查證（官方優先）：
+- Google Android 官方 haptics 文件：用語意常數
+  （`HapticFeedbackConstants` / Compose `HapticFeedbackType`）
+  描述「用途」而非波形，裝置自行對映效果；經 View 路徑不需
+  VIBRATE 權限且尊重系統觸覺設定。Google 的 Multisensory
+  Design System (MSDS) 進一步把回饋 token 化：手勢回饋與
+  語意回饋分開、單一入口 `playToken()`、與視覺/聲音同步。
+- Apple HIG「Playing haptics」：用系統 pattern 的既定語意、
+  全 App 一致建立因果、短而克制、避免過用、可關閉。
+- 大型 Compose 團隊的防漏做法：設計系統共用元件內建行為 +
+  自訂 lint / 架構測試在 build 邊界擋下繞過設計系統的寫法，
+  不靠 code review 記憶。
+
+盤點（改前）：按鈕/clickable 92 處中啟用者 90 處全有震動
+（2 處 disabled 佔位不震，屬正確）；滑桿、開關、滾輪 detent、
+拖曳排序、曲目列、選單列等共用元件已內建。但對話框/選單
+「點外面或返回關閉」21 處全無震動、系統返回鍵無震動、
+Markdown 連結無震動、滾輪不能點選；且一般點按用
+TextHandleMove（文字把手移動，最輕一級），手感偏弱——這是
+「感覺只有一半」的主因：覆蓋其實廣，但弱且有整類缺漏。
+舊寫法另一個問題是每個呼叫點手寫 `haptics.tap();`，新按鈕
+忘了寫就漏，沒有任何檢查會發現。
+
+採用（依 Pulse 規模，不過度工程）：
+- 語意 token 層維持既有 shared `HapticKind`/`HapticPolicy`
+  （MSDS token 化的輕量版）；TAP 對映改 `VirtualKey`（標準
+  按鍵感），toggle/confirm/reject/slider/drag 語意不變。
+- 新增 `PulseControls.kt`：`PulseButton`/`PulseOutlinedButton`/
+  `PulseTextButton`/`PulseIconButton`/`PulseFab`/
+  `PulseDropdownMenuItem` 與 `Modifier.pulseClickable`，
+  `kind` 參數預設 TAP，震動變成元件預設行為而非呼叫點責任。
+  全 App 76 處按鈕 + 17 處 clickable 遷移完成，手寫
+  `haptics.tap()` 全部移除；confirm/reject/toggle 改傳 kind。
+- 補齊缺漏：21 處 onDismissRequest（點外面/返回關閉）、
+  系統返回鍵（移到 CompositionLocalProvider 內，受設定開關
+  管）、Markdown 連結、滾輪點選跳轉（跨格 detent 震動）。
+- 防漏：`HapticCoverageTest` 架構測試（零依賴、跑在一般
+  unit test job）禁止 PulseControls 外使用原始 Material3
+  按鈕/Modifier.clickable、禁止無震動的 onDismissRequest、
+  禁止繞過 PulseHaptics 直接 performHapticFeedback/Vibrator。
+  漏寫震動從「review 時發現」變成「CI 紅」。
+- 捨棄：自訂 Android Lint detector 模組（需新模組+lint API
+  維護，Pulse 規模用架構測試同效）；MSDS `MultisensoryManager`
+  與自訂 VibrationEffect 波形（需 VIBRATE 權限/繞過系統設定、
+  各 OEM 手感不一致，違反原生優先與最小體積）；繼承式基底
+  元件（Compose 慣例是組合與 modifier，不是繼承）。
+
+不震的例外（明文）：disabled 元素、清單捲動（過用，Apple/
+Google 皆勸退）、文字欄位聚焦與鍵盤按鍵（系統鍵盤自有回饋）、
+通知欄/鎖屏控制（系統 UI）、不可關閉的下載中對話框、自動
+切歌等非使用者主動觸發。同一互動只震一次：開關列與開關本體
+各走一條路徑、滑桿抓起+放開各一次（手勢起訖語意）。
+
+驗證邊界：模擬器驗不了震動手感；CI 以架構測試+既有
+launch-ui 觸覺設定 gate（開關存在且可切換）為證，VirtualKey
+強度與各互動手感待實機確認。來源：
+https://developer.android.com/develop/ui/views/haptics/haptic-feedback
+https://developer.android.com/develop/ui/views/haptics/msds
+https://developer.apple.com/design/human-interface-guidelines/playing-haptics#Selection

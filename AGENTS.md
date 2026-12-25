@@ -40,6 +40,12 @@ legacy design contract — where it conflicts with COLOR_PALETTE or
 
 ## Performance rules
 
+- **Haptics by default:** every tappable element uses the Pulse
+  wrappers in `ui/PulseControls.kt` (`PulseButton`,
+  `PulseIconButton`, `Modifier.pulseClickable`, …) or a shared
+  component with built-in feedback; raw Material3 buttons /
+  `Modifier.clickable` outside PulseControls fail
+  `HapticCoverageTest`. Dismissal (outside tap / Back) vibrates too.
 - **Progress isolation:** playback position updates must never recompose
   the whole screen. Keep position in its own state/flow leaf (slider +
   time labels), not in screen-level state.

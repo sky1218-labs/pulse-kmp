@@ -2,7 +2,6 @@ package dev.pulse.kmp.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,17 +30,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -110,28 +102,28 @@ fun HomeScreen(
                     Text(vm.t("musicLibrary"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     Text(vm.t("exploreYourMusic"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { haptics.tap(); goSettings() }) { Icon(Icons.Filled.Settings, contentDescription = vm.t("settings")) }
+                PulseIconButton(onClick = { goSettings() }) { Icon(Icons.Filled.Settings, contentDescription = vm.t("settings")) }
                 Box {
-                    IconButton(onClick = { haptics.tap(); showHomeMenu = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = "menu") }
+                    PulseIconButton(onClick = { showHomeMenu = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = "menu") }
                     DropdownMenu(
                         expanded = showHomeMenu,
-                        onDismissRequest = { showHomeMenu = false },
+                        onDismissRequest = { haptics.tap(); showHomeMenu = false },
                         containerColor = pulsePalette.elevated,
                     ) {
-                        DropdownMenuItem(
+                        PulseDropdownMenuItem(
                             text = { Text(vm.t("rescan"), color = pulsePalette.text) },
                             leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = pulsePalette.textSecondary) },
-                            onClick = { haptics.tap(); showHomeMenu = false; vm.autoScan(force = true) },
+                            onClick = { showHomeMenu = false; vm.autoScan(force = true) },
                         )
-                        DropdownMenuItem(
+                        PulseDropdownMenuItem(
                             text = { Text(vm.t("sortBy"), color = pulsePalette.text) },
                             leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = null, tint = pulsePalette.textSecondary) },
-                            onClick = { haptics.tap(); showHomeMenu = false; showSort = true },
+                            onClick = { showHomeMenu = false; showSort = true },
                         )
-                        DropdownMenuItem(
+                        PulseDropdownMenuItem(
                             text = { Text(vm.t("clearLibrary"), color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                            onClick = { haptics.tap(); showHomeMenu = false; confirmClearLibrary = true },
+                            onClick = { showHomeMenu = false; confirmClearLibrary = true },
                         )
                     }
                 }
@@ -151,8 +143,8 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { haptics.tap(); vm.checkForUpdateNow() }) { Text(vm.t("downloadUpdate")) }
-                    IconButton(onClick = { haptics.tap(); vm.dismissUpdateHint() }) {
+                    PulseTextButton(onClick = { vm.checkForUpdateNow() }) { Text(vm.t("downloadUpdate")) }
+                    PulseIconButton(onClick = { vm.dismissUpdateHint() }) {
                         Icon(Icons.Filled.Close, contentDescription = "dismiss")
                     }
                 }
@@ -161,8 +153,8 @@ fun HomeScreen(
 
         item(key = "header-actions") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { haptics.tap(); goScanner() }, modifier = Modifier.weight(1f)) { Text(vm.t("scanMusic")) }
-                OutlinedButton(onClick = { haptics.tap(); goPlaylists() }, modifier = Modifier.weight(1f)) { Text(vm.t("playlist")) }
+                PulseButton(onClick = { goScanner() }, modifier = Modifier.weight(1f)) { Text(vm.t("scanMusic")) }
+                PulseOutlinedButton(onClick = { goPlaylists() }, modifier = Modifier.weight(1f)) { Text(vm.t("playlist")) }
             }
         }
 
@@ -199,8 +191,8 @@ fun HomeScreen(
                             Modifier
                                 .width(112.dp)
                                 .pressScale(interaction, pressedScale = 0.97f)
-                                .clickable(interactionSource = interaction, indication = null) {
-                                    haptics.tap(); vm.playTrack(tr, recent); openPlayer()
+                                .pulseClickable(interactionSource = interaction, indication = null) {
+                                    vm.playTrack(tr, recent); openPlayer()
                                 }
                                 .padding(8.dp),
                         ) {
@@ -227,14 +219,14 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { haptics.toggle(!favOnly); favOnly = !favOnly }) {
+                PulseIconButton(kind = HapticPolicy.toggleKind(!favOnly), onClick = { favOnly = !favOnly }) {
                     Icon(
                         if (favOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = vm.t("favorites"),
                         tint = if (favOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                TextButton(onClick = { haptics.tap(); showSort = true }) {
+                PulseTextButton(onClick = { showSort = true }) {
                     Icon(Icons.Filled.Sort, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
                     Text(vm.t("sort" + sortKey.replaceFirstChar { it.uppercase() }))
@@ -251,7 +243,7 @@ fun HomeScreen(
                         Spacer(Modifier.height(8.dp))
                         Text(vm.t("emptyLibraryHint"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(16.dp))
-                        Button(onClick = { haptics.tap(); goScanner() }) { Text(vm.t("scanMusic")) }
+                        PulseButton(onClick = { goScanner() }) { Text(vm.t("scanMusic")) }
                     }
                 }
             }
@@ -308,15 +300,15 @@ fun HomeScreen(
 
     if (confirmClearLibrary) {
         AlertDialog(
-            onDismissRequest = { confirmClearLibrary = false },
+            onDismissRequest = { haptics.tap(); confirmClearLibrary = false },
             title = { Text(vm.t("clearLibrary")) },
             text = { Text(vm.t("clearLibraryConfirm")) },
             confirmButton = {
-                TextButton(onClick = { haptics.reject(); vm.clearLibrary(); confirmClearLibrary = false; vm.showToast(vm.t("libraryCleared")) }) {
+                PulseTextButton(kind = HapticKind.REJECT, onClick = { vm.clearLibrary(); confirmClearLibrary = false; vm.showToast(vm.t("libraryCleared")) }) {
                     Text(vm.t("delete"))
                 }
             },
-            dismissButton = { TextButton(onClick = { haptics.tap(); confirmClearLibrary = false }) { Text(vm.t("cancel")) } },
+            dismissButton = { PulseTextButton(onClick = { confirmClearLibrary = false }) { Text(vm.t("cancel")) } },
         )
     }
 }
