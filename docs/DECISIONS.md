@@ -1147,3 +1147,41 @@ flush）、週期為輔（前景 500ms tick、背景 10 秒 tick (u)、存檔
 
 寫入頻率（改後）：事件存檔每次切歌/暫停 1 次單列寫入；週期
 存檔維持 5 秒封頂、背景 10 秒 tick 不變。恢復路徑不變。
+
+## (ag) 長曲名跑馬燈 + 點標題展開全文（1.0.10）
+
+用戶實機回報：有聲書長檔名在播放頁被截斷（標題 2 行 ellipsis、
+藝人 1 行 ellipsis），看不到完整名稱。主流音樂播放器的 Now
+Playing 長標題用 marquee 跑馬燈（放得下靜止、太寬才捲），列表
+維持 ellipsis；Compose 官方 `Modifier.basicMarquee()`（foundation）
+正是此行為：內容太寬才動、放得下無效果、內容以無界寬量測，且
+不支援 pointer input（點擊必須放外層）。來源：
+https://developer.android.com/reference/kotlin/androidx/compose/foundation/basicMarquee.modifier.md
+
+做法（零新增依賴、原生 API）：
+- 共用 `MarqueeText`（Components.kt）：先用 `TextMeasurer` 量測
+  單行文字寬 vs `BoxWithConstraints` 可用寬，明確判斷溢出。
+  原因是 basicMarquee 以無界寬量測內容，直接配 `fillMaxWidth`
+  + `textAlign=Center` 會讓短標題靠左、破壞播放頁置中版面；
+  量測後分流：放得下走置中/靠左靜止 Text（與舊外觀一致），
+  溢出才套 basicMarquee（50 dp/s、初始延遲 1.2s、重複延遲
+  1.5s、間距 48dp）從頭捲動。完整文字以 semantics
+  `contentDescription` 暴露（clearAndSetSemantics），輔助技術
+  不會聽到截斷版。
+- 播放頁標題/藝人改單行 marquee（短名置中靜止不變）；點標題區
+  展開完整換行顯示、再點收合，展開狀態以 `remember(track.id)`
+  切歌自動重置，點擊帶 haptics（(w)/(ad) 全按鈕震動規則）。
+  可點範圍在水平 padding 內側，愛心按鈕不被蓋住或擠掉。
+- Mini player 標題/藝人改 marquee；點擊在外層 Box，marquee
+  不吃 pointer input，開播放頁行為不變。Mini player 本就隨
+  snapshot 重組，marquee 只在溢出時動畫，不新增進度 tick
+  重組（(d) 進度隔離紅線未動；播放頁標題不在進度葉子內）。
+- 曲目選單（⋮）標題改 marquee；「曲目資訊」原本就顯示完整
+  標題，不變。
+- 列表列（TrackRow、歌單、最近新增）刻意維持 ellipsis：整列
+  跑馬燈傷效能與可讀性（多列同時捲動），完整名稱在曲目資訊
+  與播放頁都看得到。這是取捨，不是遺漏。
+- CI gate（launch-ui）：推超長檔名 wav，開播放頁斷言 hierarchy
+  的 content-desc 含完整標題尾段（marquee 語意契約）、截圖存證，
+  再點標題斷言展開後完整文字以多行高度呈現並截圖。模擬器
+  證明語意與版面；跑馬燈速度手感、展開點擊手感待實機確認。

@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.10 — long track names scroll instead of truncating (2026-12-25)
+
+- **Long titles and artists are now fully readable on the player
+  screen** (device report: a long audiobook file name was cut off
+  with "…" and the rest could not be seen anywhere on the player).
+  Title and artist now sit on one line each and scroll sideways
+  (marquee, the standard Now Playing treatment) only when they are
+  too wide to fit — short names stay still and centred exactly as
+  before. **Tap the title** to expand it to the full wrapped name
+  at once, tap again to collapse; switching tracks resets to the
+  scrolling view. The favourite button is untouched.
+- **The mini player scrolls long names too**: its title and artist
+  marquee when they overflow instead of truncating; tapping the
+  mini player still opens the player as before.
+- **The track menu (⋮) title scrolls** when it is too long for the
+  dialog. Track lists keep the one-line "…" truncation on purpose
+  (a screen full of scrolling rows hurts readability and battery);
+  the full name remains available in ⋮ → Track info, and now also
+  by opening the player. Screen readers announce the full title
+  everywhere the marquee is used.
+- Implementation is the official Compose `Modifier.basicMarquee()`
+  with an explicit overflow measurement so short centred titles do
+  not jump left; zero new dependencies. See docs/DECISIONS.md (ag).
+
 ## 1.0.9 — position saving on every skip path, collapsing home header, haptics completion (2026-12-05)
 
 - **Playback position is now force-saved on every track switch and

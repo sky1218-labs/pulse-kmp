@@ -98,8 +98,16 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -294,6 +302,64 @@ fun EqualizerBars(color: Color, modifier: Modifier = Modifier) {
                     .width(3.dp)
                     .height((16 * fraction).dp)
                     .background(color, RoundedCornerShape(1.dp)),
+            )
+        }
+    }
+}
+
+/**
+ * Single-line text that scrolls (marquee) only when it overflows its
+ * container; short text keeps its static alignment (docs/DECISIONS.md
+ * (ag)). Overflow is measured explicitly: basicMarquee measures content
+ * with unbounded width, so pairing it with fillMaxWidth + centered text
+ * would left-align short titles. The full text is the content
+ * description, so assistive tech never hears a truncation. Clicks belong
+ * to the caller — basicMarquee does not support pointer input.
+ */
+@Composable
+fun MarqueeText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    centered: Boolean = false,
+) {
+    BoxWithConstraints(modifier) {
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val availablePx = with(density) { maxWidth.toPx() }
+        val textWidthPx = remember(text, style, density) {
+            measurer.measure(AnnotatedString(text), style, maxLines = 1, softWrap = false).size.width
+        }
+        val semantics = Modifier.clearAndSetSemantics { contentDescription = text }
+        if (textWidthPx <= availablePx + 1f) {
+            Text(
+                text,
+                style = style,
+                color = color,
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.fillMaxWidth().then(semantics),
+            )
+        } else {
+            Text(
+                text,
+                style = style,
+                color = color,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        repeatDelayMillis = 1_500,
+                        initialDelayMillis = 1_200,
+                        spacing = MarqueeSpacing(48.dp),
+                        velocity = 50.dp,
+                    )
+                    .then(semantics),
             )
         }
     }
@@ -839,11 +905,11 @@ fun TrackMenuHost(
             containerColor = palette.elevated,
             shape = RoundedCornerShape(PulseTokens.RadiusDialog),
             title = {
-                Text(
+                MarqueeText(
                     liveTrack.displayTitle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = palette.text,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             },
             text = {

@@ -781,6 +781,108 @@ echo "HOME SCROLL OK: header scrolled away, sticky sort row remains (titles $row
 adb shell input swipe $((WM_W2/2)) $((WM_H2/4)) $((WM_W2/2)) $((WM_H2*3/4)) 300 || true
 sleep 1
 
+# --- long title marquee + tap-to-expand evidence (DECISIONS (ag)) ---
+# A very long file name must reach the player in full: the marquee
+# title exposes the complete title as its content description
+# (asserted via the ENDMARKER tail), and tapping the title expands
+# it to wrapped full text (asserted via multi-line node height).
+# Screenshots are the visual evidence; marquee speed/feel is
+# device-only.
+echo "== long title marquee evidence =="
+LONG_NAME="pulse-very-long-title-marquee-check-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ-ENDMARKER"
+python3 - <<PYEOF || true
+import math, struct, wave
+w = wave.open("$LONG_NAME.wav", "wb")
+w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+frames = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(44100 * 5))
+w.writeframes(frames); w.close()
+PYEOF
+adb push "$LONG_NAME.wav" "/sdcard/Music/$LONG_NAME.wav" > /dev/null 2>&1 || true
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Music/$LONG_NAME.wav" > /dev/null 2>&1 || true
+adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+sleep 3
+dismiss_anr
+dump_ui
+if grep -q 'content-desc="播放進度"' window_dump.xml 2>/dev/null; then
+  adb shell input keyevent KEYCODE_BACK || true
+  sleep 2
+fi
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  dump_ui
+  if grep -q "pulse-very-long" window_dump.xml 2>/dev/null; then echo "long-title track visible after $i checks"; break; fi
+  dismiss_anr
+  sleep 2
+done
+LONG_TAP="$(python3 - <<'PYEOF' 2>/dev/null || true
+import re
+try:
+    xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+    best = None
+    for m in re.finditer(r'text="[^"]*pulse-very-long[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        x1, y1, x2, y2 = map(int, m.groups())
+        if best is None or (x2 - x1) > best[0]:
+            best = (x2 - x1, (x1 + x2) // 2, (y1 + y2) // 2)
+    if best:
+        print(f"{best[1]} {best[2]}")
+except Exception:
+    pass
+PYEOF
+)"
+if [ -z "${LONG_TAP:-}" ]; then
+  echo "LONG TITLE FAIL: long-title track row not found"
+  exit 1
+fi
+echo "Tapping long-title track at $LONG_TAP"
+adb shell input tap $LONG_TAP || true
+wait_for_text '播放進度' 8 || true
+sleep 2
+dump_ui
+adb exec-out screencap -p > screenshots/player-long-title.png || true
+if ! grep -q 'content-desc="[^"]*ENDMARKER' window_dump.xml 2>/dev/null; then
+  echo "LONG TITLE FAIL: full title (ENDMARKER tail) not exposed on player"
+  exit 1
+fi
+echo "LONG TITLE MARQUEE OK: full title exposed on player (content-desc contains ENDMARKER tail)"
+TITLE_TAP="$(python3 - <<'PYEOF' 2>/dev/null || true
+import re
+try:
+    xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+    m = re.search(r'content-desc="[^"]*ENDMARKER[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        print(f"{(x1 + x2) // 2} {(y1 + y2) // 2}")
+except Exception:
+    pass
+PYEOF
+)"
+if [ -z "${TITLE_TAP:-}" ]; then
+  echo "LONG TITLE FAIL: marquee title node not found for expand tap"
+  exit 1
+fi
+adb shell input tap $TITLE_TAP || true
+sleep 1
+dump_ui
+adb exec-out screencap -p > screenshots/player-long-title-expanded.png || true
+EXPANDED_H="$(python3 - <<'PYEOF' 2>/dev/null || true
+import re
+try:
+    xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
+    heights = []
+    for m in re.finditer(r'text="[^"]*ENDMARKER[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        heights.append(int(m.group(4)) - int(m.group(2)))
+    print(max(heights) if heights else 0)
+except Exception:
+    print(0)
+PYEOF
+)"
+if [ -z "${EXPANDED_H:-}" ] || [ "$EXPANDED_H" -le 120 ]; then
+  echo "LONG TITLE FAIL: tap did not expand title to wrapped full text (node height=${EXPANDED_H:-none})"
+  exit 1
+fi
+echo "LONG TITLE EXPAND OK: tapped title shows full wrapped text (node height ${EXPANDED_H}px)"
+adb shell input keyevent KEYCODE_BACK || true
+sleep 1
+
 # --- permission scenarios (DECISIONS (t)) ---
 # (a) Everything granted -> relaunch shows NO permission dialog.
 # (b) Denied once -> relaunch does NOT bombard; Settings row

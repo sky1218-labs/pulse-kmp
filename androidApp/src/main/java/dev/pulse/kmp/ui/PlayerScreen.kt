@@ -65,7 +65,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.pulse.kmp.playback.PlaybackSnapshot
@@ -238,26 +237,53 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     )
                 }
                 Spacer(Modifier.height(PulseTokens.Space5))
+                // Long titles marquee on one line; tapping expands to the
+                // full wrapped title/artist (reset per track) so the whole
+                // name is readable without waiting for the scroll
+                // (docs/DECISIONS.md (ag)). The clickable area stays inside
+                // the horizontal padding, clear of the favourite button.
+                var titleExpanded by remember(track.id) { mutableStateOf(false) }
                 Box(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = PulseTokens.MinTouchTarget)) {
-                        Text(
-                            track.displayTitle,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = palette.text,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            track.artist.ifBlank { vm.t("unknownArtist") },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = palette.textSecondary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = PulseTokens.MinTouchTarget)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { haptics.tap(); titleExpanded = !titleExpanded },
+                    ) {
+                        if (titleExpanded) {
+                            Text(
+                                track.displayTitle,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = palette.text,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                track.artist.ifBlank { vm.t("unknownArtist") },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            MarqueeText(
+                                track.displayTitle,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = palette.text,
+                                modifier = Modifier.fillMaxWidth(),
+                                centered = true,
+                            )
+                            MarqueeText(
+                                track.artist.ifBlank { vm.t("unknownArtist") },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textSecondary,
+                                modifier = Modifier.fillMaxWidth(),
+                                centered = true,
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { haptics.toggle(!liveTrack.favorite); vm.toggleFavorite(track.id) },

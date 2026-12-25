@@ -54,7 +54,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chrisbanes.haze.HazeInput
@@ -286,20 +285,20 @@ private fun MiniPlayer(
         ) {
             ArtworkImage(track.playableUri, PulseTokens.MiniPlayerArtSize.value.toInt())
             Spacer(Modifier.width(PulseTokens.Space3))
+            // Marquee only on overflow (docs/DECISIONS.md (ag)); the tap
+            // target is the outer Box — basicMarquee takes no pointer input.
             Column(Modifier.weight(1f)) {
-                Text(
+                MarqueeText(
                     track.displayTitle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.text,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
+                MarqueeText(
                     track.artist,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             IconButton(onClick = { haptics.tick(); vm.togglePlay() }) {
