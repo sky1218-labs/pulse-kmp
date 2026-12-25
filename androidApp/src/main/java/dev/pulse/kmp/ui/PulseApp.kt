@@ -363,6 +363,9 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
                                 MarkdownView(notes)
                             }
                         }
+                        PulseTextButton(onClick = { vm.ignoreUpdateVersion(st.info.version) }) {
+                            Text(vm.t("ignoreThisVersion"))
+                        }
                     }
                 },
                 confirmButton = {

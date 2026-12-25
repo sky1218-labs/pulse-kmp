@@ -17,6 +17,9 @@ object UpdateChecker {
         return latest
     }
 
+    fun ignoredVersion(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("dismissed", null)
+
     fun dismiss(context: Context, version: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString("dismissed", version).apply()

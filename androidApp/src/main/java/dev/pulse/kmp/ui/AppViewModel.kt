@@ -910,8 +910,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .ifEmpty { listOf("arm64-v8a", "armeabi-v7a") }
             when (val lookup = Updater.lookup(abis)) {
                 is UpdateLookup.Update -> {
-                    _updateHint.value = lookup.info.version
-                    _updateState.value = UpdateState.Available(lookup.info)
+                    // Ignored versions stay silent on automatic checks (DECISIONS (aj));
+                    // a manual check always shows the result.
+                    val prompt = dev.pulse.kmp.data.UpdatePromptPolicy.shouldPrompt(
+                        latest = lookup.info.version,
+                        current = Updater.CURRENT_VERSION,
+                        ignoredVersion = UpdateChecker.ignoredVersion(getApplication()),
+                        interactive = interactive,
+                    )
+                    if (prompt) {
+                        _updateHint.value = lookup.info.version
+                        _updateState.value = UpdateState.Available(lookup.info)
+                    }
                 }
                 UpdateLookup.UpToDate -> {
                     _updateHint.value = null
@@ -976,6 +986,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // update hint
+
+    /** Ignore this version: no automatic prompt for it again; the next version prompts. */
+    fun ignoreUpdateVersion(version: String) {
+        UpdateChecker.dismiss(getApplication(), version)
+        if (_updateHint.value == version) _updateHint.value = null
+        resetUpdateState()
+    }
 
     fun dismissUpdateHint() {
         val v = _updateHint.value ?: return

@@ -524,3 +524,23 @@ Markdown 連結、滾輪點選），所以感覺只有一半。
 - 模擬器驗不了手感。CI 以架構測試和觸覺設定 gate 為證，VirtualKey 強度和各互動手感待實機。
 
 來源：https://developer.android.com/develop/ui/views/haptics/haptic-feedback
+
+## (aj) 自動更新提示：可忽略此版本（1.0.12）
+
+現況盤點：自動檢查（啟動時、24 小時節流）、更新彈窗（含完整
+release notes）、App 內下載、設定開關與手動檢查都已存在；缺的是
+「忽略此版本」——首頁 hint 可關，但自動彈窗不看 dismissed 記錄，
+忽略了還是會跳。
+
+參考大廠做法：Google Play in-app updates 分 flexible（背景下載、
+不打擾，預設）與 immediate（全屏阻擋，只留給安全/相容性事故）；
+Pulse 走 GitHub Releases、不是 Play 分發，用不到 Play Core，
+採 flexible 精神：提示但不鎖死、使用者可延後或忽略、失敗靜默。
+不做強制更新。
+
+做法：彈窗加「忽略此版本」；判斷收斂到 shared
+`UpdatePromptPolicy.shouldPrompt`（純邏輯+單元測試）：自動檢查
+對已忽略版本靜默、下一版再提示、手動檢查永遠顯示。忽略記錄沿用
+既有 `pulse_update_check` 的 dismissed 欄位。隱私不變：只讀公開
+GitHub Releases API、不上傳任何資料、離線/失敗不跳錯誤。
+來源：https://blog.michaelsam94.com/android-in-app-updates-api/

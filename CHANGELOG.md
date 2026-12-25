@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.12 — ignore an update version (2026-12-25)
+
+- **The update prompt can now ignore a version.** When a new
+  version is found, the dialog offers Download, Later, and
+  **Ignore this version**. Ignoring keeps that version silent on
+  automatic checks; the next version prompts again. A manual
+  check in Settings always shows the result, and the automatic
+  check itself can still be turned off in Settings. Checks stay
+  throttled to once a day, failures stay silent, and nothing
+  about you is sent anywhere — the app only reads the public
+  GitHub release list.
+
 ## 1.0.11 — every interaction vibrates, by construction (2026-12-25)
 
 - **Every button and interaction now gives haptic feedback** (when

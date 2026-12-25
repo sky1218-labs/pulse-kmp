@@ -9,6 +9,7 @@ import dev.pulse.kmp.data.ScanMerge
 import dev.pulse.kmp.data.SortTracks
 import dev.pulse.kmp.data.TimeSeek
 import dev.pulse.kmp.data.Track
+import dev.pulse.kmp.data.UpdatePromptPolicy
 import dev.pulse.kmp.data.VersionCompare
 import dev.pulse.kmp.ui.Strings
 import kotlin.test.Test
@@ -41,6 +42,22 @@ class SharedLogicTest {
         assertTrue(VersionCompare.compare("1.1.0", "1.0.5") > 0)
         assertTrue(VersionCompare.compare("1.0.5", "1.1.0") < 0)
         assertEquals(0, VersionCompare.compare("v1.1.0", "1.1.0"))
+    }
+
+    @Test
+    fun updatePromptRespectsIgnoredVersion() {
+        // Newer version prompts on automatic check.
+        assertTrue(UpdatePromptPolicy.shouldPrompt("1.0.12", "1.0.11", null, interactive = false))
+        // Ignored version stays silent automatically...
+        assertFalse(UpdatePromptPolicy.shouldPrompt("1.0.12", "1.0.11", "1.0.12", interactive = false))
+        // ...but the next version prompts again.
+        assertTrue(UpdatePromptPolicy.shouldPrompt("1.0.13", "1.0.11", "1.0.12", interactive = false))
+        // Manual check always shows, even for an ignored version.
+        assertTrue(UpdatePromptPolicy.shouldPrompt("1.0.12", "1.0.11", "1.0.12", interactive = true))
+        // Same/older/missing never prompts.
+        assertFalse(UpdatePromptPolicy.shouldPrompt("1.0.11", "1.0.11", null, interactive = true))
+        assertFalse(UpdatePromptPolicy.shouldPrompt("1.0.10", "1.0.11", null, interactive = false))
+        assertFalse(UpdatePromptPolicy.shouldPrompt(null, "1.0.11", null, interactive = false))
     }
 
     @Test
