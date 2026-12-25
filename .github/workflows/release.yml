@@ -303,7 +303,8 @@ jobs:
           merge-multiple: true
           path: dist
 
-      # Release body = this version's full CHANGELOG section, so the
+      # Release body = this version's CHANGELOG section (keep it short
+      # and plain — a few lines a user can skim, docs/MAINTENANCE.md), so the
       # in-app update dialog (which fetches this body and renders it
       # as Markdown, v1.0.8) shows the complete per-version changes
       # instead of a static template.
@@ -321,27 +322,18 @@ jobs:
             exit 1
           fi
           {
-            echo "## Pulse ${GITHUB_REF_NAME} — Kotlin Multiplatform"
-            echo
-            echo "Local-first music player for Android (KMP shared logic +"
-            echo "Jetpack Compose + Media3). No account. No cloud."
+            echo "## Pulse ${GITHUB_REF_NAME}"
             echo
             cat changelog-section.md
             echo
-            echo "### Download"
-            echo "- \`pulse-android-arm64-v8a.apk\` — most modern phones"
-            echo "- \`pulse-android-armeabi-v7a.apk\` — older 32-bit devices"
-            echo "- \`pulse-android-universal.apk\` — any device"
-            echo "- \`pulse-android.aab\` — app bundle"
+            echo "### Install"
+            echo "Download \`pulse-android-arm64-v8a.apk\` (most phones) and"
+            echo "install it directly — it updates the old version in place."
+            echo "No need to uninstall. Your playlists, settings and playback"
+            echo "positions are kept. Android 7.0 or newer."
             echo
-            echo "### Installing — read this"
-            echo "- This is a **standalone app** (package \`dev.pulse.kmp\`,"
-            echo "  own signing key, version line from 1.0.0). It does not"
-            echo "  upgrade any earlier Pulse build."
-            echo "- If an older Pulse app is installed, **uninstall it"
-            echo "  first**, then install this APK. Playlists and playback"
-            echo "  positions start fresh; music files are untouched."
-            echo "- Minimum Android: API 24 (Android 7.0)."
+            echo "Other files: \`armeabi-v7a\` for old 32-bit phones,"
+            echo "\`universal\` for any device, \`.aab\` app bundle."
           } > release-notes.md
           cat release-notes.md
 

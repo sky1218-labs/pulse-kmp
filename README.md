@@ -55,10 +55,9 @@ Get the latest APK from
 `pulse-android-armeabi-v7a.apk` for older 32-bit devices, or the
 universal APK. Minimum Android version: **API 24 (Android 7.0)**.
 
-Pulse is a standalone app (package `dev.pulse.kmp`, its own signing
-key). It does not upgrade any earlier Pulse build — if an old Pulse
-is on your phone, uninstall it first. Your music files are not
-touched either way.
+Installing a newer APK updates the app in place — no need to
+uninstall first. Playlists, settings and playback positions are
+kept.
 
 ## Permissions
 

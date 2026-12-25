@@ -124,5 +124,5 @@ First standalone Pulse: shared KMP logic, native Compose UI,
 Media3 playback, own package (`dev.pulse.kmp`) and signing key.
 Local playback with position memory, playlists, favourites, sleep
 timer, playback speed, notification/lock-screen controls, and
-English / 繁體中文 / 简体中文. Does not upgrade any earlier Pulse
-build — uninstall older Pulse apps first.
+English / 繁體中文 / 简体中文. (At the time it replaced an older,
+differently-signed Pulse; updates since 1.0.0 install in place.)

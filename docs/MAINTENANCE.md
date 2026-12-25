@@ -70,12 +70,16 @@ launcher ANR），並在 DECISIONS 記錄。失敗只重跑失敗 job：
 3. 非平凡改動在 `docs/DECISIONS.md` 加一條。
 4. commit 往後疊，**不 squash、不刪舊 Release/tag/Actions**。
 5. 等 CI 全量綠（含 launch-core / launch-ui）。
-6. 打 tag `vX.Y.Z` 推送，release workflow 自動建簽名 APK
+6. Release 說明要簡潔：CHANGELOG 該版段落就是 Release 說明
+   本體，幾行白話講完更新了什麼；安裝段落由 workflow 模板
+   自動帶（下載 arm64、直接覆蓋安裝、不用卸載、資料保留），
+   不要再寫卸載指示或一堆技術細節。
+7. 打 tag `vX.Y.Z` 推送，release workflow 自動建簽名 APK
    （arm64-v8a / armeabi-v7a / universal）+ AAB 並發 Release。
-7. 發布後核對：資產齊全、SHA-256 與 GitHub digest 一致、套件名
+8. 發布後核對：資產齊全、SHA-256 與 GitHub digest 一致、套件名
    `dev.pulse.kmp`、版號、`POST_NOTIFICATIONS`、Media3 service
    action、簽名憑證與上一版相同。
-8. 回報：下載連結、APK 體積差額、驗證證據、待實機確認清單。
+9. 回報：下載連結、APK 體積差額、驗證證據、待實機確認清單。
 
 簽名只經 Gradle 屬性/CI secrets 注入，**密碼與金鑰值絕不寫入
 文件、程式碼、log 或報告**。同套件名 + 同簽名才能覆蓋升級保留
