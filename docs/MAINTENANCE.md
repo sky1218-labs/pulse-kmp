@@ -84,6 +84,16 @@ CI（`.github/workflows/ci.yml`）job（DECISIONS (ah) 拆分後）：
    SDK 快取只含 emulator + system image。
 3. `lockfiles` — 手動觸發（workflow_dispatch），升版後重產
    Gradle lockfile 再 commit 回來（快取唯讀）。
+分級驗證（DECISIONS (ah)）：每次 push 跑快速路徑
+（`test` + `release-apk`，暖快取約 1–2 分鐘）；`launch-ui`
+只在 ui/res/playback/launch-ui 腳本變更時跑、`launch-core`
+只在 playback/data/shared/launch-core 腳本變更時跑，
+workflow/gradle/manifest 變更兩者都跑；每日排程（18:00 UTC）
+與手動 dispatch（`full_gates=true`）全量跑，dispatch
+`full_gates=false` 只跑快速路徑。**打 tag 發布前，main
+commit 必須是全量 gate 綠的**（手動 dispatch 全量或等每日
+排程），不要只憑快速路徑綠就發布。
+
 4. `cache-cleanup.yml` — 每週清本 repo 過期/重複 Actions
    cache（gradle-home 只留最新 2 份；SDK/AVD 基礎快取不因
    年齡刪）。失敗只重跑失敗 job：`gh run rerun <id> --failed`，

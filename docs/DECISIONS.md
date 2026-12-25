@@ -1235,3 +1235,16 @@ build 3m47s 平行、publish 23s）。
   external-skip gate 加退回列表重試），後是長檔名 gate 的
   5 秒測試曲在斷言 dump 前播完自動跳下一首（改 60 秒），
   並加點按後驗證重試。斷言本身未放寬。
+- 分級驗證（同日追加）：時間分析顯示 gate 本體最貴
+  （launch-ui 暖跑 7m54s、launch-core 4m17s，build 拆分後
+  test/release-apk 各約 1 分鐘平行）。每次 push 只跑快速路徑
+  （test + release-apk）；launch-ui 只在 ui/res/playback
+  （通知欄）/launch-ui 腳本變更時跑，launch-core 只在
+  playback/data/shared/launch-core 腳本變更時跑，
+  workflow/gradle/manifest/MainActivity 變更兩者都跑；
+  每日排程與手動 dispatch 全量跑。發布 tag 前必須是
+  全量 gate 綠的 main commit。不降低品質的理由：改到哪一層
+  就驗哪一層、每日全量兜底、發布前全量、單元測試+Lint
+  每次都跑。emu 快取改 restore/save 分離（gate 失敗也存
+  快取，避免重建-失敗循環），且不再重裝 platform-tools
+  （runner 自帶 adb，覆寫它曾讓模擬器連不上 adb daemon）。

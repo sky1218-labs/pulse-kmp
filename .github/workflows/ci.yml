@@ -3,12 +3,21 @@ name: CI
 on:
   push:
     branches: [main]
-    # Docs-only commits do not need a 9-minute emulator run; the
-    # release workflow still runs tests+build on every tag.
-    paths-ignore: ["**.md"]
+    # Docs/devcontainer/cache-cleanup-only commits do not need a
+    # 9-minute emulator run; the release workflow still runs
+    # tests+build on every tag.
+    paths-ignore: ["**.md", ".devcontainer/**", ".github/workflows/cache-cleanup.yml"]
   pull_request:
-    paths-ignore: ["**.md"]
+    paths-ignore: ["**.md", ".devcontainer/**", ".github/workflows/cache-cleanup.yml"]
+  # Daily full-gate run catches drift the per-push tiers skip.
+  schedule:
+    - cron: "0 18 * * *"
   workflow_dispatch:
+    inputs:
+      full_gates:
+        description: "Run emulator launch gates (false = fast path only)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -18,6 +27,62 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Tiered validation (DECISIONS (ah)): every push runs test +
+  # release-apk (fast path, ~1-2 min warm). The emulator gates are
+  # the expensive part (launch-ui ~8 min, launch-core ~4 min warm)
+  # and run only when their area changed, on the daily schedule,
+  # or on manual dispatch. UI changes always run launch-ui;
+  # playback/data/shared changes always run launch-core; workflow/
+  # gradle/manifest changes run both. Tagging a release requires a
+  # full-gate-green main commit (see docs/MAINTENANCE.md).
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.decide.outputs.core }}
+      ui: ${{ steps.decide.outputs.ui }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Decide gate tiers
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_GATES: ${{ inputs.full_gates }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" = "schedule" ]; then
+            echo "core=true" >> "$GITHUB_OUTPUT"
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+            echo "scheduled full-gate run"
+            exit 0
+          fi
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "core=$FULL_GATES" >> "$GITHUB_OUTPUT"
+            echo "ui=$FULL_GATES" >> "$GITHUB_OUTPUT"
+            echo "manual dispatch full_gates=$FULL_GATES"
+            exit 0
+          fi
+          BASE="$BEFORE"
+          if [ "$EVENT" = "pull_request" ]; then BASE="$PR_BASE"; fi
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            echo "core=true" >> "$GITHUB_OUTPUT"
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+            echo "no usable base; running full gates"
+            exit 0
+          fi
+          FILES="$(git diff --name-only "$BASE" HEAD)"
+          echo "changed files:"; echo "$FILES"
+          CORE=false; UI=false
+          if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/(playback|data)/|shared/|ci/launch-core\.sh|ci/launch-common\.sh)'; then CORE=true; fi
+          if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/(ui|playback)/|androidApp/src/main/res/|ci/launch-ui\.sh|ci/launch-common\.sh)'; then UI=true; fi
+          if echo "$FILES" | grep -qE '^(\.github/workflows/ci\.yml|gradle/|androidApp/build\.gradle|shared/build\.gradle|build\.gradle|settings\.gradle|androidApp/src/main/AndroidManifest\.xml|androidApp/src/main/java/dev/pulse/kmp/MainActivity\.kt)'; then CORE=true; UI=true; fi
+          echo "core=$CORE" >> "$GITHUB_OUTPUT"
+          echo "ui=$UI" >> "$GITHUB_OUTPUT"
+          echo "gate tiers: core=$CORE ui=$UI"
+
   # Tests + lint. Parallel with release-apk; launch jobs only wait
   # for release-apk, so emulator gates start as soon as the APK is
   # ready instead of after the whole test suite (DECISIONS (ah)).
@@ -215,7 +280,8 @@ jobs:
   # debug tests never caught. Neither job runs Gradle, so neither
   # sets up JDK/Gradle or writes Gradle caches.
   launch-core:
-    needs: release-apk
+    needs: [release-apk, changes]
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -230,8 +296,8 @@ jobs:
 
       # Home-dir SDK caching (same as the build job), plus the
       # emulator and the API 34 system image.
-      - name: Cache Android SDK + emulator image
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Android SDK + emulator image cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: sdk-cache
         with:
           path: ~/sdk-cache
@@ -263,7 +329,7 @@ jobs:
             echo "Emulator image already present (cache restore); skipping sdkmanager"
           else
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64"
+            "$SDKMANAGER" "emulator" "system-images;android-34;google_apis;x86_64"
           fi
 
       - name: Stage SDK packages for cache
@@ -273,6 +339,13 @@ jobs:
           cp -r "$ANDROID_HOME/emulator" ~/sdk-cache/ || true
           cp -r "$ANDROID_HOME/system-images/android-34" ~/sdk-cache/system-images/ || true
           cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
+
+      - name: Save Android SDK + emulator image cache
+        if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/sdk-cache
+          key: android-sdk-emu34-v2
 
       - name: Enable KVM
         run: |
@@ -343,7 +416,8 @@ jobs:
           if-no-files-found: ignore
 
   launch-ui:
-    needs: release-apk
+    needs: [release-apk, changes]
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -356,8 +430,8 @@ jobs:
           name: ci-release-apk
           path: ci-apk
 
-      - name: Cache Android SDK + emulator image
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Android SDK + emulator image cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: sdk-cache
         with:
           path: ~/sdk-cache
@@ -389,7 +463,7 @@ jobs:
             echo "Emulator image already present (cache restore); skipping sdkmanager"
           else
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64"
+            "$SDKMANAGER" "emulator" "system-images;android-34;google_apis;x86_64"
           fi
 
       - name: Stage SDK packages for cache
@@ -399,6 +473,13 @@ jobs:
           cp -r "$ANDROID_HOME/emulator" ~/sdk-cache/ || true
           cp -r "$ANDROID_HOME/system-images/android-34" ~/sdk-cache/system-images/ || true
           cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
+
+      - name: Save Android SDK + emulator image cache
+        if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/sdk-cache
+          key: android-sdk-emu34-v2
 
       - name: Enable KVM
         run: |
