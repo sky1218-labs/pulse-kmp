@@ -69,19 +69,25 @@ build-tools 36.0.0。不要用 JDK 25 跑 AGP 9。
 ./gradlew :androidApp:assembleRelease :androidApp:bundleRelease
 ```
 
-CI（`.github/workflows/ci.yml`）四個 job：
+CI（`.github/workflows/ci.yml`）job（DECISIONS (ah) 拆分後）：
 
-1. `build` — 測試 + Lint + debug APK + 簽名 release APK
-   （臨時 CI 金鑰，單一 gradle 呼叫），release APK 以
-   artifact 傳給 launch job。
-2. `launch-core` / `launch-ui` — 並行的模擬器 gate（共用
-   `ci/launch-common.sh`）：core 跑真播放、睡眠倒數、續播、
-   長檔；ui 跑轉場截圖、通知欄按鈕、收藏、排序方向、觸覺
-   設定、權限情境。**這是發布前最重要的驗證**：歷史上出過
-   「debug 全綠、release 一開就閃退」的事故。兩 job 不跑
-   Gradle、不寫 Gradle 快取。
+1. `test`（測試 + Lint，快取唯讀）與 `release-apk`（簽名
+   release APK，臨時 CI 金鑰，Gradle 快取唯一寫入者）平行；
+   CI 不建 assembleDebug（無消費者）。docs-only commit
+   （`**.md`）跳過 CI，tag 發布仍跑完整測試。
+2. `launch-core` / `launch-ui` — 只等 `release-apk` 的並行
+   模擬器 gate（共用 `ci/launch-common.sh`）：core 跑真播放、
+   睡眠倒數、續播、長檔；ui 跑轉場截圖、通知欄按鈕、收藏、
+   排序方向、觸覺設定、權限情境、長檔名 marquee。**這是
+   發布前最重要的驗證**：歷史上出過「debug 全綠、release
+   一開就閃退」的事故。兩 job 不跑 Gradle、不寫 Gradle 快取，
+   SDK 快取只含 emulator + system image。
 3. `lockfiles` — 手動觸發（workflow_dispatch），升版後重產
    Gradle lockfile 再 commit 回來（快取唯讀）。
+4. `cache-cleanup.yml` — 每週清本 repo 過期/重複 Actions
+   cache（gradle-home 只留最新 2 份；SDK/AVD 基礎快取不因
+   年齡刪）。失敗只重跑失敗 job：`gh run rerun <id> --failed`，
+   runner 不能從 job 中間續跑，靠快取跳過重活。
 
 CI 速度與穩定性（DECISIONS (ab)，2026-12-04 修復）：
 

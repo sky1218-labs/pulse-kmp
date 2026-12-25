@@ -1,0 +1,78 @@
+name: Cache cleanup
+
+# Weekly bound on Actions cache growth for this repo only
+# (DECISIONS (ah)). GitHub already evicts entries unused for 7
+# days and enforces a 10 GB repo cap with LRU eviction; this job
+# adds the parts that policy misses: setup-gradle writes a new
+# gradle-home entry per commit (only the newest two are useful as
+# restore-key fallbacks), and exact-key duplicates accumulate when
+# a cache is rebuilt. Current SDK/AVD caches are never deleted by
+# age alone — they are expensive to rebuild and keyed by content.
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete stale and duplicate caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh cache list --repo "$GH_REPO" --limit 100 \
+            --json id,key,sizeInBytes,createdAt,lastAccessedAt > caches.json
+          python3 - <<'PYEOF' > delete-ids.txt
+          import json
+          from collections import defaultdict
+          from datetime import datetime, timedelta, timezone
+
+          caches = json.load(open("caches.json"))
+          now = datetime.now(timezone.utc)
+          def ts(c, field):
+              return datetime.fromisoformat(c[field].replace("Z", "+00:00"))
+          total = sum(c["sizeInBytes"] for c in caches)
+          print(f"# {len(caches)} caches, {total / 2**30:.2f} GiB total", flush=True)
+          delete = {}
+
+          # Exact-key duplicates: keep the newest.
+          by_key = defaultdict(list)
+          for c in caches:
+              by_key[c["key"]].append(c)
+          for key, group in by_key.items():
+              for c in sorted(group, key=lambda c: ts(c, "createdAt"), reverse=True)[1:]:
+                  delete[c["id"]] = f"duplicate of {key}"
+
+          # gradle-home entries are per-commit; keep newest two.
+          home = [c for c in caches if c["key"].startswith("gradle-home-")]
+          for c in sorted(home, key=lambda c: ts(c, "createdAt"), reverse=True)[2:]:
+              delete[c["id"]] = "old gradle-home (per-commit)"
+
+          # Anything else unused for 14+ days, except the SDK/AVD
+          # infrastructure caches (content-keyed, costly to rebuild).
+          for c in caches:
+              if c["key"].startswith(("android-sdk-", "avd-")):
+                  continue
+              if now - ts(c, "lastAccessedAt") > timedelta(days=14):
+                  delete[c["id"]] = "unused >14d"
+
+          freed = 0
+          for c in caches:
+              if c["id"] in delete:
+                  freed += c["sizeInBytes"]
+                  print(f"# delete {c['key']} ({c['sizeInBytes'] / 2**20:.1f} MiB): {delete[c['id']]}")
+                  print(c["id"])
+          print(f"# freeing {freed / 2**20:.1f} MiB, keeping {len(caches) - len(delete)} caches")
+          PYEOF
+          cat delete-ids.txt
+          grep -E '^[0-9]+$' delete-ids.txt | while read -r id; do
+            gh cache delete "$id" --repo "$GH_REPO" || true
+          done
+          echo "== after cleanup =="
+          gh cache list --repo "$GH_REPO" --limit 100

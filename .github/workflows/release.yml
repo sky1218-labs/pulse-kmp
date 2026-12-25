@@ -8,9 +8,14 @@ on:
 permissions:
   contents: write
 
-# test and build run in parallel; publish needs both. A
-# workflow_dispatch run exercises test+build only (the publish
-# steps are gated on tag refs), so it doubles as a dry run.
+# test, build-apk and build-aab run in parallel; publish needs
+# all three. A workflow_dispatch run exercises test+build only
+# (the publish steps are gated on tag refs), so it doubles as a
+# dry run. The test job duplicates CI's tests on purpose: it runs
+# in parallel with the longer build jobs, so removing it would
+# save runner minutes but zero wall time (measured 2026-12-25:
+# test 38s vs build 3m47s), and a tag should never publish on the
+# strength of a CI run for a different ref.
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -64,10 +69,10 @@ jobs:
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
           fi
           echo "Using $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
-            echo "SDK packages already present (cache restore); skipping sdkmanager install"
+            echo "SDK packages already present (cache restore); skipping sdkmanager"
           else
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
             "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
               "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
           fi
@@ -83,7 +88,7 @@ jobs:
       - name: Run tests
         run: ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest --stacktrace
 
-  build:
+  build-apk:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -128,10 +133,10 @@ jobs:
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
           fi
           echo "Using $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
-            echo "SDK packages already present (cache restore); skipping sdkmanager install"
+            echo "SDK packages already present (cache restore); skipping sdkmanager"
           else
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
             "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
               "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
           fi
@@ -154,21 +159,14 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
 
-      - name: Build signed release AAB, then APKs
+      - name: Build signed release APKs
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          # ABI splits + resource shrinking break bundleRelease
-          # (multiple shrunk-resources files, issuetracker 402800800):
-          # build the bundle with splits disabled, stash it, then
-          # clean and build the split APKs.
           SIGNING="-Ppulse.keystoreFile=$RUNNER_TEMP/release.jks -Ppulse.keystorePassword=$KEYSTORE_PASSWORD -Ppulse.keyAlias=$KEY_ALIAS -Ppulse.keyPassword=$KEY_PASSWORD"
-          ./gradlew :androidApp:bundleRelease -Ppulse.noSplits=true $SIGNING --stacktrace
-          mkdir -p dist
-          cp androidApp/build/outputs/bundle/release/*.aab dist/pulse-android.aab
-          ./gradlew :androidApp:clean :androidApp:assembleRelease $SIGNING --stacktrace
+          ./gradlew :androidApp:assembleRelease $SIGNING --stacktrace
 
       - name: Verify signatures and collect artifacts
         run: |
@@ -189,20 +187,110 @@ jobs:
             "$AAPT" dump badging "$apk" | head -5
             cp "$apk" "dist/$out"
           done
-          # AAB was stashed into dist/ by the build step (before clean).
-          test -f dist/pulse-android.aab
           ls -la dist
           sha256sum dist/*
 
-      - name: Upload build artifacts
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pulse-release
+          name: pulse-release-apk
+          retention-days: 14
+          path: dist/*
+          if-no-files-found: error
+
+  # AAB in parallel with the APKs. ABI splits + resource shrinking
+  # break bundleRelease (multiple shrunk-resources files,
+  # issuetracker 402800800), so the bundle is built with splits
+  # disabled in its own job instead of a clean+rebuild sequence in
+  # the APK job (DECISIONS (ah)). Cache read-only: build-apk is the
+  # Gradle-cache writer.
+  build-aab:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0
+        with:
+          distribution: temurin
+          java-version: "17.0.21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+
+      - name: Cache Android SDK packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sdk-cache
+        with:
+          path: ~/sdk-cache
+          key: android-sdk-37.1-bt36
+
+      - name: Link cached SDK packages
+        run: |
+          link_pkg() {
+            if [ -d "$HOME/sdk-cache/$1" ] && [ ! -e "$ANDROID_HOME/$1" ]; then
+              mkdir -p "$(dirname "$ANDROID_HOME/$1")"
+              ln -s "$HOME/sdk-cache/$1" "$ANDROID_HOME/$1"
+              echo "linked $1"
+            fi
+          }
+          link_pkg platforms/android-37.1
+          link_pkg build-tools/36.0.0
+          if [ -d "$HOME/sdk-cache/licenses" ]; then
+            mkdir -p "$ANDROID_HOME/licenses"
+            cp -r "$HOME/sdk-cache/licenses/." "$ANDROID_HOME/licenses/" || true
+          fi
+
+      - name: Install Android SDK packages
+        run: |
+          if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+            echo "SDK packages already present (cache restore); skipping sdkmanager"
+          else
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "$SDKMANAGER" ]; then
+              SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
+            fi
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
+              "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          fi
+
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 secret is missing" >&2
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Build signed release AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          SIGNING="-Ppulse.keystoreFile=$RUNNER_TEMP/release.jks -Ppulse.keystorePassword=$KEYSTORE_PASSWORD -Ppulse.keyAlias=$KEY_ALIAS -Ppulse.keyPassword=$KEY_PASSWORD"
+          ./gradlew :androidApp:bundleRelease -Ppulse.noSplits=true $SIGNING --stacktrace
+          mkdir -p dist
+          cp androidApp/build/outputs/bundle/release/*.aab dist/pulse-android.aab
+          ls -la dist
+          sha256sum dist/*
+
+      - name: Upload AAB artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pulse-release-aab
+          retention-days: 14
           path: dist/*
           if-no-files-found: error
 
   publish:
-    needs: [test, build]
+    needs: [test, build-apk, build-aab]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -211,7 +299,8 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: pulse-release
+          pattern: pulse-release-*
+          merge-multiple: true
           path: dist
 
       # Release body = this version's full CHANGELOG section, so the

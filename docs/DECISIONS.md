@@ -1185,3 +1185,53 @@ https://developer.android.com/reference/kotlin/androidx/compose/foundation/basic
   的 content-desc 含完整標題尾段（marquee 語意契約）、截圖存證，
   再點標題斷言展開後完整文字以多行高度呈現並截圖。模擬器
   證明語意與版面；跑馬燈速度手感、展開點擊手感待實機確認。
+
+## (ah) CI/CD 速度優化 + cache 清理機制（2026-12-25，v1.0.10 後）
+
+量測基準（Actions API 實測）：快取被 20 天未用淘汰後的冷跑
+51739389431 總時長 19m03s（build job 10m12s、Gradle 一步
+9m19s）；快取暖的 51744865411 總時長 9m17s（build 1m09s、
+launch-core 4m17s、launch-ui 7m54s，其中前置約 52s、gate
+本體 6m58s）。Release 51746223996 總時長 4m23s（test 38s 與
+build 3m47s 平行、publish 23s）。
+
+做法（gate 本體不刪減、不改假通過）：
+- CI build job 拆成 test（測試+Lint，快取唯讀）與 release-apk
+  兩平行 job；launch gate 只等 release-apk，不等測試。CI 不再
+  建 assembleDebug：debug artifact 無消費者（launch 裝 release
+  APK、單元測試+Lint 已編譯 debug variant）。
+- launch 兩 job 的 SDK 快取只留 emulator + system image
+  （gate 只用 adb/模擬器，不跑 Gradle/aapt），key 改
+  android-sdk-emu34-v2；快取命中時不再跑 sdkmanager --licenses。
+- Release 的 AAB 與 APK 拆平行 job（原本 bundle→clean→APK
+  序列），publish 合併兩 artifact。Release test job 保留：
+  與 build 平行、實測 38s 對 3m47s，拿掉省 runner 分鐘不省
+  牆鐘時間，且 tag 不應只靠另一 ref 的 CI 結果發布。簽名驗證、
+  資產、拆包核對不變。
+- docs-only commit（**.md）跳過 CI；tag 發布仍跑完整測試。
+- Artifact 保留期：證據/測試報告 14 天、CI APK 7 天（原本
+  預設 90 天）。
+- Cache 清理：GitHub 內建 7 天未用淘汰 + 10 GB LRU 之外，
+  新增每週 cache-cleanup workflow（只清本 repo）：gradle-home
+  每 commit 一份只留最新 2 份、exact-key 重複只留最新、其餘
+  14 天未用刪除；android-sdk-*/avd-* 基礎快取不因年齡刪
+  （內容 keyed、重建貴）。setup-gradle 寫入者收斂為每 workflow
+  一個 job（其餘 cache-read-only），減少每 commit 新增條目。
+- Actions runner 用完即丟、不能從 job 中間續跑：能做的是
+  快取保留（Gradle/SDK/AVD）、job 拆細後失敗只重跑失敗 job
+  （gh run rerun --failed）、artifact 傳 APK（既有）。真正
+  「保留階段直接增量驗證」是 Codespaces 持久磁碟：repo 新增
+  .devcontainer（JDK 17 + Android SDK 預裝腳本，實測 SDK 約
+  0.5 GB、不裝模擬器映像省磁碟），啟用 prebuilds 後開機即
+  可編譯。存取打通需要帳號互動授權（codespace scope），
+  未打通前不宣稱已驗證。
+- 進 Actions runner 互動操作（tmate 類）評估後不實作常駐
+  用法：公開 tmate 伺服器 2025-07 已關閉、public repo log
+  曝光連線資訊、GitHub 條款禁止把 Actions 當 remote desktop
+  或做與 repo 生產/測試/部署無關的活動。短暫除錯 session
+  與常駐雲端電腦是兩回事；後者走 Codespaces。
+- launch-ui gate 連續失敗根因（51739389431/51742113975/
+  51743388340）：先是 launcher ANR 蓋住畫面（已知 flake，
+  external-skip gate 加退回列表重試），後是長檔名 gate 的
+  5 秒測試曲在斷言 dump 前播完自動跳下一首（改 60 秒），
+  並加點按後驗證重試。斷言本身未放寬。

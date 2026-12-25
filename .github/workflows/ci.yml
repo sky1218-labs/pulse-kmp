@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+    # Docs-only commits do not need a 9-minute emulator run; the
+    # release workflow still runs tests+build on every tag.
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +18,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  # Tests + lint. Parallel with release-apk; launch jobs only wait
+  # for release-apk, so emulator gates start as soon as the APK is
+  # ready instead of after the whole test suite (DECISIONS (ah)).
+  # Cache read-only: release-apk is the one Gradle-cache writer, so
+  # a commit adds one gradle-home entry, not one per job.
+  test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -28,6 +37,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
 
       # No separate build-cache actions/cache step: setup-gradle
       # already caches the Gradle User Home including the local
@@ -72,10 +83,10 @@ jobs:
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
           fi
           echo "Using $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
-            echo "SDK packages already present (cache restore); skipping sdkmanager install"
+            echo "SDK packages already present (cache restore); skipping sdkmanager"
           else
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
             "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
               "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
           fi
@@ -88,53 +99,112 @@ jobs:
           cp -r "$ANDROID_HOME/build-tools/36.0.0" ~/sdk-cache/build-tools/ || true
           cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
 
-      # Throwaway CI keystore for the signed release APK the
-      # emulator jobs install. Generated here (not in the launch
-      # jobs) so the release build runs once, in parallel with the
-      # tests, instead of once per launch job.
-      - name: Generate throwaway CI keystore
-        run: |
-          keytool -genkeypair -keystore "$RUNNER_TEMP/ci.jks" -storepass ci-test-pass \
-            -keypass ci-test-pass -alias ci -keyalg RSA -keysize 2048 -validity 365 \
-            -dname "CN=Pulse CI" > /dev/null 2>&1
-
-      # One Gradle invocation for all checks + both APKs: separate
-      # calls each pay JVM + configuration startup. Fail-fast
-      # semantics are unchanged (a failing task still fails the job).
-      - name: Tests, lint, debug + release APKs
-        run: |
-          ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest :androidApp:lintDebug :androidApp:assembleDebug :androidApp:assembleRelease \
-            -Ppulse.keystoreFile="$RUNNER_TEMP/ci.jks" \
-            -Ppulse.keystorePassword=ci-test-pass \
-            -Ppulse.keyAlias=ci \
-            -Ppulse.keyPassword=ci-test-pass --stacktrace
-          ls -la androidApp/build/outputs/apk/release/
+      - name: Tests and lint
+        run: ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest :androidApp:lintDebug --stacktrace
 
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-reports
+          retention-days: 14
           path: |
             shared/build/reports/tests
             androidApp/build/reports/tests
             androidApp/build/reports/lint-results-debug.html
             androidApp/build/reports/lint-results-debug.xml
-            androidApp/build/outputs/mapping/release/mapping.txt
           if-no-files-found: ignore
 
-      - name: Upload debug APK
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  # Signed (throwaway-key) release APK for the emulator launch jobs.
+  # assembleDebug is not built in CI: nothing consumed the debug
+  # artifact (launch gates install the minified release APK, unit
+  # tests + lint already compile the debug variant).
+  release-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0
         with:
-          name: pulse-debug-apk
-          path: androidApp/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          distribution: temurin
+          java-version: "17.0.21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Cache Android SDK packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sdk-cache
+        with:
+          path: ~/sdk-cache
+          key: android-sdk-37.1-bt36
+
+      - name: Link cached SDK packages
+        run: |
+          link_pkg() {
+            if [ -d "$HOME/sdk-cache/$1" ] && [ ! -e "$ANDROID_HOME/$1" ]; then
+              mkdir -p "$(dirname "$ANDROID_HOME/$1")"
+              ln -s "$HOME/sdk-cache/$1" "$ANDROID_HOME/$1"
+              echo "linked $1"
+            fi
+          }
+          link_pkg platforms/android-37.1
+          link_pkg build-tools/36.0.0
+          if [ -d "$HOME/sdk-cache/licenses" ]; then
+            mkdir -p "$ANDROID_HOME/licenses"
+            cp -r "$HOME/sdk-cache/licenses/." "$ANDROID_HOME/licenses/" || true
+          fi
+
+      - name: Install Android SDK packages
+        run: |
+          if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+            echo "SDK packages already present (cache restore); skipping sdkmanager"
+          else
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "$SDKMANAGER" ]; then
+              SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
+            fi
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" || \
+              "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          fi
+
+      - name: Stage SDK packages for cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/sdk-cache/platforms ~/sdk-cache/build-tools
+          cp -r "$ANDROID_HOME/platforms/android-37.1" ~/sdk-cache/platforms/ || true
+          cp -r "$ANDROID_HOME/build-tools/36.0.0" ~/sdk-cache/build-tools/ || true
+          cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
+
+      # Throwaway CI keystore: generated here so the signed release
+      # build runs once, in parallel with the tests, instead of once
+      # per launch job.
+      - name: Generate throwaway CI keystore
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/ci.jks" -storepass ci-test-pass \
+            -keypass ci-test-pass -alias ci -keyalg RSA -keysize 2048 -validity 365 \
+            -dname "CN=Pulse CI" > /dev/null 2>&1
+
+      - name: Release APK
+        run: |
+          ./gradlew :androidApp:assembleRelease \
+            -Ppulse.keystoreFile="$RUNNER_TEMP/ci.jks" \
+            -Ppulse.keystorePassword=ci-test-pass \
+            -Ppulse.keyAlias=ci \
+            -Ppulse.keyPassword=ci-test-pass --stacktrace
+          ls -la androidApp/build/outputs/apk/release/
 
       - name: Upload release APK for launch jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-release-apk
-          path: androidApp/build/outputs/apk/release/*universal*.apk
+          retention-days: 7
+          path: |
+            androidApp/build/outputs/apk/release/*universal*.apk
+            androidApp/build/outputs/mapping/release/mapping.txt
           if-no-files-found: error
 
   # Real launch verification, split into two parallel jobs (core
@@ -145,7 +215,7 @@ jobs:
   # debug tests never caught. Neither job runs Gradle, so neither
   # sets up JDK/Gradle or writes Gradle caches.
   launch-core:
-    needs: build
+    needs: release-apk
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -165,7 +235,7 @@ jobs:
         id: sdk-cache
         with:
           path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
+          key: android-sdk-emu34-v2
 
       - name: Link cached SDK packages
         run: |
@@ -176,8 +246,6 @@ jobs:
               echo "linked $1"
             fi
           }
-          link_pkg platforms/android-37.1
-          link_pkg build-tools/36.0.0
           link_pkg emulator
           link_pkg system-images/android-34
           if [ -d "$HOME/sdk-cache/licenses" ]; then
@@ -191,20 +259,17 @@ jobs:
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
           fi
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ] && [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
-            echo "SDK + emulator image already present (cache restore); skipping sdkmanager install"
+          if [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
+            echo "Emulator image already present (cache restore); skipping sdkmanager"
           else
-            "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" || \
-              "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64"
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64"
           fi
 
       - name: Stage SDK packages for cache
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p ~/sdk-cache/platforms ~/sdk-cache/build-tools ~/sdk-cache/system-images
-          cp -r "$ANDROID_HOME/platforms/android-37.1" ~/sdk-cache/platforms/ || true
-          cp -r "$ANDROID_HOME/build-tools/36.0.0" ~/sdk-cache/build-tools/ || true
+          mkdir -p ~/sdk-cache/system-images
           cp -r "$ANDROID_HOME/emulator" ~/sdk-cache/ || true
           cp -r "$ANDROID_HOME/system-images/android-34" ~/sdk-cache/system-images/ || true
           cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
@@ -270,6 +335,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launch-evidence-core
+          retention-days: 14
           path: |
             launch-screenshot.png
             screenshots/*.png
@@ -277,7 +343,7 @@ jobs:
           if-no-files-found: ignore
 
   launch-ui:
-    needs: build
+    needs: release-apk
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -295,7 +361,7 @@ jobs:
         id: sdk-cache
         with:
           path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
+          key: android-sdk-emu34-v2
 
       - name: Link cached SDK packages
         run: |
@@ -306,8 +372,6 @@ jobs:
               echo "linked $1"
             fi
           }
-          link_pkg platforms/android-37.1
-          link_pkg build-tools/36.0.0
           link_pkg emulator
           link_pkg system-images/android-34
           if [ -d "$HOME/sdk-cache/licenses" ]; then
@@ -321,20 +385,17 @@ jobs:
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
           fi
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          if [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ] && [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
-            echo "SDK + emulator image already present (cache restore); skipping sdkmanager install"
+          if [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
+            echo "Emulator image already present (cache restore); skipping sdkmanager"
           else
-            "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" || \
-              "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64"
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64"
           fi
 
       - name: Stage SDK packages for cache
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p ~/sdk-cache/platforms ~/sdk-cache/build-tools ~/sdk-cache/system-images
-          cp -r "$ANDROID_HOME/platforms/android-37.1" ~/sdk-cache/platforms/ || true
-          cp -r "$ANDROID_HOME/build-tools/36.0.0" ~/sdk-cache/build-tools/ || true
+          mkdir -p ~/sdk-cache/system-images
           cp -r "$ANDROID_HOME/emulator" ~/sdk-cache/ || true
           cp -r "$ANDROID_HOME/system-images/android-34" ~/sdk-cache/system-images/ || true
           cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
@@ -388,6 +449,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launch-evidence-ui
+          retention-days: 14
           path: |
             launch-screenshot.png
             screenshots/*.png
