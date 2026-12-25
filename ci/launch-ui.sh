@@ -240,7 +240,13 @@ PYEOF2
   adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
   sleep 3
   dismiss_anr
-  dump_ui
+  # Relaunching brings the existing task forward, which may still be
+  # on the player screen (no track rows there): back out to the list
+  # and retry instead of failing on navigation state. The save
+  # assertion below is unchanged.
+  LONG_TAP=""
+  for attempt in 1 2 3 4 5 6; do
+    dump_ui
   LONG_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
 try:
@@ -252,6 +258,13 @@ except Exception:
     pass
 PYEOF2
 )"
+    if [ -n "${LONG_TAP:-}" ]; then break; fi
+    if grep -q 'content-desc="播放進度"' window_dump.xml 2>/dev/null; then
+      adb shell input keyevent KEYCODE_BACK || true
+    fi
+    dismiss_anr
+    sleep 2
+  done
   if [ -n "${LONG_TAP:-}" ]; then
     adb shell input tap $LONG_TAP || true
     wait_for_session "state=PLAYING(3)" 8 || true
