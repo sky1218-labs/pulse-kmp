@@ -573,8 +573,18 @@ GitHub Releases API、不上傳任何資料、離線/失敗不跳錯誤。
 
 ## (an) 模擬器 gate 加速：ATD 映像（1.0.14 後）
 
-launch-core/launch-ui 改用 google_atd 系統映像（Automated Test
-Device，無 Play 服務包袱；Pulse 不依賴 Play 服務），emulator
-加 -camera-back/front none，launch-ui 寫死等待 2–3 秒降為 1 秒
-（斷言本來就用 wait_for_text 輪詢）。快取 key 同步換新，第一次
-跑是冷快取、第二次起才是暖快取的公平數字。
+原想改用 google_atd 系統映像，實測不行：ATD 上權限對話框不
+出現、MediaStore 不索引推送的測試檔，三個 gate 全紅，已退回
+google_apis。保留的加速：emulator 加 -camera-back/front none，
+launch-ui 寫死等待 2–3 秒降為 0.5 秒（斷言本來就用
+wait_for_text 輪詢），且 launch-ui 拆成兩個平行 job（UI_PART
+1/2，各自 setup）。量測以暖快取對暖快取為準。
+
+## (ao) 更新下載多來源 + 斷點續傳（1.0.15）
+
+GitHub release 下載在部分地區很慢或卡住。下載改為多來源依序
+嘗試：GitHub 直連 → gh-proxy.com → ghfast.top（公開 gh-proxy
+鏡像，URL 前綴形式）；來源 8 秒內下載不到 256 KB 或逾時就切下
+一個，以 Range 從 .part 續傳，不重頭來。鏡像不可信：安裝前
+必須通過 GitHub API metadata 的 SHA-256（既有驗證），metadata
+本身永遠直連不走鏡像。最後一個來源不設速度門檻，慢也跑完。

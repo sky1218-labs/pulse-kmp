@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.15 — faster update downloads on slow networks (2026-12-28)
+
+- **Update downloads no longer crawl in slow regions.** The APK
+  download tries GitHub direct first; if that source is slow or
+  stalls, it switches to a public GitHub download mirror and
+  resumes where it left off instead of starting over. The file is
+  still verified against the SHA-256 from GitHub before install,
+  so a mirror can never substitute a different file.
+
 ## 1.0.14 — search matches Traditional and Simplified Chinese (2026-12-28)
 
 - **Search now crosses Chinese scripts.** Typing 音乐 finds 音樂,

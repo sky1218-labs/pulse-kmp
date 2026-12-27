@@ -40,6 +40,15 @@ class UpdaterAndPlaylistSortTest {
     }
 
     @Test
+    fun downloadSourcesDirectFirstThenMirrors() {
+        val url = "https://github.com/sky1218-labs/pulse-kmp/releases/download/v1.0.15/pulse-android-arm64-v8a.apk"
+        assertEquals(
+            listOf(url, "https://gh-proxy.com/$url", "https://ghfast.top/$url"),
+            Updater.downloadSources(url),
+        )
+    }
+
+    @Test
     fun parseReleaseReadsTagAndAssets() {
         val body = """
             {"tag_name":"v1.0.0","assets":[
