@@ -1153,7 +1153,7 @@ fun PulseSpeedChips(
                     )
                     .semantics {
                         role = Role.RadioButton
-                        selected = isSelected
+                        this.selected = isSelected
                     }
                     .pulseClickable { onSelect(preset) }
                     .padding(horizontal = PulseTokens.Space4),
