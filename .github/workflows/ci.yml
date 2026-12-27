@@ -436,6 +436,11 @@ jobs:
   launch-ui:
     needs: [release-apk, changes]
     if: needs.changes.outputs.ui == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    name: launch-ui-${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -546,13 +551,13 @@ jobs:
           force-avd-creation: false
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
-          script: bash ci/launch-ui.sh
+          script: UI_PART=${{ matrix.part }} bash ci/launch-ui.sh
 
       - name: Upload launch evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: launch-evidence-ui
+          name: launch-evidence-ui-${{ matrix.part }}
           retention-days: 14
           path: |
             launch-screenshot.png

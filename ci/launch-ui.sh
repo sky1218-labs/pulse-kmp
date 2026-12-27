@@ -22,6 +22,11 @@ w.close()
 PYEOF
   adb push pulse-long.wav /sdcard/Music/pulse-long.wav || true
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/pulse-long.wav || true
+# UI_PART splits the gates across two parallel jobs (1 = player/shade/
+# favourites, 2 = sort/haptics/header/marquee/permissions). Each part
+# does its own setup_app + pulse-long push above, so parts are
+# independent; unset/all runs everything in one job as before.
+if [ "${UI_PART:-all}" != "2" ]; then
 TAP="$(find_track_xy)"
 if [ -n "${TAP:-}" ]; then
   echo "Tapping test track at $TAP"
@@ -37,7 +42,7 @@ if [ -n "${TAP:-}" ]; then
   # --- transition mid-frame + dialogs (evidence, best-effort) ---
   echo "== transition + dialog screenshots =="
   adb shell input keyevent KEYCODE_BACK || true
-  sleep 1
+  sleep 0.5
   dump_ui
   SETTINGS_TAP="$(python3 - <<'PYEOF2' || true
 import re
@@ -55,13 +60,13 @@ PYEOF2
     adb shell input tap $SETTINGS_TAP || true
     sleep 0.15
     adb exec-out screencap -p > screenshots/transition-mid.png || true
-    sleep 1
+    sleep 0.5
     adb exec-out screencap -p > screenshots/settings.png || true
     adb shell input keyevent KEYCODE_BACK || true
-    sleep 1
+    sleep 0.5
   fi
   adb shell uimode night no > /dev/null 2>&1 || true
-  sleep 1
+  sleep 0.5
   adb exec-out screencap -p > screenshots/home-light.png || true
   # light-mode player (seek bar light palette evidence).
   dump_ui
@@ -80,14 +85,14 @@ PYEOF2
 )"
   if [ -n "${LIGHT_TAP:-}" ]; then
     adb shell input tap $LIGHT_TAP || true
-    sleep 1
+    sleep 0.5
     adb exec-out screencap -p > screenshots/player-light.png || true
     adb shell input keyevent KEYCODE_BACK || true
-    sleep 1
+    sleep 0.5
   fi
   # Dark-mode set: same screens under the dark palette.
   adb shell uimode night yes > /dev/null 2>&1 || true
-  sleep 1
+  sleep 0.5
   adb exec-out screencap -p > screenshots/home-dark.png || true
   dump_ui
   DARK_TAP="$(python3 - <<'PYEOF2' || true
@@ -105,10 +110,10 @@ PYEOF2
 )"
   if [ -n "${DARK_TAP:-}" ]; then
     adb shell input tap $DARK_TAP || true
-    sleep 1
+    sleep 0.5
     adb exec-out screencap -p > screenshots/player-dark.png || true
     adb shell input keyevent KEYCODE_BACK || true
-    sleep 1
+    sleep 0.5
   fi
   if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*dev.pulse.kmp"; then
     echo "CRASH IN V102 SMOKE TESTS"
@@ -128,7 +133,7 @@ PYEOF2
   # for an active session), then open the QS panel: on Android 13+
   # the media controls live there, not in expand-notifications.
   adb shell am start -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
-  sleep 1
+  sleep 0.5
   dump_ui
   SHADE_TRACK_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
@@ -141,12 +146,12 @@ except Exception:
     pass
 PYEOF2
 )"
-  if [ -n "${SHADE_TRACK_TAP:-}" ]; then adb shell input tap $SHADE_TRACK_TAP || true; sleep 1; fi
+  if [ -n "${SHADE_TRACK_TAP:-}" ]; then adb shell input tap $SHADE_TRACK_TAP || true; sleep 0.5; fi
   # Tapping the row may only open the player while paused (post-resume
   # state); force playback so the media session is active.
   if ! adb shell dumpsys media_session | grep -q "PLAYING(3)"; then
     adb shell input keyevent KEYCODE_MEDIA_PLAY || true
-    sleep 1
+    sleep 0.5
   fi
   if adb shell dumpsys media_session | grep -q "PLAYING(3)"; then
     echo "SHADE PREP OK: playback active before expanding shade"
@@ -170,7 +175,7 @@ PYEOF2
   # swipe into QS. Coordinates below are fractions of wm size,
   # measured from the shade screenshot (1080x2400 profile).
   adb shell cmd statusbar expand-notifications || true
-  sleep 1
+  sleep 0.5
   adb exec-out screencap -p > screenshots/notification-shade.png || true
   WM_SIZE="$(adb shell wm size 2>/dev/null | grep -o '[0-9]*x[0-9]*' | tail -1)"
   WM_W="${WM_SIZE%x*}"; WM_H="${WM_SIZE#*x}"
@@ -222,10 +227,10 @@ PYEOF2
     echo "WARN: shade favourite tap did not flip the custom action"
   fi
   adb shell cmd statusbar collapse || true
-  sleep 1
+  sleep 0.5
   # Background survival: notification must persist with the app backgrounded.
   adb shell input keyevent KEYCODE_HOME || true
-  sleep 1
+  sleep 0.5
   if adb shell dumpsys notification --noredact | grep "NotificationRecord" | grep -q "pkg=dev.pulse.kmp"; then
     echo "BACKGROUND NOTIFICATION OK: media notification survives backgrounding"
   else
@@ -238,7 +243,7 @@ PYEOF2
   # position was force-saved and never overwritten by the restart at 0.
   echo "== external skip position-save gate =="
   adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
-  sleep 1
+  sleep 0.5
   dismiss_anr
   # Relaunching brings the existing task forward, which may still be
   # on the player screen (no track rows there): back out to the list
@@ -263,7 +268,7 @@ PYEOF2
       adb shell input keyevent KEYCODE_BACK || true
     fi
     dismiss_anr
-    sleep 1
+    sleep 0.5
   done
   if [ -n "${LONG_TAP:-}" ]; then
     adb shell input tap $LONG_TAP || true
@@ -273,7 +278,7 @@ PYEOF2
     echo "position before external next: $skip_pos_before"
     adb logcat -c || true
     adb shell input keyevent KEYCODE_MEDIA_NEXT || true
-    sleep 1
+    sleep 0.5
     adb shell input keyevent KEYCODE_MEDIA_PREVIOUS || true
     sleep 6
     adb exec-out screencap -p > screenshots/skip-back-player.png || true
@@ -308,7 +313,7 @@ print(f'{saved_id} {saved_pos} {wipe if wipe is not None else -1}')
     fi
     echo "SHADE SKIP SAVE OK: outgoing position $skip_saved_pos ms saved on external next, not wiped after previous"
     adb shell input keyevent KEYCODE_BACK || true
-    sleep 1
+    sleep 0.5
   else
     echo "SHADE SKIP SAVE FAIL: pulse-long row not found"
     exit 1
@@ -318,9 +323,9 @@ print(f'{saved_id} {saved_pos} {wipe if wipe is not None else -1}')
   # Media notification is vis=PUBLIC, so controls must render there.
   adb shell locksettings set-pin 1234 > /dev/null 2>&1 || true
   adb shell input keyevent KEYCODE_POWER || true
-  sleep 1
+  sleep 0.5
   adb shell input keyevent KEYCODE_WAKEUP || true
-  sleep 1
+  sleep 0.5
   adb exec-out screencap -p > screenshots/lockscreen.png || true
   if adb shell dumpsys window | grep -q "mDreamingLockscreen=true\|isStatusBarKeyguard"; then
     echo "LOCKSCREEN SHOWN (media controls verified visually in screenshot)"
@@ -329,10 +334,10 @@ print(f'{saved_id} {saved_pos} {wipe if wipe is not None else -1}')
   fi
   adb shell locksettings clear --old 1234 > /dev/null 2>&1 || true
   adb shell input keyevent KEYCODE_MENU || true
-  sleep 1
+  sleep 0.5
   # Home overflow dropdown screenshot.
   adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
-  sleep 1
+  sleep 0.5
   dismiss_anr
   dump_ui
   MENU_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
@@ -349,10 +354,10 @@ PYEOF2
 )"
   if [ -n "${MENU_TAP:-}" ]; then
     adb shell input tap $MENU_TAP || true
-    sleep 1
+    sleep 0.5
     adb exec-out screencap -p > screenshots/home-menu.png || true
     adb shell input keyevent KEYCODE_BACK || true
-    sleep 1
+    sleep 0.5
   fi
   # Strict search evidence: keyword hit vs no-match empty state.
   dump_ui
@@ -370,22 +375,22 @@ PYEOF2
 )"
   if [ -n "${SEARCH_TAP:-}" ]; then
     adb shell input tap $SEARCH_TAP || true
-    sleep 1
+    sleep 0.5
     adb shell input text "pulse" || true
-    sleep 1
+    sleep 0.5
     adb exec-out screencap -p > screenshots/search-hit.png || true
     adb shell input keyevent KEYCODE_MOVE_END || true
     for i in 1 2 3 4 5; do adb shell input keyevent KEYCODE_DEL || true; done
     adb shell input text "zzznomatch" || true
-    sleep 1
+    sleep 0.5
     adb exec-out screencap -p > screenshots/search-miss.png || true
     # Clear the query so the favourites flow below sees the full list.
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do adb shell input keyevent KEYCODE_DEL || true; done
-    sleep 1
+    sleep 0.5
     adb shell input keyevent KEYCODE_BACK || true
-    sleep 1
+    sleep 0.5
     adb shell input keyevent KEYCODE_BACK || true
-    sleep 1
+    sleep 0.5
   fi
   # Favourites flow: open player, tap heart, back, Playlists, Favorites card.
   dump_ui
@@ -402,7 +407,7 @@ PYEOF2
 )"
   if [ -n "${FAV_TRACK_TAP:-}" ]; then
     adb shell input tap $FAV_TRACK_TAP || true
-    sleep 1
+    sleep 0.5
     dump_ui
     HEART_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
@@ -430,20 +435,20 @@ PYEOF2
 )"
     if [ -n "${SPEED_TAP:-}" ]; then
       adb shell input tap $SPEED_TAP || true
-      sleep 1
+      sleep 0.5
       adb exec-out screencap -p > screenshots/speed-dialog.png || true
       adb shell input keyevent KEYCODE_BACK || true
-      sleep 1
+      sleep 0.5
     fi
     adb exec-out screencap -p > screenshots/player-v105.png || true
     # Favourite the track in-app unless the shade heart already did.
     if [ -z "${SHADE_FAV_DONE:-}" ] && [ -n "${HEART_TAP:-}" ]; then
       echo "Tapping in-app heart to favourite the track"
       adb shell input tap $HEART_TAP || true
-      sleep 1
+      sleep 0.5
     fi
     adb shell input keyevent KEYCODE_BACK || true
-    sleep 1
+    sleep 0.5
     dump_ui
     PL_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
@@ -459,7 +464,7 @@ PYEOF2
 )"
     if [ -n "${PL_TAP:-}" ]; then
       adb shell input tap $PL_TAP || true
-      sleep 1
+      sleep 0.5
       adb exec-out screencap -p > screenshots/playlists.png || true
       dump_ui
       FAV_CARD_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
@@ -476,7 +481,7 @@ PYEOF2
 )"
       if [ -n "${FAV_CARD_TAP:-}" ]; then
         adb shell input tap $FAV_CARD_TAP || true
-        sleep 1
+        sleep 0.5
         adb exec-out screencap -p > screenshots/favorites.png || true
         dump_ui
         # Count text ("1 首") is the reliable signal; the mini player
@@ -487,11 +492,11 @@ PYEOF2
           echo "WARN: hearted track not found on Favorites page"
         fi
         adb shell input keyevent KEYCODE_BACK || true
-        sleep 1
+        sleep 0.5
       fi
       # Unfavourite round-trip: player heart off -> track leaves Favorites.
       adb shell input keyevent KEYCODE_BACK || true
-      sleep 1
+      sleep 0.5
       dump_ui
       UNFAV_TRACK_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
@@ -506,11 +511,11 @@ PYEOF2
 )"
       if [ -n "${UNFAV_TRACK_TAP:-}" ] && [ -n "${HEART_TAP:-}" ]; then
         adb shell input tap $UNFAV_TRACK_TAP || true
-        sleep 1
+        sleep 0.5
         adb shell input tap $HEART_TAP || true
-        sleep 1
+        sleep 0.5
         adb shell input keyevent KEYCODE_BACK || true
-        sleep 1
+        sleep 0.5
         dump_ui
         PL2_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
@@ -526,7 +531,7 @@ PYEOF2
 )"
         if [ -n "${PL2_TAP:-}" ]; then
           adb shell input tap $PL2_TAP || true
-          sleep 1
+          sleep 0.5
           dump_ui
           FAV2_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
@@ -542,7 +547,7 @@ PYEOF2
 )"
           if [ -n "${FAV2_TAP:-}" ]; then
             adb shell input tap $FAV2_TAP || true
-            sleep 1
+            sleep 0.5
             adb exec-out screencap -p > screenshots/favorites-empty.png || true
             dump_ui
             if grep -q 'text="0 首"' window_dump.xml 2>/dev/null; then
@@ -551,12 +556,12 @@ PYEOF2
               echo "WARN: track still on Favorites page after unfavourite"
             fi
             adb shell input keyevent KEYCODE_BACK || true
-            sleep 1
+            sleep 0.5
           fi
         fi
       fi
       adb shell input keyevent KEYCODE_BACK || true
-      sleep 1
+      sleep 0.5
     fi
   fi
   if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*dev.pulse.kmp"; then
@@ -571,13 +576,15 @@ else
   echo "PLAYBACK FAIL: cannot verify playback without the test track"
   exit 1
 fi
+fi
+if [ "${UI_PART:-all}" != "1" ]; then
 # Sort needs pulse-long indexed; poll for it (it was pushed at the
 # top of this script, so this normally passes immediately).
 for i in 1 2 3 4 5 6 7 8 9 10; do
   dump_ui
   if grep -q "pulse-long" window_dump.xml 2>/dev/null; then break; fi
   dismiss_anr
-  sleep 1
+  sleep 0.5
 done
 # --- sort direction + haptics settings evidence ---
 # Sort direction: with two tracks in the library (pulse-test +
@@ -587,14 +594,14 @@ done
 # screenshots + hierarchy are the evidence; feel is device-only).
 echo "== v1.0.8 sort direction + haptics settings =="
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
-sleep 1
+sleep 0.5
 dismiss_anr
 dump_ui
 # Back out of the player only if we actually landed there (a blind
 # BACK on Home would exit the app).
 if grep -q 'content-desc="播放進度"' window_dump.xml 2>/dev/null; then
   adb shell input keyevent KEYCODE_BACK || true
-  sleep 1
+  sleep 0.5
   dump_ui
 fi
 first_track() {
@@ -640,16 +647,16 @@ PYEOF2
 if [ -n "${SORT_BTN:-}" ]; then
   FIRST_ASC="$(first_track)"
   adb shell input tap $SORT_BTN || true
-  sleep 1
+  sleep 0.5
   adb exec-out screencap -p > screenshots/sort-dialog.png || true
   dump_ui
   DESC_TAP="$(tap_text '降序')"
   if [ -n "${DESC_TAP:-}" ]; then
     adb shell input tap $DESC_TAP || true
-    sleep 1
+    sleep 0.5
     CLOSE_TAP="$(tap_text '關閉')"
     if [ -n "${CLOSE_TAP:-}" ]; then adb shell input tap $CLOSE_TAP || true; fi
-    sleep 1
+    sleep 0.5
     adb exec-out screencap -p > screenshots/sort-desc.png || true
     dump_ui
     FIRST_DESC="$(first_track)"
@@ -675,19 +682,19 @@ PYEOF2
 )"
     if [ -n "${SORT_BTN2:-}" ]; then
       adb shell input tap $SORT_BTN2 || true
-      sleep 1
+      sleep 0.5
       dump_ui
       ASC_TAP="$(tap_text '升序')"
-      if [ -n "${ASC_TAP:-}" ]; then adb shell input tap $ASC_TAP || true; sleep 1; fi
+      if [ -n "${ASC_TAP:-}" ]; then adb shell input tap $ASC_TAP || true; sleep 0.5; fi
       CLOSE_TAP2="$(tap_text '關閉')"
       if [ -n "${CLOSE_TAP2:-}" ]; then adb shell input tap $CLOSE_TAP2 || true; fi
-      sleep 1
+      sleep 0.5
       adb exec-out screencap -p > screenshots/sort-asc.png || true
     fi
   else
     echo "SORT DIRECTION SKIP: direction buttons not found in dialog"
     adb shell input keyevent KEYCODE_BACK || true
-    sleep 1
+    sleep 0.5
   fi
 else
   echo "SORT DIRECTION SKIP: sort button not found"
@@ -708,27 +715,27 @@ PYEOF2
 )"
 if [ -n "${SET_TAP3:-}" ]; then
   adb shell input tap $SET_TAP3 || true
-  sleep 1
+  sleep 0.5
   # Features section is below Playback/Skip; scroll down to it.
   adb shell input swipe 540 1800 540 700 400 || true
-  sleep 1
+  sleep 0.5
   adb shell input swipe 540 1800 540 700 400 || true
-  sleep 1
+  sleep 0.5
   dump_ui
   HAPTICS_TAP="$(tap_text '觸覺回饋')"
   if [ -n "${HAPTICS_TAP:-}" ]; then
     adb exec-out screencap -p > screenshots/settings-haptics.png || true
     adb shell input tap $HAPTICS_TAP || true
-    sleep 1
+    sleep 0.5
     adb exec-out screencap -p > screenshots/settings-haptics-off.png || true
     adb shell input tap $HAPTICS_TAP || true
-    sleep 1
+    sleep 0.5
     echo "HAPTICS SETTINGS OK: 觸覺回饋 row present and toggled off/on (vibration feel is device-only)"
   else
     echo "HAPTICS SETTINGS SKIP: 觸覺回饋 row not found"
   fi
   adb shell input keyevent KEYCODE_BACK || true
-  sleep 1
+  sleep 0.5
 else
   echo "HAPTICS SETTINGS SKIP: settings entry not found"
 fi
@@ -758,12 +765,12 @@ for n in 01 02 03 04 05 06 07 08; do
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/scroll-$n.wav > /dev/null 2>&1 || true
 done
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
-sleep 1
+sleep 0.5
 dismiss_anr
 for i in 1 2 3 4 5 6 7 8 9 10; do
   dump_ui
   if grep -q "scroll-08" window_dump.xml 2>/dev/null; then echo "scroll tracks indexed after $i checks"; break; fi
-  sleep 1
+  sleep 0.5
 done
 WM_SIZE2="$(adb shell wm size 2>/dev/null | grep -o '[0-9]*x[0-9]*' | tail -1)"
 WM_W2="${WM_SIZE2%x*}"; WM_H2="${WM_SIZE2#*x}"
@@ -781,7 +788,7 @@ dump_ui
 rows_before=$(count_rows)
 adb exec-out screencap -p > screenshots/home-top.png || true
 adb shell input swipe $((WM_W2/2)) $((WM_H2*3/4)) $((WM_W2/2)) $((WM_H2/4)) 300 || true
-sleep 1
+sleep 0.5
 dump_ui
 rows_after=$(count_rows)
 adb exec-out screencap -p > screenshots/home-scrolled.png || true
@@ -792,7 +799,7 @@ if grep -q "搜尋歌曲" window_dump.xml 2>/dev/null; then
 fi
 echo "HOME SCROLL OK: header scrolled away, sticky sort row remains (titles $rows_before -> $rows_after)"
 adb shell input swipe $((WM_W2/2)) $((WM_H2/4)) $((WM_W2/2)) $((WM_H2*3/4)) 300 || true
-sleep 1
+sleep 0.5
 
 # --- long title marquee + tap-to-expand evidence (DECISIONS (ag)) ---
 # A very long file name must reach the player in full: the marquee
@@ -816,18 +823,18 @@ PYEOF
 adb push "$LONG_NAME.wav" "/sdcard/Music/$LONG_NAME.wav" > /dev/null 2>&1 || true
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Music/$LONG_NAME.wav" > /dev/null 2>&1 || true
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
-sleep 1
+sleep 0.5
 dismiss_anr
 dump_ui
 if grep -q 'content-desc="播放進度"' window_dump.xml 2>/dev/null; then
   adb shell input keyevent KEYCODE_BACK || true
-  sleep 1
+  sleep 0.5
 fi
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   dump_ui
   if grep -q "pulse-very-long" window_dump.xml 2>/dev/null; then echo "long-title track visible after $i checks"; break; fi
   dismiss_anr
-  sleep 1
+  sleep 0.5
 done
 # Tap-and-verify with retries: the list can shift between dump and
 # tap (scan/recently-added insertions), landing on a neighbouring
@@ -835,7 +842,7 @@ done
 # out and re-find. The assertion itself is unchanged.
 LONG_OK=0
 for attempt in 1 2 3 4; do
-  sleep 1
+  sleep 0.5
   dump_ui
   LONG_TAP="$(python3 - <<'PYEOF' 2>/dev/null || true
 import re
@@ -860,7 +867,7 @@ PYEOF
   echo "Tapping long-title track at $LONG_TAP (attempt $attempt)"
   adb shell input tap $LONG_TAP || true
   wait_for_text '播放進度' 8 || true
-  sleep 1
+  sleep 0.5
   dump_ui
   if grep -q 'content-desc="[^"]*ENDMARKER' window_dump.xml 2>/dev/null; then
     LONG_OK=1
@@ -868,7 +875,7 @@ PYEOF
   fi
   echo "player does not show long title yet; backing out to retry"
   adb shell input keyevent KEYCODE_BACK || true
-  sleep 1
+  sleep 0.5
 done
 adb exec-out screencap -p > screenshots/player-long-title.png || true
 if [ "$LONG_OK" != "1" ]; then
@@ -893,7 +900,7 @@ if [ -z "${TITLE_TAP:-}" ]; then
   exit 1
 fi
 adb shell input tap $TITLE_TAP || true
-sleep 1
+sleep 0.5
 dump_ui
 adb exec-out screencap -p > screenshots/player-long-title-expanded.png || true
 EXPANDED_H="$(python3 - <<'PYEOF' 2>/dev/null || true
@@ -914,7 +921,7 @@ if [ -z "${EXPANDED_H:-}" ] || [ "$EXPANDED_H" -le 120 ]; then
 fi
 echo "LONG TITLE EXPAND OK: tapped title shows full wrapped text (node height ${EXPANDED_H}px)"
 adb shell input keyevent KEYCODE_BACK || true
-sleep 1
+sleep 0.5
 
 # --- permission scenarios (DECISIONS (t)) ---
 # (a) Everything granted -> relaunch shows NO permission dialog.
@@ -923,7 +930,7 @@ sleep 1
 # Runs last: (b) clears app data.
 echo "== permission scenarios =="
 adb shell am force-stop dev.pulse.kmp
-sleep 1
+sleep 0.5
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 5
 dump_ui
@@ -935,17 +942,17 @@ else
 fi
 # (b) fresh data, deny the notification dialog once.
 adb shell pm clear dev.pulse.kmp > /dev/null 2>&1 || true
-sleep 1
+sleep 0.5
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 5
 DENY_AUDIO_OK="$(tap_permission_button 'Allow' 'permission-audio-dialog-2.png' | tail -1)"
 echo "DENY-SCENARIO AUDIO DIALOG SEEN: $DENY_AUDIO_OK"
-sleep 1
+sleep 0.5
 DENY_OK="$(tap_permission_button 'Don.t allow' 'notification-denied-dialog.png' | tail -1)"
 echo "DENY-SCENARIO NOTIFICATION DIALOG SEEN: $DENY_OK"
-sleep 1
+sleep 0.5
 adb shell am force-stop dev.pulse.kmp
-sleep 1
+sleep 0.5
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 5
 dump_ui
@@ -972,12 +979,12 @@ PYEOF2
 )"
 if [ -n "${SET_TAP2:-}" ]; then
   adb shell input tap $SET_TAP2 || true
-  sleep 1
+  sleep 0.5
   # The notification row sits near the bottom of Settings; scroll down.
   adb shell input swipe 540 1800 540 700 400 || true
-  sleep 1
+  sleep 0.5
   adb shell input swipe 540 1800 540 700 400 || true
-  sleep 1
+  sleep 0.5
   dump_ui
   NOTIF_ROW_TAP="$(python3 - <<'PYEOF2' 2>/dev/null || true
 import re
@@ -993,10 +1000,10 @@ PYEOF2
 )"
   if [ -n "${NOTIF_ROW_TAP:-}" ]; then
     adb shell input tap $NOTIF_ROW_TAP || true
-    sleep 1
+    sleep 0.5
     REREQUEST_OK="$(tap_permission_button 'Allow' 'settings-rerequest-dialog.png' | tail -1)"
     echo "SETTINGS REREQUEST DIALOG SEEN: $REREQUEST_OK"
-    sleep 1
+    sleep 0.5
     adb exec-out screencap -p > screenshots/settings-after-rerequest.png || true
     if adb shell dumpsys package dev.pulse.kmp | grep -A1 "POST_NOTIFICATIONS" | grep -q "granted=true"; then
       echo "SETTINGS REREQUEST OK: notification permission granted via Settings row"
@@ -1019,3 +1026,4 @@ echo "PERMISSION SCENARIOS DONE"
 # Back-compat single screenshot name used by older artifact consumers.
 cp screenshots/home.png launch-screenshot.png 2>/dev/null || true
 ls -la screenshots/ || true
+fi
