@@ -49,6 +49,7 @@ object ScanMerge {
         val existingByContentUri = canonicalExisting
             .filter { it.contentUri.isNotBlank() }
             .associateBy { it.contentUri }
+        val existingById = canonicalExisting.associateBy { it.id }
 
         val claimedExistingIds = mutableSetOf<String>()
         val foundByKey = LinkedHashMap<String, Track>()
@@ -60,6 +61,7 @@ object ScanMerge {
             // in place instead of duplicating (identity/favourite/position kept).
             val old = existingByPath[path]
                 ?: fresh.contentUri.takeIf { it.isNotBlank() }?.let { existingByContentUri[it] }
+                ?: existingById[fresh.id]
             val previousKey = foundByKey.keys.firstOrNull { key ->
                 val prev = foundByKey[key]!!
                 prev.path == path ||

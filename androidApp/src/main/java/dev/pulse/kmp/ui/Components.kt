@@ -100,6 +100,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.pointer.isCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee

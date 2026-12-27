@@ -221,7 +221,7 @@ class SharedLogicTest {
         assertEquals(null, TimeSeek.parse("9999999999999999:00:00"))
         assertEquals(null, TimeSeek.parse("9999999999999999999"))
         assertEquals(null, TimeSeek.parse("+5"))
-        assertEquals(Long.MAX_VALUE, TimeSeek.fromHms(Int.MAX_VALUE, 0, 0))
+        assertEquals(Int.MAX_VALUE.toLong() * 3600L * 1000L, TimeSeek.fromHms(Int.MAX_VALUE, 0, 0))
         assertEquals("00:01", SleepRemaining.format(10_500L, 10_000L))
         assertEquals("01:00", SleepRemaining.format(69_900L, 10_000L))
         assertEquals(null, SleepRemaining.format(10_000L, 10_000L))
