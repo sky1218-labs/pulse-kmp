@@ -66,11 +66,7 @@ fun HomeScreen(
     val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
     // Only current/playing: position ticks must not recompose the list.
-    val playback by remember {
-        vm.snapshot
-            .map { it.currentId to it.playing }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.snapshot.value.let { it.currentId to it.playing })
+    val playback by vm.currentPlaying.collectAsStateWithLifecycle()
     val updateHint by vm.updateHint.collectAsStateWithLifecycle()
 
     var query by rememberSaveable { mutableStateOf("") }

@@ -382,11 +382,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
 fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Unit, openPlayer: () -> Unit) {
     val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
-    val playback by remember {
-        vm.snapshot
-            .map { it.currentId to it.playing }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.snapshot.value.let { it.currentId to it.playing })
+    val playback by vm.currentPlaying.collectAsStateWithLifecycle()
     val playlist = data.playlists.find { it.id == playlistId }
     if (playlist == null) {
         LaunchedBack(goBack)
@@ -522,11 +518,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
 fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit) {
     val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
-    val playback by remember {
-        vm.snapshot
-            .map { it.currentId to it.playing }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.snapshot.value.let { it.currentId to it.playing })
+    val playback by vm.currentPlaying.collectAsStateWithLifecycle()
     val tracks = remember(data.tracks) { dev.pulse.kmp.data.Favorites.favoriteTracks(data.tracks) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
 

@@ -155,19 +155,35 @@ class LibraryRepository(private val dir: File) {
             }
             // Atomic replace: readers never see a missing/truncated file,
             // and a failed move leaves the previous good copy untouched.
-            try {
-                Files.move(
-                    tmpFile.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (t: Throwable) {
-                Files.move(
-                    tmpFile.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                try {
+                    Files.move(
+                        tmpFile.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (t: Throwable) {
+                    Files.move(
+                        tmpFile.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
+            } else if (!tmpFile.renameTo(target)) {
+                // Pre-26 fallback: rename-over is atomic on the same
+                // filesystem on Android; only if it refuses do we swap
+                // via a backup so the good copy is never just deleted.
+                val backup = File(dir, target.name + ".bak-" + UUID.randomUUID())
+                val hadTarget = target.exists()
+                if (hadTarget && !target.renameTo(backup)) {
+                    throw java.io.IOException("cannot move ${target.name} aside")
+                }
+                if (!tmpFile.renameTo(target)) {
+                    if (hadTarget) backup.renameTo(target)
+                    throw java.io.IOException("cannot replace ${target.name}")
+                }
+                backup.delete()
             }
         } catch (t: Throwable) {
             // Persistence must never crash playback; the next save retries.

@@ -109,6 +109,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _snapshot = MutableStateFlow(PlaybackSnapshot())
     val snapshot: StateFlow<PlaybackSnapshot> = _snapshot.asStateFlow()
 
+    /** Current track + playing only, seeded so lists highlight on frame one
+     *  without reading StateFlow.value inside composition. */
+    val currentPlaying: StateFlow<Pair<String, Boolean>> = _snapshot
+        .map { it.currentId to it.playing }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            _snapshot.value.let { it.currentId to it.playing },
+        )
+
     private val _queue = MutableStateFlow<List<Track>>(emptyList())
     val queue: StateFlow<List<Track>> = _queue.asStateFlow()
 
