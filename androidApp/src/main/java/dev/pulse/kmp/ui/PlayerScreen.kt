@@ -414,6 +414,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             onValueChange = { vm.setVolume(it) },
                             onValueChangeFinished = { vm.commitVolume() },
                             valueRange = 0f..1f,
+                            contentDescription = vm.t("volume"),
                             modifier = Modifier.weight(1f).padding(horizontal = PulseTokens.Space2),
                         )
                         Text(
@@ -455,11 +456,15 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
     val snap by vm.snapshot.collectAsStateWithLifecycle()
     val scrubState = remember { mutableStateOf<Float?>(null) }
     var scrub by scrubState
+    val scrubbingState = remember { mutableStateOf(false) }
+    var scrubbing by scrubbingState
     val scope = rememberCoroutineScope()
     val duration = if (snap.durationMs > 0) snap.durationMs else fallbackDurationMs
-    LaunchedEffect(snap.positionMs, scrub) {
+    LaunchedEffect(snap.positionMs, scrub, scrubbing) {
+        // Only auto-clear after release: while the finger is down the
+        // playing position passing near the target must not yank the thumb.
         val target = scrub
-        if (target != null && kotlin.math.abs(snap.positionMs - target.toLong()) < 2_000L) {
+        if (!scrubbing && target != null && kotlin.math.abs(snap.positionMs - target.toLong()) < 2_000L) {
             scrub = null
         }
     }
@@ -483,8 +488,9 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
         PulseSeekBar(
             value = (scrub ?: snap.positionMs.toFloat()).coerceIn(0f, maxOf(1L, duration).toFloat()),
             valueRange = 0f..maxOf(1L, duration).toFloat(),
-            onValueChange = { scrub = it },
+            onValueChange = { scrubbing = true; scrub = it },
             onValueChangeFinished = {
+                scrubbing = false
                 // Keep showing the target until playback reports near it,
                 // otherwise the thumb bounces back to the old position.
                 val target = scrubState.value
@@ -492,11 +498,11 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
                     vm.seekTo(target.toLong())
                     scope.launch {
                         kotlinx.coroutines.delay(1_500L)
-                        if (scrub == target) scrub = null
+                        if (!scrubbingState.value && scrub == target) scrub = null
                     }
                 }
             },
-            onValueChangeCancelled = { scrub = null },
+            onValueChangeCancelled = { scrubbing = false; scrub = null },
             modifier = Modifier.fillMaxWidth(),
             contentDescription = vm.t("seekBar"),
         )
@@ -538,8 +544,19 @@ private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
     val haptics = rememberPulseHaptics()
     val draftState = remember { mutableStateOf<Float?>(null) }
     var draft by draftState
-    LaunchedEffect(speed, draft) {
-        if (draft != null && draft == speed) draft = null
+    var draftCommitted by remember { mutableStateOf(false) }
+    LaunchedEffect(speed, draft, draftCommitted) {
+        val pending = draft
+        if (pending != null) {
+            if (pending == speed) {
+                draft = null; draftCommitted = false
+            } else if (draftCommitted) {
+                // If the committed value never flows back (e.g. clamped
+                // elsewhere), don't leave a stuck draft masking reality.
+                kotlinx.coroutines.delay(600L)
+                if (draftState.value == pending) draft = null
+            }
+        }
     }
     val speedState = androidx.compose.runtime.rememberUpdatedState(speed)
     val shown = draft ?: speed
@@ -558,24 +575,26 @@ private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
                 // Ticks happen inside shared components — none here.
                 PulseSlider(
                     value = shown,
-                    onValueChange = { draft = (Math.round(it * 20) / 20f) },
+                    onValueChange = { draftCommitted = false; draft = (Math.round(it * 20) / 20f) },
                     onValueChangeFinished = {
                         val committed = draftState.value
                         if (committed != null && committed != speedState.value) {
+                            draftCommitted = true
                             vm.setSpeed(committed)
                             vm.commitSpeed()
                         } else {
-                            draft = null
+                            draft = null; draftCommitted = false
                         }
                     },
-                    onValueChangeCancelled = { draft = null },
+                    onValueChangeCancelled = { draft = null; draftCommitted = false },
                     valueRange = 0.5f..2f,
+                    contentDescription = vm.t("playbackSpeed"),
                 )
                 PulseSpeedChips(
                     presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f),
                     selected = shown,
                     label = { trimSpeed(it) },
-                    onSelect = { vm.setSpeed(it); vm.commitSpeed() },
+                    onSelect = { draft = null; draftCommitted = false; vm.setSpeed(it); vm.commitSpeed() },
                 )
             }
         },

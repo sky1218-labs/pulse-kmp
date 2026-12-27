@@ -21,7 +21,9 @@ object MediaPaths {
     fun isUnder(path: String, folder: String): Boolean {
         val p = canonicalize(path)
         val f = canonicalize(folder).trimEnd('/')
-        if (f.isEmpty()) return p.startsWith("/") // root contains every absolute path
+        // Only "/" is root; an empty folder matches nothing (else a blank
+        // successfulFolders entry would prune the whole library).
+        if (f.isEmpty()) return folder.trim() == "/" && p.startsWith("/")
         return p == f || p.startsWith("$f/")
     }
 

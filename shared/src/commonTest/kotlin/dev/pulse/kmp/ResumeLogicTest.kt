@@ -30,7 +30,10 @@ class ResumeLogicTest {
         assertFalse(ResumeLogic.guardBlocksSave("t1", 30_000, "other", 0, ended = false))
         assertFalse(ResumeLogic.guardBlocksSave(null, 0, "t1", 0, ended = false))
         assertTrue(ResumeLogic.guardSatisfied(30_000, 31_000))
-        assertFalse(ResumeLogic.guardSatisfied(30_000, 30_500))
+        // No dead zone: reaching the target satisfies, below it blocks.
+        assertTrue(ResumeLogic.guardSatisfied(30_000, 30_000))
+        assertTrue(ResumeLogic.guardSatisfied(30_000, 30_500))
+        assertFalse(ResumeLogic.guardSatisfied(30_000, 29_999))
     }
 
     @Test
@@ -149,5 +152,54 @@ class ResumeLogicTest {
         assertEquals(listOf("t2"), after.tracks.map { it.id })
         assertEquals(listOf("t2"), after.playlists[0].trackIds)
         assertEquals(mapOf("t2" to 7_000L), after.positions)
+    }
+
+    @Test
+    fun shortTrackStillResumes() {
+        assertEquals(100L, ResumeLogic.resolveResume(100, 800, resumeEnabled = true))
+        assertEquals(0L, ResumeLogic.resolveResume(800, 800, resumeEnabled = true))
+        assertEquals(0L, ResumeLogic.resolveResume(900, 800, resumeEnabled = true))
+    }
+
+    @Test
+    fun removeFromLibraryClearsSessionAndBumpsUpdatedAt() {
+        val data = LibraryData(
+            tracks = listOf(
+                Track(id = "t1", path = "/m/a.mp3", title = "A"),
+                Track(id = "t2", path = "/m/b.mp3", title = "B"),
+            ),
+            playlists = listOf(
+                Playlist(id = "p1", name = "P", trackIds = listOf("t1", "t2"), updatedAt = 1L),
+                Playlist(id = "p2", name = "Q", trackIds = listOf("t2"), updatedAt = 1L),
+            ),
+            positions = mapOf("t1" to 5_000L),
+            lastQueueIds = listOf("t1", "t2"),
+            lastCurrentId = "t1",
+            lastPositionMs = 5_000L,
+        )
+        val after = ResumeLogic.removeFromLibrary(data, "t1", now = 99L)
+        assertEquals(listOf("t2"), after.lastQueueIds)
+        assertEquals("", after.lastCurrentId)
+        assertEquals(0L, after.lastPositionMs)
+        assertEquals(99L, after.playlists[0].updatedAt)
+        assertEquals(1L, after.playlists[1].updatedAt)
+        val afterPlaylist = ResumeLogic.removeFromPlaylist(data, "p1", "t1", now = 77L)
+        assertEquals(77L, afterPlaylist.playlists[0].updatedAt)
+    }
+
+    @Test
+    fun sessionRestoreSkipsBoundPlayerHoldingCurrentTrack() {
+        assertFalse(
+            ResumeLogic.sessionRestoreNeedsQueue(true, "t2", listOf("t1", "t2")),
+        )
+        assertTrue(
+            ResumeLogic.sessionRestoreNeedsQueue(false, "t2", listOf("t1", "t2")),
+        )
+        assertTrue(
+            ResumeLogic.sessionRestoreNeedsQueue(true, "other", listOf("t1", "t2")),
+        )
+        assertTrue(
+            ResumeLogic.sessionRestoreNeedsQueue(true, "", listOf("t1", "t2")),
+        )
     }
 }

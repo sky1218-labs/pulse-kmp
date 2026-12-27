@@ -176,6 +176,7 @@ object Strings {
         "menu" to "選單",
         "clear" to "清除",
         "dismiss" to "關閉",
+        "volume" to "音量",
     )
     private val en = mapOf(
         "appName" to "Pulse",
@@ -351,6 +352,7 @@ object Strings {
         "menu" to "Menu",
         "clear" to "Clear",
         "dismiss" to "Dismiss",
+        "volume" to "Volume",
     )
 
     private val zhCN = mapOf(
@@ -527,10 +529,26 @@ object Strings {
         "menu" to "菜单",
         "clear" to "清除",
         "dismiss" to "关闭",
+        "volume" to "音量",
     )
 
+    /** Locale tables by canonical code; exposed so tests can lock key/format parity. */
+    fun localeTables(): Map<String, Map<String, String>> =
+        mapOf("zh-TW" to zhTW, "en" to en, "zh-CN" to zhCN)
+
+    /** "en-US"->en, "zh-cn"/"zh-Hans"/"zh-SG"->zh-CN, "zh-Hant"/"zh-TW"->zh-TW. */
+    fun normalizeLocale(locale: String): String {
+        val tag = locale.trim().replace('_', '-').lowercase()
+        return when {
+            tag == "en" || tag.startsWith("en-") -> "en"
+            tag == "zh-cn" || tag.startsWith("zh-hans") || tag == "zh-sg" ||
+                tag == "zh-my" -> "zh-CN"
+            else -> "zh-TW"
+        }
+    }
+
     fun t(locale: String, key: String, vararg args: Any): String {
-        val table = when (locale) { "en" -> en; "zh-CN" -> zhCN; else -> zhTW }
+        val table = when (normalizeLocale(locale)) { "en" -> en; "zh-CN" -> zhCN; else -> zhTW }
         val raw = table[key] ?: zhTW[key] ?: key
         // No String.format in commonMain; tables only use %d/%s plus %% for a
         // literal percent, substituted in order.

@@ -1,4 +1,4 @@
-# Pulse color palette — v1.0.2
+# Pulse color palette
 
 The formal palette for Pulse KMP. Every visual value in the app comes
 from `PulseTokens.kt` (mapped into Material 3 via `PulseTheme.kt`);

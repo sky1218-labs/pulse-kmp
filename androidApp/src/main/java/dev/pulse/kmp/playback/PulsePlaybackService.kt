@@ -309,6 +309,7 @@ class PulsePlaybackService : MediaSessionService() {
                             PlaybackStore.restoreFullQueue(items)
                         }
                     }
+                    PlaybackStore.prepareForResumption()
                     return com.google.common.util.concurrent.Futures.immediateFuture(
                         MediaSession.MediaItemsWithStartPosition(
                             items.toMediaItems(),
@@ -354,6 +355,23 @@ class PulsePlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        // Persist the outgoing position before the player goes away; the
+        // throttled UI tick may never run again.
+        try {
+            val p = exoPlayer
+            val id = p?.currentMediaItem?.mediaId
+            if (p != null && !id.isNullOrBlank()) {
+                val duration = p.duration
+                PlaybackStore.persistOutgoingPosition(
+                    id,
+                    p.currentPosition.coerceAtLeast(0L),
+                    if (duration == C.TIME_UNSET) 0L else duration.coerceAtLeast(0L),
+                    p.playbackState == Player.STATE_ENDED,
+                )
+            }
+        } catch (t: Throwable) {
+            android.util.Log.e("PulsePlaybackService", "outgoing save on destroy failed", t)
+        }
         PlaybackStore.onFavoriteStateChanged = null
         PlaybackStore.onRefreshNotificationRequest = null
         if (PlaybackStore.player === exoPlayer) {

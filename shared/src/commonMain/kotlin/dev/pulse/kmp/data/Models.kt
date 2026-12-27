@@ -28,6 +28,8 @@ data class Playlist(
     val trackIds: List<String> = emptyList(),
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
+    /** Non-blank = auto folder playlist for this parent folder; blank = user playlist. Additive field. */
+    val folderPath: String = "",
 )
 
 @Serializable
@@ -65,10 +67,13 @@ data class LibraryData(
     val tracks: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val settings: Settings = Settings(),
+    /** Legacy import source only; SQLite is the position authority, saves write this empty. */
     val positions: Map<String, Long> = emptyMap(),
     val lastQueueIds: List<String> = emptyList(),
     val lastCurrentId: String = "",
     val lastPositionMs: Long = 0L,
+    /** Folder paths whose auto playlist the user deleted; scans must not recreate them. Additive field. */
+    val deletedFolderPaths: List<String> = emptyList(),
 )
 
 /** Session state in `playback-state.json` (docs/DECISIONS.md (f)); overlays [LibraryData] copies on load. */

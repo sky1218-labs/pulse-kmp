@@ -7,25 +7,36 @@ object TimeSeek {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
         val parts = trimmed.split(':')
+        // Digits only: "+5"/"-5"/inner spaces are not times. Overflow of the
+        // millisecond result is null, never a wrapped negative/small value.
+        if (parts.any { part -> part.isEmpty() || part.any { !it.isDigit() } }) return null
         val nums = parts.map { it.toLongOrNull() ?: return null }
-        if (nums.any { it < 0 }) return null
-        return when (nums.size) {
-            1 -> nums[0] * 1000L
+        val totalSeconds = when (nums.size) {
+            1 -> nums[0]
             2 -> {
                 if (nums[1] >= 60) return null
-                (nums[0] * 60 + nums[1]) * 1000L
+                if (nums[0] > (Long.MAX_VALUE / 1000L - nums[1]) / 60L) return null
+                nums[0] * 60L + nums[1]
             }
             3 -> {
                 if (nums[1] >= 60 || nums[2] >= 60) return null
-                ((nums[0] * 60 + nums[1]) * 60 + nums[2]) * 1000L
+                if (nums[0] > (Long.MAX_VALUE / 1000L - nums[1] * 60L - nums[2]) / 3600L) return null
+                (nums[0] * 60L + nums[1]) * 60L + nums[2]
             }
-            else -> null
+            else -> return null
         }
+        if (totalSeconds > Long.MAX_VALUE / 1000L) return null
+        return totalSeconds * 1000L
     }
 
-    fun fromHms(hours: Int, minutes: Int, seconds: Int): Long =
-        ((hours.coerceAtLeast(0) * 60L + minutes.coerceAtLeast(0)) * 60L +
-            seconds.coerceAtLeast(0)) * 1000L
+    fun fromHms(hours: Int, minutes: Int, seconds: Int): Long {
+        val h = hours.coerceAtLeast(0).toLong()
+        val m = minutes.coerceAtLeast(0).toLong()
+        val s = seconds.coerceAtLeast(0).toLong()
+        // Saturate instead of wrapping on absurd wheel values.
+        if (h > (Long.MAX_VALUE / 1000L - m * 60L - s) / 3600L) return Long.MAX_VALUE
+        return ((h * 60L + m) * 60L + s) * 1000L
+    }
 
     /** Duration 0 = unknown (only floor at 0). */
     fun clamp(positionMs: Long, durationMs: Long): Long =

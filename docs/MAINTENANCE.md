@@ -38,7 +38,8 @@ JDK 25 跑 AGP 9。
 ```bash
 ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest
 ./gradlew :androidApp:lintDebug        # NewApi 必須乾淨（minSdk 24）
-./gradlew :androidApp:assembleRelease :androidApp:bundleRelease
+./gradlew :androidApp:assembleRelease
+./gradlew -Ppulse.noSplits=true :androidApp:bundleRelease
 ```
 
 ## CI 分級

@@ -50,7 +50,10 @@ object Markdown {
 
                 headingLevel(trimmed) > 0 -> {
                     val level = headingLevel(trimmed)
-                    val content = trimmed.drop(level).trim().trimEnd('#').trim()
+                    // Closing hashes only count when space-separated ("## Title ##");
+                    // "## C#" keeps its trailing hash.
+                    val content = trimmed.drop(level).trim()
+                        .replace(Regex("\\s+#+\\s*$"), "").trim()
                     blocks += MdBlock.Heading(level, parseInlines(content))
                     i++
                 }
@@ -153,9 +156,10 @@ object Markdown {
         while (i < text.length) {
             val rest = text.substring(i)
             when {
-                rest.startsWith("**") || rest.startsWith("__") -> {
+                rest.startsWith("**") ||
+                    (rest.startsWith("__") && !isIntrawordUnderscore(text, i)) -> {
                     val marker = rest.substring(0, 2)
-                    val end = text.indexOf(marker, i + 2)
+                    val end = findClosingMarker(text, marker, i + 2)
                     if (end > i + 2) {
                         flush()
                         out += MdInline.Bold(parseInlines(text.substring(i + 2, end)))
@@ -193,11 +197,32 @@ object Markdown {
                 rest.startsWith("![") || rest.startsWith("[") -> {
                     val labelStart = if (rest.startsWith("![")) i + 2 else i + 1
                     val close = text.indexOf("](", labelStart)
-                    val urlEnd = if (close >= 0) text.indexOf(')', close + 2) else -1
+                    // Balanced parens: Wikipedia-style URLs contain "(...)" and
+                    // must not truncate at the first ')'. Optional "title" after
+                    // whitespace is dropped, not folded into the URL.
+                    var urlEnd = -1
+                    if (close >= 0) {
+                        var depth = 0
+                        var j = close + 2
+                        while (j < text.length) {
+                            when (text[j]) {
+                                '(' -> depth++
+                                ')' -> if (depth == 0) {
+                                    urlEnd = j
+                                    break
+                                } else {
+                                    depth--
+                                }
+                            }
+                            j++
+                        }
+                    }
                     if (close >= 0 && urlEnd > close + 2) {
                         flush()
                         val label = text.substring(labelStart, close)
-                        val url = text.substring(close + 2, urlEnd).trim()
+                        val rawUrl = text.substring(close + 2, urlEnd).trim()
+                        val url = rawUrl.substringBefore(' ').substringBefore('\t')
+                            .removeSurrounding("<", ">")
                         out += MdInline.Link(parseInlines(label), url)
                         i = urlEnd + 1
                     } else {
@@ -206,9 +231,10 @@ object Markdown {
                     }
                 }
 
-                rest.startsWith("*") || rest.startsWith("_") -> {
+                rest.startsWith("*") ||
+                    (rest.startsWith("_") && !isIntrawordUnderscore(text, i)) -> {
                     val marker = text[i]
-                    val end = text.indexOf(marker, i + 1)
+                    val end = findClosingMarker(text, marker.toString(), i + 1)
                     if (end > i + 1) {
                         flush()
                         out += MdInline.Italic(parseInlines(text.substring(i + 1, end)))
@@ -227,5 +253,22 @@ object Markdown {
         }
         flush()
         return out
+    }
+
+    /** Underscore flanked by word characters (snake_case) is literal, not emphasis. */
+    private fun isIntrawordUnderscore(text: String, index: Int): Boolean {
+        val before = text.getOrNull(index - 1)
+        val after = text.getOrNull(index + 1)
+        return before != null && (before.isLetterOrDigit() || before == '_') &&
+            after != null && (after.isLetterOrDigit() || after == '_')
+    }
+
+    /** Closing marker search that skips intraword underscores. */
+    private fun findClosingMarker(text: String, marker: String, from: Int): Int {
+        var idx = text.indexOf(marker, from)
+        while (idx >= 0 && marker.startsWith("_") && isIntrawordUnderscore(text, idx)) {
+            idx = text.indexOf(marker, idx + 1)
+        }
+        return idx
     }
 }

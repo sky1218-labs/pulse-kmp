@@ -359,7 +359,9 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
     val haptics = rememberPulseHaptics()
     val context = androidx.compose.ui.platform.LocalContext.current
     var canInstall by remember { mutableStateOf(vm.canInstallUpdates()) }
-    var installLaunchedFor by remember { mutableStateOf<String?>(null) }
+    // Saveable: activity recreation must not relaunch the installer for a
+    // version whose install intent already fired.
+    var installLaunchedFor by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Returning from the unknown-sources settings screen re-checks here;
     // keying only on state would never re-run after the grant.
@@ -378,10 +380,7 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
     if (st is UpdateState.Idle) return
 
     AlertDialog(
-        onDismissRequest = {
-            haptics.tap()
-            if (st is UpdateState.Downloading) vm.cancelUpdateDownload() else vm.resetUpdateState()
-        },
+        onDismissRequest = { haptics.tap(); if (st is UpdateState.Downloading) vm.cancelUpdateDownload() else vm.resetUpdateState() },
         title = {
             Text(
                 vm.t(

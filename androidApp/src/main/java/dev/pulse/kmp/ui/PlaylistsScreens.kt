@@ -386,7 +386,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
         vm.snapshot
             .map { it.currentId to it.playing }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = "" to false)
+    }.collectAsStateWithLifecycle(initialValue = vm.snapshot.value.let { it.currentId to it.playing })
     val playlist = data.playlists.find { it.id == playlistId }
     if (playlist == null) {
         LaunchedBack(goBack)
@@ -423,6 +423,17 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
         }
         androidx.compose.runtime.LaunchedEffect(playlist.trackIds, data.tracks) {
             if (!reorderState.isAnyItemDragging) localTracks = tracks
+        }
+        // Leaving mid-drag (back/dispose) must not lose the local order:
+        // commit on dispose if it differs from the persisted order.
+        val localIdsState = androidx.compose.runtime.rememberUpdatedState(localTracks.map { it.id })
+        val persistedIdsState = androidx.compose.runtime.rememberUpdatedState(playlist.trackIds)
+        androidx.compose.runtime.DisposableEffect(playlist.id) {
+            onDispose {
+                if (localIdsState.value != persistedIdsState.value) {
+                    vm.setPlaylistTrackIds(playlist.id, localIdsState.value)
+                }
+            }
         }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
@@ -476,7 +487,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
             }
         }
         menuTrack?.let { tr ->
-            TrackMenuHost(vm = vm, track = tr, playlistId = playlist.id, onDismiss = { menuTrack = null })
+            androidx.compose.runtime.key(tr.id) { TrackMenuHost(vm = vm, track = tr, playlistId = playlist.id, onDismiss = { menuTrack = null }) }
         }
     }
 
@@ -515,7 +526,7 @@ fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit
         vm.snapshot
             .map { it.currentId to it.playing }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = "" to false)
+    }.collectAsStateWithLifecycle(initialValue = vm.snapshot.value.let { it.currentId to it.playing })
     val tracks = remember(data.tracks) { dev.pulse.kmp.data.Favorites.favoriteTracks(data.tracks) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
 
@@ -566,7 +577,7 @@ fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit
             }
         }
         menuTrack?.let { tr ->
-            TrackMenuHost(vm = vm, track = tr, playlistId = null, onDismiss = { menuTrack = null })
+            androidx.compose.runtime.key(tr.id) { TrackMenuHost(vm = vm, track = tr, playlistId = null, onDismiss = { menuTrack = null }) }
         }
     }
 }

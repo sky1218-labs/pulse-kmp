@@ -216,9 +216,13 @@ object PlaybackStore {
         sleepHoldUntilMs = 0L
     }
 
-    /** Explicit seek from any controller; the UI clears its resume guard on this. */
+    /**
+     * Explicit seek from any controller, with its target: the UI arms its
+     * resume guard to the target and persists the target directly instead
+     * of force-saving a not-yet-landed snapshot.
+     */
     @Volatile
-    var onExplicitSeek: (() -> Unit)? = null
+    var onExplicitSeek: ((trackId: String, targetMs: Long) -> Unit)? = null
 
     /** After a playback error the player sits IDLE and play() alone does nothing. */
     private fun prepareIfIdle(p: ExoPlayer) {
@@ -255,11 +259,19 @@ object PlaybackStore {
             val curId = p.currentMediaItem?.mediaId
             val curIdx = queue.indexOfFirst { it.id == curId }
             if (curIdx < 0) return@withPlayer
-            val raw = curIdx + delta
-            val nextIdx = when {
-                raw in queue.indices -> raw
-                repeatModePref == "off" -> return@withPlayer
-                else -> Math.floorMod(raw, queue.size)
+            val nextIdx = if (shufflePref && delta > 0) {
+                // Collapsed player lost Media3's shuffle order; pick a random
+                // other track instead of the linear neighbour.
+                var pick = curIdx
+                while (pick == curIdx) pick = kotlin.random.Random.nextInt(queue.size)
+                pick
+            } else {
+                val raw = curIdx + delta
+                when {
+                    raw in queue.indices -> raw
+                    repeatModePref == "off" -> return@withPlayer
+                    else -> Math.floorMod(raw, queue.size)
+                }
             }
             applyQueueInternal(p, queue, nextIdx, 0L, autoplay = true, preserve = false)
             return@withPlayer
@@ -283,13 +295,17 @@ object PlaybackStore {
     }
 
     fun seekTo(positionMs: Long) {
-        onExplicitSeek?.invoke()
-        withPlayer { it.seekTo(positionMs.coerceAtLeast(0L)) }
+        val target = positionMs.coerceAtLeast(0L)
+        val trackId = snapshot().currentId
+        if (trackId.isNotBlank()) onExplicitSeek?.invoke(trackId, target)
+        withPlayer { it.seekTo(target) }
     }
 
     fun seekBy(deltaMs: Long) {
-        onExplicitSeek?.invoke()
-        withPlayer { it.seekTo((it.currentPosition + deltaMs).coerceAtLeast(0L)) }
+        val snap = snapshot()
+        val target = (snap.positionMs + deltaMs).coerceAtLeast(0L)
+        if (snap.currentId.isNotBlank()) onExplicitSeek?.invoke(snap.currentId, target)
+        withPlayer { it.seekTo(target) }
     }
 
     fun setVolume(volume: Float) {
@@ -351,6 +367,9 @@ object PlaybackStore {
         fullQueue = emptyList()
         pendingQueue = null
         collapsed = false
+        // End-of-track sleep must not leak into the next service/queue.
+        stopAtTrackEnd = false
+        onSleepStateCleared?.invoke()
     }
 
     /**
@@ -361,6 +380,14 @@ object PlaybackStore {
         setAppContext(context)
         try {
             val settings = dev.pulse.kmp.data.LibraryRepository(context.filesDir).load().settings
+            // A bound player with items is live UI state: persisted defaults
+            // must not overwrite its volume/speed/repeat/shuffle. Only the
+            // seek increments (not user-visible live state) still update.
+            val live = player
+            if (live != null && live.mediaItemCount > 0) {
+                updateSkipPrefs(settings.skipForwardSeconds, settings.skipBackwardSeconds)
+                return
+            }
             repeatModePref = settings.repeatMode
             shufflePref = settings.shuffleEnabled
             updateSkipPrefs(settings.skipForwardSeconds, settings.skipBackwardSeconds)
@@ -373,6 +400,18 @@ object PlaybackStore {
             }
         } catch (t: Throwable) {
             Log.e(TAG, "apply persisted settings failed", t)
+        }
+    }
+
+    /**
+     * Playback resumption hands Media3 a full queue: any single-item
+     * collapse is over, and repeat/shuffle prefs reapply to the player.
+     */
+    fun prepareForResumption() {
+        collapsed = false
+        withPlayer { p ->
+            if (!stopAtTrackEnd) p.repeatMode = repeatModeConstant()
+            p.shuffleModeEnabled = shufflePref
         }
     }
 

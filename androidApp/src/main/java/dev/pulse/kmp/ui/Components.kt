@@ -181,24 +181,34 @@ suspend fun artworkBitmap(context: android.content.Context, uri: String, targetP
     val existing = artworkInFlight.putIfAbsent(key, mine)
     if (existing != null) return existing.await()
     try {
-        val bitmap = withContext(Dispatchers.IO) {
-            try {
-                val retriever = MediaMetadataRetriever()
+        // NonCancellable: if the owner composable leaves mid-load, waiters
+        // sharing this deferred must still get the result instead of a
+        // poisoned null. Extraction is short and bounded.
+        val result = withContext(kotlinx.coroutines.NonCancellable) {
+            withContext(Dispatchers.IO) {
                 try {
-                    if (uri.startsWith("content://")) {
-                        retriever.setDataSource(context, android.net.Uri.parse(uri))
-                    } else {
-                        retriever.setDataSource(uri)
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        if (uri.startsWith("content://")) {
+                            retriever.setDataSource(context, android.net.Uri.parse(uri))
+                        } else {
+                            retriever.setDataSource(uri)
+                        }
+                        // null picture = genuinely no artwork (cacheable);
+                        // an exception = transient failure (not cacheable).
+                        Result.success(retriever.embeddedPicture?.let { bytes -> decodeArtwork(bytes, bucket) })
+                    } finally {
+                        retriever.release()
                     }
-                    retriever.embeddedPicture?.let { bytes -> decodeArtwork(bytes, bucket) }
-                } finally {
-                    retriever.release()
+                } catch (t: Throwable) {
+                    Result.failure(t)
                 }
-            } catch (t: Throwable) {
-                null
             }
         }
-        artworkCache.putBounded(key, bitmap)
+        val bitmap = result.getOrNull()
+        // Only cache definitive answers; a transient read failure must not
+        // become a permanent negative entry.
+        if (result.isSuccess) artworkCache.putBounded(key, bitmap)
         mine.complete(bitmap)
         return bitmap
     } catch (t: Throwable) {
@@ -214,9 +224,11 @@ suspend fun artworkBitmap(context: android.content.Context, uri: String, targetP
 suspend fun artworkAmbientColor(context: android.content.Context, uri: String): Color? {
     ambientCache[uri]?.let { return it }
     if (uri in ambientMisses) return null
+    // No bitmap (missing or transient failure): do not record a miss, a
+    // later call may succeed once the file is readable again.
+    val bitmap = artworkBitmap(context, uri) ?: return null
     val color = withContext(Dispatchers.IO) {
         try {
-            val bitmap = artworkBitmap(context, uri) ?: return@withContext null
             val small = Bitmap.createScaledBitmap(bitmap, 16, 16, true)
             var rSum = 0L
             var gSum = 0L
@@ -234,6 +246,7 @@ suspend fun artworkAmbientColor(context: android.content.Context, uri: String): 
             )
             Color(darkened.r, darkened.g, darkened.b)
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             null
         }
     }
@@ -540,6 +553,7 @@ fun PulseSlider(
     onValueChangeFinished: (() -> Unit)? = null,
     onValueChangeCancelled: (() -> Unit)? = null,
     enabled: Boolean = true,
+    contentDescription: String? = null,
 ) {
     PulseThinSlider(
         value = value,
@@ -549,6 +563,7 @@ fun PulseSlider(
         onValueChangeCancelled = onValueChangeCancelled,
         modifier = modifier,
         enabled = enabled,
+        contentDescription = contentDescription,
     )
 }
 
@@ -659,6 +674,7 @@ private fun PulseThinSlider(
                             val slop = viewConfiguration.touchSlop
                             var started = false
                             var completed = false
+                            var cancelled = false
                             try {
                                 // Decide direction before consuming: a mostly
                                 // vertical move belongs to the scrolling parent,
@@ -667,6 +683,11 @@ private fun PulseThinSlider(
                                 while (!started) {
                                     val event = awaitPointerEvent()
                                     change = event.changes.firstOrNull() ?: return@awaitEachGesture
+                                    if (change.isCanceled) {
+                                        // System cancelled the gesture: no tap
+                                        // report, no finished callback.
+                                        return@awaitEachGesture
+                                    }
                                     if (!change.pressed) {
                                         // Plain tap: jump to the tapped value.
                                         down.consume()
@@ -694,6 +715,10 @@ private fun PulseThinSlider(
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         val c = event.changes.firstOrNull() ?: break
+                                        if (c.isCanceled) {
+                                            cancelled = true
+                                            break
+                                        }
                                         if (c.pressed) {
                                             c.consume()
                                             report(c.position.x)
@@ -702,9 +727,11 @@ private fun PulseThinSlider(
                                         }
                                     }
                                 }
-                                completed = true
-                                hapticsState.value.sliderRelease()
-                                onFinishedState.value?.invoke()
+                                if (!cancelled) {
+                                    completed = true
+                                    hapticsState.value.sliderRelease()
+                                    onFinishedState.value?.invoke()
+                                }
                             } finally {
                                 dragging = false
                                 // Cancelled mid-drag: roll the caller's draft back.
@@ -884,6 +911,10 @@ fun PulseSortDialog(
                             .heightIn(min = PulseTokens.MinTouchTarget)
                             .clip(RoundedCornerShape(PulseTokens.Radius2))
                             .background(if (selected) palette.interactive else Color.Transparent)
+                            .semantics {
+                                role = Role.RadioButton
+                                this.selected = selected
+                            }
                             .pulseClickable { onSelect(key) }
                             .padding(horizontal = PulseTokens.Space3),
                         verticalAlignment = Alignment.CenterVertically,
@@ -924,6 +955,10 @@ fun PulseSortDialog(
                                     if (selected) palette.text else palette.border,
                                     RoundedCornerShape(PulseTokens.Radius2),
                                 )
+                                .semantics {
+                                    role = Role.RadioButton
+                                    this.selected = selected
+                                }
                                 .pulseClickable { onDirection(asc) },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -996,10 +1031,7 @@ fun TrackMenuHost(
     val liveTrack = data.tracks.find { it.id == track.id } ?: track
 
     AlertDialog(
-        onDismissRequest = {
-            haptics.tap()
-            if (page != 0) page = 0 else onDismiss()
-        },
+        onDismissRequest = { haptics.tap(); if (page != 0) page = 0 else onDismiss() },
         containerColor = palette.elevated,
         shape = RoundedCornerShape(PulseTokens.RadiusDialog),
         title = {

@@ -19,7 +19,7 @@ from `PulseTokens.kt`; colors from COLOR_PALETTE.
   (the in-app updater renders it) and non-trivial changes add a
   `docs/DECISIONS.md` entry in the same change.
 - **Verification before release:** full tests + lint + CI green
-  (including the emulator `launch-test` gates) + release green +
+  (including the emulator `launch-core`/`launch-ui` gates) + release green +
   APK unpack checks (package, versionCode, permissions, service
   declaration, signing cert unchanged). Emulator passes never
   substitute for real-device confirmation — list device-pending
@@ -77,3 +77,75 @@ from `PulseTokens.kt`; colors from COLOR_PALETTE.
   locked set and the upgrade policy.
 - All visual values come from `PulseTokens.kt`. No raw hex or arbitrary
   spacing in components.
+
+## Agent quick start
+
+- Repo map: `shared/` = common logic (models, sorting, search,
+  scan merge, resume/sleep/version logic, Markdown, i18n strings);
+  `androidApp/` = Compose UI (`ui/`), Media3 playback
+  (`playback/`), MediaStore scan + persistence (`data/`).
+  Entry points: `MainActivity.kt`, `ui/PulseApp.kt`,
+  `ui/AppViewModel.kt`, `playback/PlaybackStore.kt`.
+- Work on `main` only. No branches, no force-push, no squash.
+  Commit messages: imperative summary of the change.
+- Environment: JDK 17 exactly (not 25), Android SDK platform
+  37.1 / build-tools 36.0.0. A machine without Java/Android SDK
+  cannot compile this project — edit carefully, verify via CI.
+- Verification matrix: shared logic → `:shared:jvmTest`;
+  Android code → `:androidApp:testDebugUnitTest
+  :androidApp:lintDebug`; UI/playback/proguard/manifest/workflow
+  changes also need the emulator launch gates. Push to `main`
+  runs tiered CI; force the full gates with workflow_dispatch
+  `full_gates=true` (Actions tab or `gh workflow run CI`).
+  CI red: read the failing job log, fix the cause, push again —
+  never weaken a guard test to go green.
+- i18n: every string key exists in all three locales
+  (zh-TW/en/zh-CN) with identical format specifiers; `%%` is a
+  literal percent. `StringsTest` enforces parity.
+- Data compatibility: `library.json` fields are additive only
+  with defaults; SQLite positions are the authority (JSON
+  positions are legacy migration input only). DECISIONS entries
+  are letter-numbered; never renumber.
+- Adding a dependency: justify in DECISIONS with the APK size
+  delta (arm64 release APK, before vs after) in the same change.
+- Definition of done: code + tests + docs in one change, CI
+  green including launch gates for the touched tier, and an
+  explicit list of what still needs real-device confirmation.
+
+## Release checklist
+
+1. Bump `versionName`/`versionCode` in
+   `gradle/libs.versions.toml` (versionCode always increases).
+2. Add a `CHANGELOG.md` section headed exactly
+   `## X.Y.Z — title (YYYY-MM-DD)`; the release workflow
+   extracts it by that pattern and fails without it.
+3. Non-trivial changes add a `docs/DECISIONS.md` entry.
+4. Push `main`, wait for full CI green, then tag `vX.Y.Z`.
+   The release workflow asserts tag == versionName, runs tests
+   + lint, builds signed APK/AAB and publishes. Signing material
+   comes from CI secrets / environment only — never commit,
+   print, or paste it anywhere.
+5. After publishing, verify the release assets, and report the
+   APK size delta plus device-pending items.
+
+## External references (read the latest, do not vendor)
+
+These are reference links, not project rules. Before a task in
+the named area, open the link and read the current version —
+do not rely on a remembered copy, and there is no need to clone
+those repos into this one. Where they conflict with this file
+or `docs/`, Pulse's own docs win. In particular their assumed
+stack (Hilt, JUnit 5, MockK, Turbine) must NOT be introduced:
+Pulse is minimal-dependency, no DI framework, JUnit 4 +
+kotlin.test.
+
+- Google official Android skills —
+  https://github.com/android/skills
+  Consult for platform migrations and tooling upgrades
+  (AGP upgrades, XML→Compose, SDK behaviour changes).
+- android-engineering-skills —
+  https://github.com/lennonpetrick/android-engineering-skills
+  Consult its `android-testing` skill when writing or reviewing
+  tests (test layering, naming, Flow testing ideas), and
+  `android-patterns` for ViewModel/state review checklists.
+  Adapt the checklists; do not adopt the stack.

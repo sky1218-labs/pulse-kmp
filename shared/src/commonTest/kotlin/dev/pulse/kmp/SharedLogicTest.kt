@@ -6,6 +6,7 @@ import dev.pulse.kmp.data.MediaPaths
 import dev.pulse.kmp.data.Playlist
 import dev.pulse.kmp.data.PlaylistSort
 import dev.pulse.kmp.data.ScanMerge
+import dev.pulse.kmp.data.SleepRemaining
 import dev.pulse.kmp.data.SortTracks
 import dev.pulse.kmp.data.TimeSeek
 import dev.pulse.kmp.data.Track
@@ -198,5 +199,139 @@ class SharedLogicTest {
         assertEquals("3 首", Strings.t("zh-TW", "songsAdded", 3).replace("已加入 ", "").replace(" 首", " 首"))
         assertTrue(Strings.t("en", "songsAdded", 2).contains("2"))
         assertEquals("Pulse", Strings.t("en", "appName"))
+    }
+
+    @Test
+    fun versionCompareBuildMetadataPrereleaseAndOverflow() {
+        assertTrue(VersionCompare.compare("1.0.13+build", "1.0.12") > 0)
+        assertEquals(0, VersionCompare.compare("1.0.13+build.5", "1.0.13"))
+        assertTrue(VersionCompare.compare("1.0.0-beta", "1.0.0") < 0)
+        assertTrue(VersionCompare.compare("1.0.0-1", "1.0.0") < 0)
+        assertTrue(VersionCompare.compare("1.0.0-alpha", "1.0.0-alpha.1") < 0)
+        assertTrue(VersionCompare.compare("1.0.0-alpha.1", "1.0.0-alpha.beta") < 0)
+        assertEquals(0, VersionCompare.compare("V1.2.0", "1.2.0"))
+        assertTrue(
+            VersionCompare.compare("99999999999999999999.0.0", "2.0.0") > 0,
+        )
+        assertEquals(0, VersionCompare.compare("1.0", "1.0.0"))
+    }
+
+    @Test
+    fun timeSeekOverflowIsNullAndSleepCeils() {
+        assertEquals(null, TimeSeek.parse("9999999999999999:00:00"))
+        assertEquals(null, TimeSeek.parse("9999999999999999999"))
+        assertEquals(null, TimeSeek.parse("+5"))
+        assertEquals(Long.MAX_VALUE, TimeSeek.fromHms(Int.MAX_VALUE, 0, 0))
+        assertEquals("00:01", SleepRemaining.format(10_500L, 10_000L))
+        assertEquals("01:00", SleepRemaining.format(69_900L, 10_000L))
+        assertEquals(null, SleepRemaining.format(10_000L, 10_000L))
+    }
+
+    @Test
+    fun isUnderEmptyFolderMatchesNothing() {
+        assertFalse(MediaPaths.isUnder("/music/a.mp3", ""))
+        assertTrue(MediaPaths.isUnder("/music/a.mp3", "/"))
+    }
+
+    @Test
+    fun rescanPreservesMetadataAndContentUriWhenFoundBlank() {
+        val existing = listOf(
+            Track(
+                id = "keep", path = "/music/keep.mp3", title = "Keep", artist = "A",
+                album = "Al", durationMs = 1000L, fileSizeBytes = 10L, addedAt = 5L,
+                favorite = true, contentUri = "content://x/1",
+            ),
+        )
+        val found = listOf(
+            Track(id = "fresh", path = "/music/keep.mp3", title = "", addedAt = 99L),
+        )
+        val merged = ScanMerge.merge(existing, emptyList(), found, emptyList(), now = 50L)
+        val track = merged.tracks.single()
+        assertEquals("keep", track.id)
+        assertEquals("Keep", track.title)
+        assertEquals("A", track.artist)
+        assertEquals(1000L, track.durationMs)
+        assertEquals("content://x/1", track.contentUri)
+        assertTrue(track.favorite)
+    }
+
+    @Test
+    fun movedFileMatchesByContentUriNotDuplicate() {
+        val existing = listOf(
+            Track(
+                id = "keep", path = "/music/old.mp3", title = "Keep", addedAt = 5L,
+                favorite = true, contentUri = "content://x/1",
+            ),
+        )
+        val found = listOf(
+            Track(
+                id = "fresh", path = "/download/new.mp3", title = "Keep",
+                addedAt = 99L, contentUri = "content://x/1",
+            ),
+        )
+        val merged = ScanMerge.merge(
+            existing,
+            listOf(Playlist(id = "p", name = "mine", trackIds = listOf("keep"))),
+            found, emptyList(), now = 50L,
+        )
+        assertEquals(1, merged.tracks.size)
+        assertEquals("keep", merged.tracks[0].id)
+        assertEquals("/download/new.mp3", merged.tracks[0].path)
+        assertTrue(merged.tracks[0].favorite)
+        assertEquals(listOf("keep"), merged.playlists.first { it.name == "mine" }.trackIds)
+    }
+
+    @Test
+    fun duplicateExistingRowsFoldAndRemapPlaylistRefs() {
+        val existing = listOf(
+            Track(id = "a", path = "/music/x.mp3", title = "X"),
+            Track(id = "b", path = "/music/x.mp3", title = "X dup"),
+            Track(id = "a", path = "/music/y.mp3", title = "Y"),
+        )
+        val merged = ScanMerge.merge(
+            existing,
+            listOf(Playlist(id = "p", name = "mine", trackIds = listOf("b", "a"))),
+            emptyList(), emptyList(), now = 50L,
+        )
+        assertEquals(2, merged.tracks.size)
+        assertEquals(merged.tracks.map { it.id }.distinct().size, 2)
+        val mine = merged.playlists.first { it.name == "mine" }
+        assertEquals(listOf("a"), mine.trackIds)
+    }
+
+    @Test
+    fun folderPlaylistsMarkerTombstoneAndDeparted() {
+        val tracks = listOf(
+            Track(id = "a", path = "/music/a.mp3", title = "A"),
+            Track(id = "b", path = "/other/music/b.mp3", title = "B"),
+            Track(id = "c", path = "/podcasts/c.mp3", title = "C"),
+        )
+        val user = Playlist(id = "u", name = "music", trackIds = listOf("c"))
+        val merged = ScanMerge.merge(
+            tracks, listOf(user), tracks, emptyList(), now = 50L,
+        )
+        // User playlist untouched; two marked folder playlists (same leaf).
+        assertEquals(listOf("c"), merged.playlists.first { it.id == "u" }.trackIds)
+        assertEquals("", merged.playlists.first { it.id == "u" }.folderPath)
+        val marked = merged.playlists.filter { it.folderPath.isNotBlank() }
+        assertEquals(setOf("/music", "/other/music", "/podcasts"), marked.map { it.folderPath }.toSet())
+        // Deleted folder playlist is not recreated.
+        val afterDelete = ScanMerge.merge(
+            tracks, listOf(user), tracks, emptyList(), now = 60L,
+            deletedFolderPaths = listOf("/music"),
+        )
+        assertFalse(afterDelete.playlists.any { it.folderPath == "/music" })
+        // Departed track leaves its folder playlist.
+        val moved = listOf(
+            Track(id = "a", path = "/podcasts/a.mp3", title = "A"),
+            Track(id = "b", path = "/other/music/b.mp3", title = "B"),
+        )
+        val afterMove = ScanMerge.merge(
+            merged.tracks, merged.playlists, moved, emptyList(), now = 70L,
+        )
+        assertEquals(
+            emptyList(),
+            afterMove.playlists.first { it.folderPath == "/music" }.trackIds,
+        )
     }
 }

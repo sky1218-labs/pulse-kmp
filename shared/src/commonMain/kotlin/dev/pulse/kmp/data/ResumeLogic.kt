@@ -9,7 +9,12 @@ object ResumeLogic {
     fun mayPersist(playerBound: Boolean, currentId: String): Boolean =
         playerBound && currentId.isNotBlank()
 
-    /** After seek/restore the player briefly reports below-target positions; don't save until past target (+1s slack). */
+    /**
+     * After seek/restore the player briefly reports below-target positions;
+     * don't save until the report reaches the target. Blocks and satisfied
+     * are exact complements — no dead zone where neither holds and a stale
+     * guard lingers to block a later legitimate rewind.
+     */
     fun guardBlocksSave(
         guardTrackId: String?,
         guardPositionMs: Long,
@@ -19,19 +24,21 @@ object ResumeLogic {
     ): Boolean {
         if (guardTrackId == null || guardTrackId != snapshotTrackId) return false
         if (ended) return false
-        return snapshotPositionMs < guardPositionMs + 1_000L &&
-            snapshotPositionMs < guardPositionMs
+        return snapshotPositionMs < guardPositionMs
     }
 
     fun guardSatisfied(guardPositionMs: Long, snapshotPositionMs: Long): Boolean =
-        snapshotPositionMs >= guardPositionMs + 1_000L
+        snapshotPositionMs >= guardPositionMs
 
     /** Saved position used as-is; only within [NEAR_END_MS] of a known duration counts as finished. Unknown duration still resumes. */
     fun resolveResume(savedMs: Long?, durationMs: Long, resumeEnabled: Boolean): Long {
         if (!resumeEnabled) return 0L
         val saved = savedMs ?: return 0L
         if (saved <= 0L) return 0L
-        if (durationMs > 0L && saved >= durationMs - NEAR_END_MS) return 0L
+        if (durationMs > 0L && saved >= durationMs) return 0L
+        // Near-end counts as finished only when the track is longer than the
+        // window; a sub-second track must still resume mid-track.
+        if (durationMs > NEAR_END_MS && saved >= durationMs - NEAR_END_MS) return 0L
         return saved
     }
 
@@ -68,17 +75,53 @@ object ResumeLogic {
     }
 
     /** Playlist removal drops only the id; library removal drops track + references + saved position. */
-    fun removeFromPlaylist(data: LibraryData, playlistId: String, trackId: String): LibraryData =
+    fun removeFromPlaylist(
+        data: LibraryData,
+        playlistId: String,
+        trackId: String,
+        now: Long = 0L,
+    ): LibraryData =
         data.copy(
             playlists = data.playlists.map { p ->
-                if (p.id == playlistId) p.copy(trackIds = p.trackIds.filter { it != trackId }) else p
+                if (p.id == playlistId && trackId in p.trackIds) {
+                    p.copy(
+                        trackIds = p.trackIds.filter { it != trackId },
+                        updatedAt = if (now > 0L) now else p.updatedAt,
+                    )
+                } else {
+                    p
+                }
             },
         )
 
-    fun removeFromLibrary(data: LibraryData, trackId: String): LibraryData =
+    fun removeFromLibrary(data: LibraryData, trackId: String, now: Long = 0L): LibraryData =
         data.copy(
             tracks = data.tracks.filter { it.id != trackId },
-            playlists = data.playlists.map { p -> p.copy(trackIds = p.trackIds.filter { it != trackId }) },
+            playlists = data.playlists.map { p ->
+                if (trackId in p.trackIds) {
+                    p.copy(
+                        trackIds = p.trackIds.filter { it != trackId },
+                        updatedAt = if (now > 0L) now else p.updatedAt,
+                    )
+                } else {
+                    p
+                }
+            },
             positions = data.positions - trackId,
+            // Session must not keep pointing at a deleted track.
+            lastQueueIds = data.lastQueueIds.filter { it != trackId },
+            lastCurrentId = if (data.lastCurrentId == trackId) "" else data.lastCurrentId,
+            lastPositionMs = if (data.lastCurrentId == trackId) 0L else data.lastPositionMs,
         )
+
+    /**
+     * Session restore decision: a bound player already holding the restored
+     * current track (UI recreated while playback continued) must only sync
+     * state — rebuilding its queue would interrupt playback.
+     */
+    fun sessionRestoreNeedsQueue(
+        playerBound: Boolean,
+        snapshotCurrentId: String,
+        restoredIds: List<String>,
+    ): Boolean = !(playerBound && snapshotCurrentId.isNotBlank() && snapshotCurrentId in restoredIds)
 }

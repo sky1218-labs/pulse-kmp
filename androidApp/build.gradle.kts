@@ -78,7 +78,7 @@ android {
             // 1.0.0 shipped unminified to remove that variable. The
             // minified build is only published behind the CI emulator
             // launch test (signed release APK installed + started +
-            // logcat fatal check) — see ci/launch-test.sh.
+            // logcat fatal check) — see ci/launch-core.sh / ci/launch-ui.sh.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -147,7 +147,7 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)
-    implementation(libs.compose.ui.tooling.preview)
+    debugImplementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
 

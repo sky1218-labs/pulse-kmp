@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -104,7 +105,12 @@ class MainActivity : ComponentActivity() {
             // otherwise gets invisible status-bar icons.
             val settings by vm.settings.collectAsStateWithLifecycle()
             val dark = settings.darkMode ?: isSystemInDarkTheme()
+            // enableEdgeToEdge on every recomposition is wasteful and can
+            // flicker system bars; only re-apply when dark actually flips.
+            var lastDark by remember { mutableStateOf<Boolean?>(null) }
             SideEffect {
+                if (lastDark == dark) return@SideEffect
+                lastDark = dark
                 val style = if (dark) {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                 } else {

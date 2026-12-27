@@ -2,6 +2,8 @@ package dev.pulse.kmp.data
 
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
@@ -25,7 +27,13 @@ class LibraryRepository(private val dir: File) {
 
     fun save(data: LibraryData) {
         synchronized(LOCK) {
-            writeAtomicallyLocked(file, json.encodeToString(LibraryData.serializer(), data))
+            // SQLite is the sole position authority: JSON positions are a
+            // legacy import source only and are always written empty, so a
+            // deleted/rewound SQLite position can never resurrect from JSON.
+            writeAtomicallyLocked(
+                file,
+                json.encodeToString(LibraryData.serializer(), data.copy(positions = emptyMap())),
+            )
         }
     }
 
@@ -38,14 +46,26 @@ class LibraryRepository(private val dir: File) {
         synchronized(LOCK) {
             writeAtomicallyLocked(
                 playbackStateFile,
-                json.encodeToString(PlaybackStateData.serializer(), state),
+                json.encodeToString(
+                    PlaybackStateData.serializer(),
+                    state.copy(positions = emptyMap()),
+                ),
             )
+        }
+    }
+
+    /** Explicit user clear overrides the load-failure save block. */
+    fun unblockForExplicitClear() {
+        synchronized(LOCK) {
+            blockedPaths.remove(file.absolutePath)
+            blockedPaths.remove(playbackStateFile.absolutePath)
         }
     }
 
     /** Drop the persisted session so cleared data cannot resurrect on restart. */
     fun clearPlaybackState() {
         synchronized(LOCK) {
+            blockedPaths.remove(playbackStateFile.absolutePath)
             try {
                 playbackStateFile.delete()
             } catch (t: Throwable) {
@@ -59,14 +79,23 @@ class LibraryRepository(private val dir: File) {
      * the newest parseable `.corrupt-*.bak` before giving up (null).
      */
     private fun <T> loadLocked(target: File, serializer: KSerializer<T>): T? {
-        if (!target.exists()) return null
+        if (!target.exists()) {
+            blockedPaths.remove(target.absolutePath)
+            return null
+        }
         val text = try {
             target.readText()
         } catch (t: Throwable) {
+            // Read failure is not "missing": the good file may still be there.
+            // Block saves to it (process-wide) so an empty in-memory copy can
+            // never overwrite it; a later successful load unblocks.
+            blockedPaths += target.absolutePath
             return null
         }
         try {
-            return json.decodeFromString(serializer, text)
+            val decoded = json.decodeFromString(serializer, text)
+            blockedPaths.remove(target.absolutePath)
+            return decoded
         } catch (t: Throwable) {
             backupCorruptLocked(target, text)
         }
@@ -78,12 +107,16 @@ class LibraryRepository(private val dir: File) {
             try {
                 val backupText = backup.readText()
                 val restored = json.decodeFromString(serializer, backupText)
+                blockedPaths.remove(target.absolutePath)
                 writeAtomicallyLocked(target, backupText)
                 return restored
             } catch (t: Throwable) {
                 // Try the next-oldest backup.
             }
         }
+        // Unrecoverable corruption: keep the bytes for manual recovery
+        // instead of letting the next save replace them with an empty copy.
+        blockedPaths += target.absolutePath
         return null
     }
 
@@ -109,6 +142,7 @@ class LibraryRepository(private val dir: File) {
     }
 
     private fun writeAtomicallyLocked(target: File, text: String) {
+        if (target.absolutePath in blockedPaths) return
         var tmp: File? = null
         try {
             dir.mkdirs()
@@ -119,12 +153,21 @@ class LibraryRepository(private val dir: File) {
                 out.flush()
                 out.fd.sync()
             }
-            if (!tmpFile.renameTo(target)) {
-                // Some filesystems refuse rename-over; drop the old copy and retry once.
-                target.delete()
-                if (!tmpFile.renameTo(target)) {
-                    target.writeText(text)
-                }
+            // Atomic replace: readers never see a missing/truncated file,
+            // and a failed move leaves the previous good copy untouched.
+            try {
+                Files.move(
+                    tmpFile.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (t: Throwable) {
+                Files.move(
+                    tmpFile.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
             }
         } catch (t: Throwable) {
             // Persistence must never crash playback; the next save retries.
@@ -139,5 +182,8 @@ class LibraryRepository(private val dir: File) {
 
     private companion object {
         val LOCK = Any()
+
+        /** Paths whose last load failed; saves must not overwrite them. Guarded by [LOCK]. */
+        val blockedPaths = mutableSetOf<String>()
     }
 }

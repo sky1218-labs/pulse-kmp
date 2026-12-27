@@ -3,8 +3,11 @@ package dev.pulse.kmp.data
 /** Strict search: EVERY keyword must be a literal case-insensitive substring of title/artist/album/file name. Blank matches all. */
 object TrackSearch {
 
-    fun matches(track: Track, query: String): Boolean {
-        val keywords = keywords(query)
+    private val WHITESPACE = Regex("\\s+")
+
+    fun matches(track: Track, query: String): Boolean = matches(track, keywords(query))
+
+    private fun matches(track: Track, keywords: List<String>): Boolean {
         if (keywords.isEmpty()) return true
         val fields = listOf(
             track.title,
@@ -16,8 +19,12 @@ object TrackSearch {
         return keywords.all { kw -> fields.any { it.contains(kw) } }
     }
 
-    fun filter(tracks: List<Track>, query: String): List<Track> =
-        if (query.isBlank()) tracks else tracks.filter { matches(it, query) }
+    fun filter(tracks: List<Track>, query: String): List<Track> {
+        if (query.isBlank()) return tracks
+        // Keywords (and the split) are computed once per query, not per track.
+        val keywords = keywords(query)
+        return tracks.filter { matches(it, keywords) }
+    }
 
     fun matchesName(name: String, query: String): Boolean {
         val keywords = keywords(query)
@@ -27,5 +34,5 @@ object TrackSearch {
     }
 
     private fun keywords(query: String): List<String> =
-        query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        query.trim().lowercase().split(WHITESPACE).filter { it.isNotEmpty() }
 }

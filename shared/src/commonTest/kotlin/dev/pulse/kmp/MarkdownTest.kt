@@ -106,4 +106,35 @@ class MarkdownTest {
         assertEquals(emptyList(), Markdown.parse(""))
         assertEquals(emptyList(), Markdown.parse("\n\n  \n"))
     }
+
+    @Test
+    fun headingTrailingHashOnlyWhenSpaceSeparated() {
+        val sharp = Markdown.parse("## C#").single() as MdBlock.Heading
+        assertEquals("C#", textOf(sharp.inlines))
+        val closed = Markdown.parse("## Title ##").single() as MdBlock.Heading
+        assertEquals("Title", textOf(closed.inlines))
+    }
+
+    @Test
+    fun linkUrlBalancedParensAndTitle() {
+        val para = Markdown.parse(
+            "see [wiki](https://en.wikipedia.org/wiki/A_(b)) and " +
+                "[titled](https://example.com/x \"the title\") end",
+        ).single() as MdBlock.Paragraph
+        val links = para.inlines.filterIsInstance<MdInline.Link>()
+        assertEquals(2, links.size)
+        assertEquals("https://en.wikipedia.org/wiki/A_(b)", links[0].url)
+        assertEquals("https://example.com/x", links[1].url)
+        assertEquals("see wiki and titled end", textOf(para.inlines))
+    }
+
+    @Test
+    fun intrawordUnderscoreStaysLiteral() {
+        val para = Markdown.parse("the snake_case_name and _real italic_ here")
+            .single() as MdBlock.Paragraph
+        assertEquals("the snake_case_name and real italic here", textOf(para.inlines))
+        val italics = para.inlines.filterIsInstance<MdInline.Italic>()
+        assertEquals(1, italics.size)
+        assertEquals("real italic", textOf(italics[0].inlines))
+    }
 }

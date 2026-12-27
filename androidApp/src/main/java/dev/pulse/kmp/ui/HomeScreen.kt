@@ -70,7 +70,7 @@ fun HomeScreen(
         vm.snapshot
             .map { it.currentId to it.playing }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = "" to false)
+    }.collectAsStateWithLifecycle(initialValue = vm.snapshot.value.let { it.currentId to it.playing })
     val updateHint by vm.updateHint.collectAsStateWithLifecycle()
 
     var query by rememberSaveable { mutableStateOf("") }
@@ -312,7 +312,7 @@ fun HomeScreen(
     }
 
     menuTrack?.let { tr ->
-        TrackMenuHost(vm = vm, track = tr, playlistId = null, onDismiss = { menuTrack = null })
+        androidx.compose.runtime.key(tr.id) { TrackMenuHost(vm = vm, track = tr, playlistId = null, onDismiss = { menuTrack = null }) }
     }
 
     if (confirmClearLibrary) {

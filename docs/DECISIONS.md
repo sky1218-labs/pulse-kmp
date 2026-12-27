@@ -555,3 +555,9 @@ GitHub Releases API、不上傳任何資料、離線/失敗不跳錯誤。
 兩套值。更新對話框改單一 Dialog host 內切換內容，避免換窗閃爍。
 睡眠 hold 改 30 分鐘到期，不再無限期鎖死外部播放。寫入路徑
 （library/position/session）序列化，避免舊寫入蓋新值。
+
+## (al) 關閉 Android 雲端備份（1.0.13）
+
+`android:allowBackup="false"`：Pulse 是 local-first、no-cloud，
+歌庫/設定/播放位置不進 Android 雲端備份或裝置轉移。代價是換機
+或重裝不自動還原，這是預期取捨。

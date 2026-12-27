@@ -66,6 +66,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // SQLite is the position authority (docs/DECISIONS.md (m)); JSON keeps session state only.
     private val positionStore = PositionStore.getInstance(app)
 
+    /** Legacy JSON positions were migrated; JSON copies still need clearing once. */
+    private var legacyJsonPositionsPresent = false
+
     private val _data = MutableStateFlow(
         repo.load().let { loaded ->
             val state = repo.loadPlaybackState()
@@ -85,6 +88,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (imported > 0) {
                     android.util.Log.i("PulseAppViewModel", "migrated $imported positions JSON->SQLite")
                 }
+                legacyJsonPositionsPresent =
+                    loaded.positions.isNotEmpty() || (state?.positions?.isNotEmpty() == true)
                 positionStore.getAll()
             } catch (t: Throwable) {
                 android.util.Log.e("PulseAppViewModel", "position store init failed, using JSON copy", t)
@@ -151,8 +156,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Thread(r, "pulse-writes").apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
+    /** Bumped by explicit clears so already-queued writes cannot resurrect cleared data. */
+    @Volatile private var writeGeneration = 0
+
     private fun launchWrite(block: () -> Unit) {
+        val generation = writeGeneration
         viewModelScope.launch(writeDispatcher) {
+            if (generation != writeGeneration) return@launch
             try {
                 block()
             } catch (t: Throwable) {
@@ -160,6 +170,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** Pending explicit clear, completed synchronously in onCleared if needed. */
+    private var pendingClearData: LibraryData? = null
     private var lastPositionSaveAt = 0L
     private var lastAutoScanAt = 0L
 
@@ -311,9 +324,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _sleepDeadline.value = 0L
             _sleepEndOfTrack.value = false
         }
-        // Explicit seek (any controller) means the user chose the position;
-        // a stale resume guard must not block saving it.
-        PlaybackStore.onExplicitSeek = { clearResumeGuard() }
+        // Explicit seek (any controller): arm the guard to the chosen target
+        // and persist the target directly — a snapshot taken before the seek
+        // lands must never be force-saved over it.
+        PlaybackStore.onExplicitSeek = { trackId, targetMs ->
+            persistSeekTarget(trackId, targetMs)
+        }
+
+        if (legacyJsonPositionsPresent) {
+            // Migration done: erase JSON position copies so they can never
+            // resurrect a deleted/rewound SQLite position on a later launch.
+            legacyJsonPositionsPresent = false
+            launchWrite {
+                repo.save(_data.value)
+                val d = _data.value
+                repo.savePlaybackState(
+                    PlaybackStateData(
+                        lastQueueIds = d.lastQueueIds,
+                        lastCurrentId = d.lastCurrentId,
+                        lastPositionMs = d.lastPositionMs,
+                    ),
+                )
+            }
+        }
 
         // Bad persisted queue degrades to empty, never a crash.
         try {
@@ -326,17 +359,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Current track gone: never apply its position to the first track.
                 val startPositionMs = if (foundIdx >= 0) d.lastPositionMs else 0L
                 if (restored.isNotEmpty()) {
-                    _queue.value = restored
-                    _selectedTrack.value = restored.getOrNull(startIdx)
-                    if (foundIdx >= 0) armResumeGuard(d.lastCurrentId, startPositionMs)
-                    PlaybackStore.setQueue(
-                        restored.map { it.toQueueItem() },
-                        startIdx,
-                        startPositionMs,
-                        autoplay = d.settings.autoResume,
-                    )
-                    PlaybackStore.setVolume(_volume.value)
-                    PlaybackStore.setSpeed(_speed.value)
+                    val snap = PlaybackStore.snapshot()
+                    if (!ResumeLogic.sessionRestoreNeedsQueue(
+                            snap.playerBound, snap.currentId, restored.map { it.id },
+                        )
+                    ) {
+                        // UI recreated while playback continued: sync state
+                        // only, never rebuild the live queue.
+                        _queue.value = restored
+                        _selectedTrack.value =
+                            restored.firstOrNull { it.id == snap.currentId }
+                                ?: restored.getOrNull(startIdx)
+                        _snapshot.value = snap
+                    } else {
+                        _queue.value = restored
+                        _selectedTrack.value = restored.getOrNull(startIdx)
+                        if (foundIdx >= 0) armResumeGuard(d.lastCurrentId, startPositionMs)
+                        PlaybackStore.setQueue(
+                            restored.map { it.toQueueItem() },
+                            startIdx,
+                            startPositionMs,
+                            autoplay = d.settings.autoResume,
+                        )
+                        PlaybackStore.setVolume(_volume.value)
+                        PlaybackStore.setSpeed(_speed.value)
+                    }
                 }
             }
         } catch (t: Throwable) {
@@ -373,6 +420,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        // A pending explicit clear finishes first, synchronously.
+        pendingClearData?.let { cleared ->
+            pendingClearData = null
+            try {
+                positionStore.clearAll()
+                repo.clearPlaybackState()
+                repo.save(cleared)
+            } catch (t: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "pending clear flush failed", t)
+            }
+        }
         // Final progress + pending debounced library save, synchronously.
         saveJob?.cancel()
         saveGeneration++
@@ -613,7 +671,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Pause must survive process kill: save now. A real position
             // means the stale resume guard must not block this save.
             refreshSnapshot()
-            if (_snapshot.value.positionMs > 0L) clearResumeGuard()
+            // Only a position past the guard target proves the guard stale;
+            // below target the saved resume point must survive the pause.
+            if (guardTrackId == _snapshot.value.currentId &&
+                ResumeLogic.guardSatisfied(guardPositionMs, _snapshot.value.positionMs)
+            ) {
+                clearResumeGuard()
+            }
             persistPlaybackProgress(force = true)
         } else {
             PlaybackStore.playFromUser()
@@ -629,23 +693,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.previous()
     }
     fun seekTo(ms: Long) {
-        clearResumeGuard()
+        // onExplicitSeek arms the guard + persists the target.
         PlaybackStore.seekTo(ms)
-        scheduleSeekPersist()
     }
 
     fun seekBy(deltaMs: Long) {
-        clearResumeGuard()
         PlaybackStore.seekBy(deltaMs)
-        scheduleSeekPersist()
     }
 
-    private fun scheduleSeekPersist() {
-        // Seek target must be remembered even if process dies before next save.
-        viewModelScope.launch {
-            delay(350L)
-            refreshSnapshot()
-            persistPlaybackProgress(force = true)
+    /** Persist an explicit seek target now; guard armed to it until playback passes it. */
+    private fun persistSeekTarget(trackId: String, targetMs: Long) {
+        val duration = _data.value.tracks.firstOrNull { it.id == trackId }?.durationMs ?: 0L
+        val clear = targetMs <= 0L ||
+            ResumeLogic.shouldClearOnSave(targetMs, duration, ended = false)
+        if (clear) clearResumeGuard() else armResumeGuard(trackId, targetMs)
+        val saved = if (clear) 0L else targetMs
+        _data.value = _data.value.copy(
+            positions = if (clear) _data.value.positions - trackId
+            else _data.value.positions + (trackId to targetMs),
+            lastCurrentId = trackId,
+            lastPositionMs = saved,
+        )
+        val queueIds = _queue.value.map { it.id }
+        launchWrite {
+            try {
+                if (clear) positionStore.delete(trackId) else positionStore.upsert(trackId, targetMs)
+            } catch (t: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "seek target save failed", t)
+            }
+            repo.savePlaybackState(
+                PlaybackStateData(
+                    lastQueueIds = queueIds,
+                    lastCurrentId = trackId,
+                    lastPositionMs = saved,
+                ),
+            )
         }
     }
 
@@ -658,7 +740,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun commitVolume() {
         val v = _volume.value
         if (v == _data.value.settings.defaultVolume) return
-        updateData { d -> d.copy(settings = d.settings.copy(defaultVolume = v)) }
+        _data.value = _data.value.copy(settings = _data.value.settings.copy(defaultVolume = v))
+        flushLibrarySaveNow()
     }
 
     /** Live speed only; [commitSpeed] persists on slider release / chip tap. */
@@ -670,7 +753,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun commitSpeed() {
         val s = _speed.value
         if (s == _data.value.settings.defaultPlaybackSpeed) return
-        updateData { d -> d.copy(settings = d.settings.copy(defaultPlaybackSpeed = s)) }
+        _data.value = _data.value.copy(
+            settings = _data.value.settings.copy(defaultPlaybackSpeed = s),
+        )
+        flushLibrarySaveNow()
+    }
+
+    /** Write library.json now (serialized), skipping the 800ms debounce loss window. */
+    private fun flushLibrarySaveNow() {
+        saveJob?.cancel()
+        saveGeneration++
+        val snapshotData = _data.value
+        launchWrite { repo.save(snapshotData) }
     }
 
     fun cycleRepeat() {
@@ -762,7 +856,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun createPlaylist(name: String) {
         val now = System.currentTimeMillis()
         val playlist = Playlist(
-            id = "p_$now",
+            id = "p_${now}_" + java.util.UUID.randomUUID().toString().take(8),
             name = name.ifBlank { "Playlist" },
             createdAt = now,
             updatedAt = now,
@@ -779,7 +873,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deletePlaylist(id: String) {
-        updateData { d -> d.copy(playlists = d.playlists.filter { it.id != id }) }
+        updateData { d ->
+            val deleted = d.playlists.firstOrNull { it.id == id }
+            d.copy(
+                playlists = d.playlists.filter { it.id != id },
+                // Auto folder playlists stay deleted across rescans.
+                deletedFolderPaths = if (deleted != null && deleted.folderPath.isNotBlank() &&
+                    deleted.folderPath !in d.deletedFolderPaths
+                ) {
+                    d.deletedFolderPaths + deleted.folderPath
+                } else {
+                    d.deletedFolderPaths
+                },
+            )
+        }
     }
 
     fun addToPlaylist(playlistId: String, track: Track) {
@@ -802,14 +909,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Remove one track from one playlist only (file + library stay). */
     fun removeFromPlaylist(playlistId: String, trackId: String) {
-        updateData { d -> ResumeLogic.removeFromPlaylist(d, playlistId, trackId) }
+        updateData { d -> ResumeLogic.removeFromPlaylist(d, playlistId, trackId, System.currentTimeMillis()) }
     }
 
     fun removeTrackFromLibrary(trackId: String) {
         launchWrite {
             try { positionStore.delete(trackId) } catch (t: Throwable) { /* best effort */ }
         }
-        updateData { d -> ResumeLogic.removeFromLibrary(d, trackId) }
+        updateData { d -> ResumeLogic.removeFromLibrary(d, trackId, System.currentTimeMillis()) }
         if (_queue.value.any { it.id == trackId }) {
             val next = _queue.value.filter { it.id != trackId }
             _queue.value = next
@@ -841,21 +948,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastSnapshotTrackId = ""
         _queue.value = emptyList()
         _selectedTrack.value = null
-        updateData { d ->
-            d.copy(
-                tracks = emptyList(),
-                playlists = emptyList(),
-                positions = emptyMap(),
-                lastQueueIds = emptyList(),
-                lastCurrentId = "",
-                lastPositionMs = 0L,
-            )
-        }
-        // SQLite positions + persisted session are authorities too; clear both
-        // on the serialized write queue so earlier writes cannot resurrect them.
-        launchWrite {
+        saveJob?.cancel()
+        saveGeneration++
+        writeGeneration++
+        val cleared = _data.value.copy(
+            tracks = emptyList(),
+            playlists = emptyList(),
+            positions = emptyMap(),
+            lastQueueIds = emptyList(),
+            lastCurrentId = "",
+            lastPositionMs = 0L,
+            deletedFolderPaths = emptyList(),
+        )
+        _data.value = cleared
+        persistClearSynchronously(cleared)
+    }
+
+    /**
+     * Explicit clear writes synchronously (not viewModelScope): an immediate
+     * exit must not resurrect cleared data. Queued older writes are voided
+     * by the writeGeneration bump; onCleared re-runs this if interrupted.
+     */
+    private fun persistClearSynchronously(cleared: LibraryData) {
+        pendingClearData = cleared
+        try {
+            repo.unblockForExplicitClear()
             positionStore.clearAll()
             repo.clearPlaybackState()
+            repo.save(cleared)
+            pendingClearData = null
+        } catch (t: Throwable) {
+            android.util.Log.e("PulseAppViewModel", "synchronous clear failed", t)
         }
     }
 
@@ -868,13 +991,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _selectedTrack.value = null
         saveJob?.cancel()
         saveGeneration++
+        writeGeneration++
         _data.value = LibraryData()
         applySettingsToPlayer(_data.value.settings)
-        launchWrite {
-            positionStore.clearAll()
-            repo.clearPlaybackState()
-            repo.save(LibraryData())
-        }
+        persistClearSynchronously(LibraryData())
     }
 
     fun resetSettings() {
@@ -919,7 +1039,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _data.value.playlists === base.playlists
                 ) {
                     withContext(Dispatchers.Default) {
-                        ScanMerge.merge(base.tracks, base.playlists, found, emptyList(), now)
+                        ScanMerge.merge(base.tracks, base.playlists, found, emptyList(), now, base.deletedFolderPaths)
                     }
                 } else {
                     mergeScanResult(base, found, now)
@@ -939,6 +1059,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         tracks = finalMerged.tracks,
                         playlists = finalMerged.playlists,
                         positions = d.positions.filterKeys { it in live },
+                        deletedFolderPaths = finalMerged.deletedFolderPaths,
                     )
                 }
                 val byId = finalMerged.tracks.associateBy { it.id }
@@ -982,7 +1103,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             found.filterNot { MediaPaths.canonicalize(it.path) in removedPaths }
         }
-        return ScanMerge.merge(current.tracks, current.playlists, usable, emptyList(), now)
+        return ScanMerge.merge(current.tracks, current.playlists, usable, emptyList(), now, current.deletedFolderPaths)
     }
 
     /** Manual rescan (Library status screen). Bypasses the throttle. */
@@ -1001,13 +1122,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val ids = present.map { it.id }.toSet()
+            val cleanupNow = System.currentTimeMillis()
             updateData { d ->
                 d.copy(
                     tracks = d.tracks.filterNot { it.id in ids },
                     playlists = d.playlists.map { p ->
-                        p.copy(trackIds = p.trackIds.filterNot { it in ids })
+                        if (p.trackIds.any { it in ids }) {
+                            p.copy(
+                                trackIds = p.trackIds.filterNot { it in ids },
+                                updatedAt = cleanupNow,
+                            )
+                        } else {
+                            p
+                        }
                     },
                     positions = d.positions.filterKeys { it !in ids },
+                    lastQueueIds = d.lastQueueIds.filterNot { it in ids },
+                    lastCurrentId = if (d.lastCurrentId in ids) "" else d.lastCurrentId,
+                    lastPositionMs = if (d.lastCurrentId in ids) 0L else d.lastPositionMs,
                 )
             }
             launchWrite { ids.forEach { positionStore.delete(it) } }

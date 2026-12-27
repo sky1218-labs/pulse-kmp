@@ -6,9 +6,9 @@ on:
     # Docs/devcontainer/cache-cleanup-only commits do not need a
     # 9-minute emulator run; the release workflow still runs
     # tests+build on every tag.
-    paths-ignore: ["**.md", ".devcontainer/**", ".github/workflows/cache-cleanup.yml"]
+    paths-ignore: ["**.md", "docs/**", ".devcontainer/**", ".github/workflows/cache-cleanup.yml"]
   pull_request:
-    paths-ignore: ["**.md", ".devcontainer/**", ".github/workflows/cache-cleanup.yml"]
+    paths-ignore: ["**.md", "docs/**", ".devcontainer/**", ".github/workflows/cache-cleanup.yml"]
   # Daily full-gate run catches drift the per-push tiers skip.
   schedule:
     - cron: "0 18 * * *"
@@ -37,6 +37,7 @@ jobs:
   # full-gate-green main commit (see docs/MAINTENANCE.md).
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       core: ${{ steps.decide.outputs.core }}
       ui: ${{ steps.decide.outputs.ui }}
@@ -78,7 +79,7 @@ jobs:
           CORE=false; UI=false
           if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/(playback|data)/|shared/|ci/launch-core\.sh|ci/launch-common\.sh)'; then CORE=true; fi
           if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/(ui|playback)/|androidApp/src/main/res/|ci/launch-ui\.sh|ci/launch-common\.sh)'; then UI=true; fi
-          if echo "$FILES" | grep -qE '^(\.github/workflows/ci\.yml|gradle/|androidApp/build\.gradle|shared/build\.gradle|build\.gradle|settings\.gradle|androidApp/src/main/AndroidManifest\.xml|androidApp/src/main/java/dev/pulse/kmp/MainActivity\.kt)'; then CORE=true; UI=true; fi
+          if echo "$FILES" | grep -qE '^(\.github/workflows/(ci|release)\.yml|gradle/|gradle\.properties|androidApp/build\.gradle|shared/build\.gradle|build\.gradle|settings\.gradle|androidApp/proguard-rules\.pro|ci/avd-settle\.sh|androidApp/src/main/AndroidManifest\.xml|androidApp/src/main/java/dev/pulse/kmp/MainActivity\.kt|shared/src/commonMain/kotlin/dev/pulse/kmp/ui/)'; then CORE=true; UI=true; fi
           echo "core=$CORE" >> "$GITHUB_OUTPUT"
           echo "ui=$UI" >> "$GITHUB_OUTPUT"
           echo "gate tiers: core=$CORE ui=$UI"
@@ -90,6 +91,7 @@ jobs:
   # a commit adds one gradle-home entry, not one per job.
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -186,6 +188,7 @@ jobs:
   # tests + lint already compile the debug variant).
   release-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

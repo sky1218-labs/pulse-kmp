@@ -14,7 +14,7 @@ Maven Central).
 | Component | Version | Notes |
 |---|---|---|
 | Kotlin / KMP plugin | 2.4.21 | Latest stable; also the Kotlin version Haze 2.1.0 was built with |
-| Android Gradle Plugin | 9.3.3 | AGP 9.5.3 exists but exceeds the JetBrains KMP compatibility table (Gradle ≤ 9.7.0 / AGP ≤ 9.3.1), so 9.3.3 is the newest *verified-compatible* stable for KMP |
+| Android Gradle Plugin | 9.3.3 | Note: the locked Gradle 9.7.1 / AGP 9.3.3 sit slightly beyond the JetBrains KMP compatibility table (Gradle ≤ 9.7.0 / AGP ≤ 9.3.1); they are kept because the full CI gate suite (tests, lint, signed release APK, emulator launch gates) verifies this exact combination on every push |
 | Gradle wrapper | 9.7.1 | Within the KMP compatibility table |
 | JDK | 17 (Temurin 17.0.21) | AGP 9 requires JDK 17+; 17 is the LTS line AGP is tested against. Do not run AGP on JDK 25 |
 | compileSdk | 37.1 (37 + minor 1) | Required by Compose 1.13 |
@@ -72,13 +72,13 @@ Maven Central).
 
 `isMinifyEnabled=true`, `isShrinkResources=true` since 1.0.1, with
 the full keep rules in `androidApp/proguard-rules.pro` and the CI
-`launch-test` job launching the signed (minified) release APK on an
+`launch-core`/`launch-ui` jobs launching the signed (minified) release APK on an
 emulator before any release. History: 1.0.0 shipped with minify OFF
 after a pre-release device launch crash (R8 with an empty
 `proguard-rules.pro`, release build never launched in CI); 1.0.1
 re-enabled minify only after the keep rules were complete and the
 emulator launch verification passed on the minified APK. Never
-change R8 settings without re-running launch-test. See
+change R8 settings without re-running the launch gates. See
 `docs/MAINTENANCE.md` (pitfalls).
 
 ## Upgrade policy

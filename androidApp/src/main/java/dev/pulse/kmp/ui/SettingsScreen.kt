@@ -314,8 +314,19 @@ private fun SettingSlider(
     // until the committed value flows back, or the thumb bounces for a frame.
     val draftState = remember(title) { mutableStateOf<Float?>(null) }
     var draft by draftState
-    androidx.compose.runtime.LaunchedEffect(value, draft) {
-        if (draft != null && draft == value) draft = null
+    var draftCommitted by remember(title) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(value, draft, draftCommitted) {
+        val pending = draft
+        if (pending != null) {
+            if (pending == value) {
+                draft = null; draftCommitted = false
+            } else if (draftCommitted) {
+                // Committed value should flow back almost immediately; if
+                // it never does, drop the draft instead of masking reality.
+                kotlinx.coroutines.delay(600L)
+                if (draftState.value == pending) draft = null
+            }
+        }
     }
     // Accessibility setProgress fires change+finished in one call, before
     // recomposition can refresh the finished lambda's captured draft.
@@ -328,17 +339,19 @@ private fun SettingSlider(
         }
         PulseSlider(
             value = shown,
-            onValueChange = { draft = quantize(it) },
+            onValueChange = { draftCommitted = false; draft = quantize(it) },
             onValueChangeFinished = {
                 val committed = draftState.value
                 if (committed != null && committed != valueState.value) {
+                    draftCommitted = true
                     onCommit(committed)
                 } else {
-                    draft = null
+                    draft = null; draftCommitted = false
                 }
             },
-            onValueChangeCancelled = { draft = null },
+            onValueChangeCancelled = { draft = null; draftCommitted = false },
             valueRange = range,
+            contentDescription = title,
         )
     }
 }
