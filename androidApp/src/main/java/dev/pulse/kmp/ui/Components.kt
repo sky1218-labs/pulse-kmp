@@ -100,7 +100,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.input.pointer.isCanceled
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
@@ -684,7 +685,7 @@ private fun PulseThinSlider(
                                 while (!started) {
                                     val event = awaitPointerEvent()
                                     change = event.changes.firstOrNull() ?: return@awaitEachGesture
-                                    if (change.isCanceled) {
+                                    if (change.changedToUpOrCanceled() && !change.changedToUp()) {
                                         // System cancelled the gesture: no tap
                                         // report, no finished callback.
                                         return@awaitEachGesture
@@ -716,7 +717,7 @@ private fun PulseThinSlider(
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         val c = event.changes.firstOrNull() ?: break
-                                        if (c.isCanceled) {
+                                        if (c.changedToUpOrCanceled() && !c.changedToUp()) {
                                             cancelled = true
                                             break
                                         }
