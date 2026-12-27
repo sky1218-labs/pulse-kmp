@@ -544,3 +544,14 @@ Pulse 走 GitHub Releases、不是 Play 分發，用不到 Play Core，
 既有 `pulse_update_check` 的 dismissed 欄位。隱私不變：只讀公開
 GitHub Releases API、不上傳任何資料、離線/失敗不跳錯誤。
 來源：https://blog.michaelsam94.com/android-in-app-updates-api/
+
+## (ak) 全面審查修復批（1.0.13）
+
+2026-12-28 三路唯讀審查（播放/資料、UI/流暢度、結構/文檔/CI）
+後的修復批。關鍵決策：自動掃描只新增/更新、永不刪除，刪除只走
+使用者明確觸發的 cleanupMissing——MediaStore 部分結果（SD 卡未
+掛載、重建中）不該造成最愛與清單永久遺失。播放頁音量/速度放手
+即持久化到 settings，與設定頁同一來源，不再有「預設」與「目前」
+兩套值。更新對話框改單一 Dialog host 內切換內容，避免換窗閃爍。
+睡眠 hold 改 30 分鐘到期，不再無限期鎖死外部播放。寫入路徑
+（library/position/session）序列化，避免舊寫入蓋新值。

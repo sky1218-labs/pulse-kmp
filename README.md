@@ -27,22 +27,22 @@ small number of things and tries to do them well.
 | ![Pulse library screen with automatically scanned tracks](docs/screenshots/home.png) | ![Pulse Now Playing screen with artwork placeholder, progress and playback controls](docs/screenshots/player.png) |
 | ![Pulse precise seek dialog with hour minute second wheels](docs/screenshots/seek.png) | ![Pulse sleep timer dialog with presets and custom time](docs/screenshots/sleep.png) |
 | ![Pulse settings screen with unified sliders, switches and single-row speed presets](docs/screenshots/settings.png) | ![Pulse library screen in light mode](docs/screenshots/home-light.png) |
-| ![Pulse media controls in the notification shade with favourite and seek buttons](docs/screenshots/notification-shade.png) | ![Pulse Favorites page listing hearted tracks](docs/screenshots/favorites.png) |
+| ![Pulse media controls in the notification shade with favorite and seek buttons](docs/screenshots/notification-shade.png) | ![Pulse Favorites page listing hearted tracks](docs/screenshots/favorites.png) |
 
 ## Features
 
-- Plays MP3 / FLAC / WAV / AAC / OGG / M4A from your device,
+- Plays MP3 / FLAC / WAV / AAC / OGG / Opus / M4A from your device,
   with embedded artwork everywhere
 - Per-track position memory, including 40–50 hour files
 - Long titles and artists scroll on the player and mini player;
   tap the title to see the full name at once
-- Playlists with drag-to-reorder and sort direction, favourites,
+- Playlists with drag-to-reorder and sort direction, favorites,
   strict keyword search
 - Sleep timer with live countdown and optional fade-out,
   playback speed 0.5×–2.0×, skip forward/back, precise
   hours:minutes:seconds seek
 - Notification and lock-screen controls (play/pause, previous/next,
-  favourite, seek) via a Media3 `MediaSessionService`
+  favorite, seek) via a Media3 `MediaSessionService`
 - Haptic feedback on every interaction, with a switch in Settings
 - In-app update check that renders the full changelog
 - English / 繁體中文 / 简体中文, light and dark themes
@@ -65,11 +65,19 @@ kept.
   Android): to find and play your music files
 - Notifications (`POST_NOTIFICATIONS`): for the media controls in
   the notification shade and on the lock screen
-- Foreground service: to keep playing while the app is in the
-  background
+- Foreground service (`FOREGROUND_SERVICE`,
+  `FOREGROUND_SERVICE_MEDIA_PLAYBACK`) and wake lock: to keep
+  playing while the app is in the background
+- Vibration (`VIBRATE`): haptic feedback on interactions
+- Exact alarms (`SCHEDULE_EXACT_ALARM`): sleep-timer backup alarm
+- Internet (`INTERNET`): only for the update check, which reads
+  the public GitHub release list; no account, no analytics, and
+  nothing about you or your library is sent
+- Install packages (`REQUEST_INSTALL_PACKAGES`): only used when
+  you tap install on a downloaded update APK
 
-All of them are requested automatically on first open. Nothing
-leaves the device.
+Audio and notification access are requested on first open; the
+rest are declared capabilities used only for the features above.
 
 ## Building
 
@@ -77,7 +85,8 @@ JDK 17 and the Android SDK (platform 37.1, build-tools 36.0.0):
 
 ```bash
 ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest
-./gradlew :androidApp:assembleRelease :androidApp:bundleRelease
+./gradlew :androidApp:assembleRelease
+./gradlew -Ppulse.noSplits=true :androidApp:bundleRelease
 ```
 
 Release signing comes from Gradle properties, never committed:

@@ -134,7 +134,7 @@ object PlaybackStore {
     // transport
 
     fun setQueue(items: List<QueueItemData>, startIndex: Int, startPositionMs: Long, autoplay: Boolean) {
-        if (autoplay) sleepHold = false
+        if (autoplay) clearSleepHold()
         fullQueue = items
         val p = player
         if (p == null) {
@@ -177,7 +177,7 @@ object PlaybackStore {
     }
 
     fun seekToIndex(index: Int, positionMs: Long, autoplay: Boolean) {
-        if (autoplay) sleepHold = false
+        if (autoplay) clearSleepHold()
         withPlayer { p ->
             if (index in 0 until p.mediaItemCount) {
                 p.seekTo(index, positionMs)
@@ -189,19 +189,54 @@ object PlaybackStore {
         }
     }
 
-    /** Sleep timer paused playback; external controllers must not restart it. */
+    /**
+     * Sleep timer paused playback; external controllers must not restart it
+     * right away (headset reconnects auto-play). The hold expires so an
+     * explicit play later is never locked out forever.
+     */
     @Volatile
     var sleepHold: Boolean = false
         private set
 
+    @Volatile
+    private var sleepHoldUntilMs: Long = 0L
+
+    private fun sleepHoldActive(): Boolean {
+        if (!sleepHold) return false
+        if (System.currentTimeMillis() > sleepHoldUntilMs) {
+            sleepHold = false
+            sleepHoldUntilMs = 0L
+            return false
+        }
+        return true
+    }
+
+    private fun clearSleepHold() {
+        sleepHold = false
+        sleepHoldUntilMs = 0L
+    }
+
+    /** Explicit seek from any controller; the UI clears its resume guard on this. */
+    @Volatile
+    var onExplicitSeek: (() -> Unit)? = null
+
+    /** After a playback error the player sits IDLE and play() alone does nothing. */
+    private fun prepareIfIdle(p: ExoPlayer) {
+        if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) p.prepare()
+    }
+
     fun play() = withPlayer { p ->
-        if (sleepHold) return@withPlayer
+        if (sleepHoldActive()) return@withPlayer
+        prepareIfIdle(p)
         p.play()
     }
 
     fun playFromUser() {
-        sleepHold = false
-        withPlayer { it.play() }
+        clearSleepHold()
+        withPlayer { p ->
+            prepareIfIdle(p)
+            p.play()
+        }
     }
 
     fun pause() = withPlayer { it.pause() }
@@ -211,24 +246,51 @@ object PlaybackStore {
     fun previous() = stepQueue(-1)
 
     private fun stepQueue(delta: Int) = withPlayer { p ->
-        sleepHold = false
+        clearSleepHold()
+        if (collapsed) {
+            // Player holds one item; neighbour lives in the logical queue.
+            // Never wrap-replay the same track as "next".
+            val queue = fullQueue
+            if (queue.size <= 1) return@withPlayer
+            val curId = p.currentMediaItem?.mediaId
+            val curIdx = queue.indexOfFirst { it.id == curId }
+            if (curIdx < 0) return@withPlayer
+            val raw = curIdx + delta
+            val nextIdx = when {
+                raw in queue.indices -> raw
+                repeatModePref == "off" -> return@withPlayer
+                else -> Math.floorMod(raw, queue.size)
+            }
+            applyQueueInternal(p, queue, nextIdx, 0L, autoplay = true, preserve = false)
+            return@withPlayer
+        }
         val count = p.mediaItemCount
         if (count <= 0) return@withPlayer
-        val next = when (repeatModePref) {
-            "off" -> {
-                val raw = p.currentMediaItemIndex + delta
-                if (raw !in 0 until count) return@withPlayer
-                raw
-            }
-            else -> Math.floorMod(p.currentMediaItemIndex + delta, count)
+        // Timeline window math honours shuffle order; repeat-one still steps
+        // to a neighbour for manual next/previous, repeat-off stops at ends.
+        val repeat = if (repeatModePref == "off") Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ALL
+        val next = if (delta > 0) {
+            p.currentTimeline.getNextWindowIndex(p.currentMediaItemIndex, repeat, shufflePref)
+        } else {
+            p.currentTimeline.getPreviousWindowIndex(p.currentMediaItemIndex, repeat, shufflePref)
         }
+        if (next == C.INDEX_UNSET || next !in 0 until count) return@withPlayer
         p.seekTo(next, 0L)
+        prepareIfIdle(p)
         p.playWhenReady = true
         p.play()
         enforceSpeedOn(p)
     }
-    fun seekTo(positionMs: Long) = withPlayer { it.seekTo(positionMs.coerceAtLeast(0L)) }
-    fun seekBy(deltaMs: Long) = withPlayer { it.seekTo((it.currentPosition + deltaMs).coerceAtLeast(0L)) }
+
+    fun seekTo(positionMs: Long) {
+        onExplicitSeek?.invoke()
+        withPlayer { it.seekTo(positionMs.coerceAtLeast(0L)) }
+    }
+
+    fun seekBy(deltaMs: Long) {
+        onExplicitSeek?.invoke()
+        withPlayer { it.seekTo((it.currentPosition + deltaMs).coerceAtLeast(0L)) }
+    }
 
     fun setVolume(volume: Float) {
         onUserSetVolume(volume)
@@ -266,14 +328,52 @@ object PlaybackStore {
         }
     }
 
+    /** Sleep mirrors in the UI must clear when playback is torn down here. */
+    @Volatile
+    var onSleepStateCleared: (() -> Unit)? = null
+
     fun stopPlayback() {
         setSleepTimer(0L, 0)
+        stopAtTrackEnd = false
+        clearSleepHold()
+        pendingQueue = null
         fullQueue = emptyList()
         withPlayer { p ->
             p.stop()
             p.clearMediaItems()
         }
         collapsed = false
+        onSleepStateCleared?.invoke()
+    }
+
+    /** Service destroyed: a rebuilt service must resume from persisted state, not a stale queue. */
+    fun onServiceDestroyed() {
+        fullQueue = emptyList()
+        pendingQueue = null
+        collapsed = false
+    }
+
+    /**
+     * Load persisted settings into the store (service created without UI:
+     * resumption/headset start must honour repeat/shuffle/skip/speed/volume).
+     */
+    fun applyPersistedSettings(context: Context) {
+        setAppContext(context)
+        try {
+            val settings = dev.pulse.kmp.data.LibraryRepository(context.filesDir).load().settings
+            repeatModePref = settings.repeatMode
+            shufflePref = settings.shuffleEnabled
+            updateSkipPrefs(settings.skipForwardSeconds, settings.skipBackwardSeconds)
+            desiredSpeed = settings.defaultPlaybackSpeed.coerceIn(0.5f, 2f)
+            withPlayer { p ->
+                if (!stopAtTrackEnd) p.repeatMode = repeatModeConstant()
+                p.shuffleModeEnabled = shufflePref
+                p.volume = settings.defaultVolume.coerceIn(0f, 1f)
+                enforceSpeedOn(p)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "apply persisted settings failed", t)
+        }
     }
 
     fun applyPendingQueue(p: ExoPlayer) {
@@ -409,7 +509,7 @@ object PlaybackStore {
         val ctx = appContext ?: return
         positionHandler.post {
             try {
-                val store = dev.pulse.kmp.data.PositionStore(ctx)
+                val store = dev.pulse.kmp.data.PositionStore.getInstance(ctx)
                 when (dev.pulse.kmp.data.ResumeLogic.outgoingAction(positionMs, durationMs, ended)) {
                     dev.pulse.kmp.data.ResumeLogic.OutgoingAction.SAVE -> store.upsert(trackId, positionMs)
                     dev.pulse.kmp.data.ResumeLogic.OutgoingAction.CLEAR -> store.delete(trackId)
@@ -433,21 +533,50 @@ object PlaybackStore {
         }
     }
 
+    // Disk fallback cache: parsing the whole library per track change is wasteful.
+    private val favoriteDiskLock = Any()
+    @Volatile private var favoriteDiskCache: Set<String>? = null
+    @Volatile private var favoriteDiskStamp: Pair<Long, Long>? = null
+
+    private fun favoriteIdsFromDisk(ctx: Context): Set<String> = synchronized(favoriteDiskLock) {
+        val file = java.io.File(ctx.filesDir, "library.json")
+        val stamp = file.lastModified() to file.length()
+        val cached = favoriteDiskCache
+        if (cached != null && stamp == favoriteDiskStamp) return cached
+        val ids = try {
+            dev.pulse.kmp.data.LibraryRepository(ctx.filesDir).load()
+                .tracks.filter { it.favorite }.map { it.id }.toSet()
+        } catch (t: Throwable) {
+            emptySet()
+        }
+        favoriteDiskCache = ids
+        favoriteDiskStamp = stamp
+        ids
+    }
+
     fun requestToggleFavorite(trackId: String) {
         val handler = onToggleFavoriteRequest
         if (handler != null) {
             handler(trackId)
             return
         }
-        // UI not alive: toggle straight in the persisted library.
+        // UI not alive: toggle straight in the persisted library, off the caller thread.
         val ctx = appContext ?: return
-        try {
-            val repo = dev.pulse.kmp.data.LibraryRepository(ctx.filesDir)
-            val data = repo.load()
-            repo.save(data.copy(tracks = dev.pulse.kmp.data.Favorites.toggle(data.tracks, trackId)))
-            onFavoriteStateChanged?.invoke()
-        } catch (t: Throwable) {
-            android.util.Log.e(TAG, "notification favourite toggle failed", t)
+        positionHandler.post {
+            try {
+                synchronized(favoriteDiskLock) {
+                    val repo = dev.pulse.kmp.data.LibraryRepository(ctx.filesDir)
+                    val data = repo.load()
+                    val toggled = dev.pulse.kmp.data.Favorites.toggle(data.tracks, trackId)
+                    repo.save(data.copy(tracks = toggled))
+                    favoriteDiskCache = toggled.filter { it.favorite }.map { it.id }.toSet()
+                    val file = java.io.File(ctx.filesDir, "library.json")
+                    favoriteDiskStamp = file.lastModified() to file.length()
+                }
+                mainHandler.post { onFavoriteStateChanged?.invoke() }
+            } catch (t: Throwable) {
+                android.util.Log.e(TAG, "notification favourite toggle failed", t)
+            }
         }
     }
 
@@ -455,8 +584,7 @@ object PlaybackStore {
         favoriteStateProvider?.let { return it(trackId) }
         val ctx = appContext ?: return false
         return try {
-            dev.pulse.kmp.data.LibraryRepository(ctx.filesDir).load()
-                .tracks.find { it.id == trackId }?.favorite == true
+            trackId in favoriteIdsFromDisk(ctx)
         } catch (t: Throwable) {
             false
         }
@@ -554,6 +682,7 @@ object PlaybackStore {
 
     const val SLEEP_TIMER_ACTION = "dev.pulse.kmp.SLEEP_TIMER_FIRE"
     private const val SLEEP_ALARM_REQUEST = 7331
+    private const val SLEEP_HOLD_MS = 30 * 60 * 1000L
 
     @Volatile
     private var appContext: Context? = null
@@ -584,7 +713,8 @@ object PlaybackStore {
                 edit.remove(KEY_SLEEP_DEADLINE)
                 edit.remove(KEY_SLEEP_FADE)
             }
-            edit.apply()
+            // Deadline must survive an immediate kill; apply() can lose it.
+            edit.commit()
         } catch (t: Throwable) {
             Log.e(TAG, "persist sleep timer failed", t)
         }
@@ -782,6 +912,7 @@ object PlaybackStore {
 
     private fun fireSleepTimer() {
         sleepHold = true
+        sleepHoldUntilMs = System.currentTimeMillis() + SLEEP_HOLD_MS
         updateSleepAlarmAfterClear()
         cancelSleepRunnables()
         val base = sleepFadeBaseVolume
@@ -798,7 +929,7 @@ object PlaybackStore {
 
     /** A controller started playback after the sleep timer had already stopped it. */
     fun pauseIfSleepHeld() {
-        if (!sleepHold) return
+        if (!sleepHoldActive()) return
         withPlayer { p ->
             p.pause()
             p.playWhenReady = false

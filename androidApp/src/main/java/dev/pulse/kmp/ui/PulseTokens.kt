@@ -65,7 +65,7 @@ object PulseTokens {
     val SeekHaloSize = 30.dp
     const val SeekHaloAlpha = 0.18f
 
-    /** One theme's full token set. Field names mirror tokens.css variables. */
+    /** One theme's full token set. */
     data class Palette(
         val bg: Color,
         val surface: Color,

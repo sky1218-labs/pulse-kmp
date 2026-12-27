@@ -168,6 +168,14 @@ object Strings {
         "playlistSortCount" to "歌曲數量",
         "sortPlaylistTracks" to "歌曲排序",
         "sortApplied" to "已套用排序",
+        "updateChecking" to "檢查更新中…",
+        "resetSettingsConfirm" to "要把所有設定重設為預設值嗎？歌庫、播放清單與最愛不會受影響。",
+        "play" to "播放",
+        "next" to "下一首",
+        "previous" to "上一首",
+        "menu" to "選單",
+        "clear" to "清除",
+        "dismiss" to "關閉",
     )
     private val en = mapOf(
         "appName" to "Pulse",
@@ -335,6 +343,14 @@ object Strings {
         "playlistSortCount" to "Song count",
         "sortPlaylistTracks" to "Sort tracks",
         "sortApplied" to "Sort applied",
+        "updateChecking" to "Checking for updates…",
+        "resetSettingsConfirm" to "Reset all settings to defaults? Your library, playlists and favorites are not affected.",
+        "play" to "Play",
+        "next" to "Next track",
+        "previous" to "Previous track",
+        "menu" to "Menu",
+        "clear" to "Clear",
+        "dismiss" to "Dismiss",
     )
 
     private val zhCN = mapOf(
@@ -503,19 +519,38 @@ object Strings {
         "updateUpToDate" to "当前已是最新版本",
         "updateView" to "查看",
         "version" to "版本",
+        "updateChecking" to "正在检查更新…",
+        "resetSettingsConfirm" to "要把所有设置重置为默认值吗？音乐库、播放列表与收藏不会受影响。",
+        "play" to "播放",
+        "next" to "下一首",
+        "previous" to "上一首",
+        "menu" to "菜单",
+        "clear" to "清除",
+        "dismiss" to "关闭",
     )
 
     fun t(locale: String, key: String, vararg args: Any): String {
         val table = when (locale) { "en" -> en; "zh-CN" -> zhCN; else -> zhTW }
         val raw = table[key] ?: zhTW[key] ?: key
-        if (args.isEmpty()) return raw
-        // No String.format in commonMain; tables only use %d/%s, substituted in order.
-        var result = raw
-        for (arg in args) {
-            val idx = result.indexOfFirst { it == '%' }
-            if (idx < 0 || idx + 1 >= result.length) break
-            result = result.substring(0, idx) + arg.toString() + result.substring(idx + 2)
+        // No String.format in commonMain; tables only use %d/%s plus %% for a
+        // literal percent, substituted in order.
+        val out = StringBuilder()
+        var argIndex = 0
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '%' && i + 1 < raw.length) {
+                when (raw[i + 1]) {
+                    '%' -> { out.append('%'); i += 2; continue }
+                    'd', 's' -> {
+                        if (argIndex < args.size) {
+                            out.append(args[argIndex].toString()); argIndex++; i += 2; continue
+                        }
+                    }
+                }
+            }
+            out.append(c); i++
         }
-        return result
+        return out.toString()
     }
 }

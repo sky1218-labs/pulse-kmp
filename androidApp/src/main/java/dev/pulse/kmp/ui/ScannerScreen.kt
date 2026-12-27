@@ -73,10 +73,7 @@ fun ScannerScreen(
                 Text(" ${vm.t("rescan")}")
             }
             PulseOutlinedButton(
-                onClick = {
-                    val n = vm.cleanupMissing()
-                    vm.showToast(vm.t("cleanupDone", n))
-                },
+                onClick = { vm.cleanupMissing() },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(vm.t("cleanupMissing")) }
 

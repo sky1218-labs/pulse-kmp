@@ -1,5 +1,7 @@
 package dev.pulse.kmp.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,6 +33,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.mergeDescendants
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,8 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) {
     val haptics = rememberPulseHaptics()
-    val data by vm.data.collectAsStateWithLifecycle()
-    val s = data.settings
+    val s by vm.settings.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
     var confirmClearAll by remember { mutableStateOf(false) }
 
@@ -78,7 +86,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             value = s.defaultVolume,
             range = 0f..1f,
             format = { "${(it * 100).toInt()}%" },
-            onCommit = { v -> vm.updateSettings { it.copy(defaultVolume = v) }; vm.setVolume(v) },
+            onCommit = { v -> vm.setVolume(v); vm.commitVolume() },
         )
         Text(
             vm.t("defaultSpeed"),
@@ -90,8 +98,8 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             selected = s.defaultPlaybackSpeed,
             label = { trimSpeedLabel(it) },
             onSelect = { preset ->
-                vm.updateSettings { it.copy(defaultPlaybackSpeed = preset) }
                 vm.setSpeed(preset)
+                vm.commitSpeed()
             },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
@@ -164,7 +172,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             on = s.sleepTimerFadeOutEnabled,
             onToggle = { vm.updateSettings { it.copy(sleepTimerFadeOutEnabled = !s.sleepTimerFadeOutEnabled) } },
         )
-        if (s.sleepTimerFadeOutEnabled) {
+        AnimatedVisibility(visible = s.sleepTimerFadeOutEnabled) {
             SettingSlider(
                 title = vm.t("sleepFadeSeconds"),
                 value = s.sleepTimerFadeOutSeconds.toFloat(),
@@ -254,7 +262,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
         AlertDialog(
             onDismissRequest = { haptics.tap(); confirmReset = false },
             title = { Text(vm.t("resetSettings")) },
-            text = { Text(vm.t("clearAllDataConfirm")) },
+            text = { Text(vm.t("resetSettingsConfirm")) },
             confirmButton = { PulseTextButton(kind = HapticKind.CONFIRM, onClick = { vm.resetSettings(); confirmReset = false }) { Text(vm.t("confirm")) } },
             dismissButton = { PulseTextButton(onClick = { confirmReset = false }) { Text(vm.t("cancel")) } },
         )
@@ -303,8 +311,16 @@ private fun SettingSlider(
     quantize: (Float) -> Float = { it },
     onCommit: (Float) -> Unit,
 ) {
-    // Local draft while dragging; commit once on release.
-    var draft by remember(title) { mutableStateOf<Float?>(null) }
+    // Local draft while dragging; commit once on release. Keep the draft
+    // until the committed value flows back, or the thumb bounces for a frame.
+    val draftState = remember(title) { mutableStateOf<Float?>(null) }
+    var draft by draftState
+    androidx.compose.runtime.LaunchedEffect(value, draft) {
+        if (draft != null && draft == value) draft = null
+    }
+    // Accessibility setProgress fires change+finished in one call, before
+    // recomposition can refresh the finished lambda's captured draft.
+    val valueState = androidx.compose.runtime.rememberUpdatedState(value)
     val shown = draft ?: value
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth()) {
@@ -315,9 +331,14 @@ private fun SettingSlider(
             value = shown,
             onValueChange = { draft = quantize(it) },
             onValueChangeFinished = {
-                draft?.let { if (it != value) onCommit(it) }
-                draft = null
+                val committed = draftState.value
+                if (committed != null && committed != valueState.value) {
+                    onCommit(committed)
+                } else {
+                    draft = null
+                }
             },
+            onValueChangeCancelled = { draft = null },
             valueRange = range,
         )
     }
@@ -325,8 +346,23 @@ private fun SettingSlider(
 
 @Composable
 private fun SwitchRow(title: String, desc: String, on: Boolean, onToggle: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().pulseClickable(kind = HapticPolicy.toggleKind(!on)) { onToggle() }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(PulseTokens.Radius2))
+            .semantics(mergeDescendants = true) {
+                toggleableState = if (on) ToggleableState.On else ToggleableState.Off
+            }
+            .pressScale(interaction, pressedScale = 0.99f)
+            .pulseClickable(
+                kind = HapticPolicy.toggleKind(!on),
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Switch,
+            ) { onToggle() }
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -347,8 +383,20 @@ private fun ActionRow(
     danger: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().pulseClickable { onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(PulseTokens.Radius2))
+            .semantics(mergeDescendants = true) {}
+            .pressScale(interaction, pressedScale = 0.99f)
+            .pulseClickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+            ) { onClick() }
+            .padding(horizontal = 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)

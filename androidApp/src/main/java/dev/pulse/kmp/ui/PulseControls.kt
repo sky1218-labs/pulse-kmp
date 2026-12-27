@@ -34,10 +34,23 @@ import androidx.compose.ui.semantics.Role
 fun Modifier.pulseClickable(
     kind: HapticKind = HapticKind.TAP,
     enabled: Boolean = true,
+    onClickLabel: String? = null,
+    role: Role? = null,
     onClick: () -> Unit,
 ): Modifier {
     val haptics = rememberPulseHaptics()
-    return this.clickable(enabled = enabled) {
+    val interaction = androidx.compose.runtime.remember { MutableInteractionSource() }
+    return this.clickable(
+        interactionSource = interaction,
+        // Softer than the default state layer: full-strength ripple on
+        // large rows reads as a flash, especially on dark surfaces.
+        indication = androidx.compose.material3.ripple(
+            color = pulsePalette.text.copy(alpha = 0.08f),
+        ),
+        enabled = enabled,
+        onClickLabel = onClickLabel,
+        role = role,
+    ) {
         haptics.perform(kind)
         onClick()
     }

@@ -70,31 +70,57 @@ class PositionStore(context: Context) :
         }
     }
 
-    /** One-time JSON→SQLite migration when the table is empty; JSON files stay untouched as backup. */
-    fun migrateIfEmpty(merged: Map<String, Long>): Int {
-        if (count() > 0 || merged.isEmpty()) return 0
+    /** Remove every saved position (clear-library / clear-all-data). */
+    fun clearAll() {
+        writableDatabase.delete("playback_position", null, null)
+    }
+
+    /**
+     * Merge JSON positions into SQLite, keeping the larger value per track.
+     * Runs on every launch: the table may already hold a row written by the
+     * playback service before the UI ever migrated, and skipping then would
+     * strand every other JSON position forever. Returns rows changed.
+     */
+    fun migratePositions(merged: Map<String, Long>): Int {
+        if (merged.isEmpty()) return 0
+        val existing = getAll()
+        var changed = 0
         val db = writableDatabase
         db.beginTransaction()
         try {
             val now = System.currentTimeMillis()
             for ((id, pos) in merged) {
-                if (pos <= 0L) continue
+                if (id.isBlank() || pos <= 0L) continue
+                if ((existing[id] ?: 0L) >= pos) continue
                 val values = ContentValues().apply {
                     put("track_id", id)
                     put("position_ms", pos)
                     put("updated_at", now)
                 }
                 db.insertWithOnConflict("playback_position", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                changed++
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        return count()
+        return changed
     }
+
+    /** Kept for callers written against the old name; now merges unconditionally. */
+    fun migrateIfEmpty(merged: Map<String, Long>): Int = migratePositions(merged)
 
     companion object {
         const val DB_NAME = "pulse.db"
         const val DB_VERSION = 1
+
+        @Volatile
+        private var instance: PositionStore? = null
+
+        /** One helper per process: repeated helpers leak connections and lock each other out. */
+        fun getInstance(context: Context): PositionStore =
+            instance ?: synchronized(this) {
+                instance ?: PositionStore(context.applicationContext).also { instance = it }
+            }
     }
 }

@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,8 +50,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.pulse.kmp.playback.PlaybackSnapshot
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /** Now Playing. Ambient layer fades to transparent at 62%; track changes cross-fade layer opacity only — never animate the gradient. */
 @Composable
@@ -94,9 +98,12 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
 
     // Ambient deferred past the transition — decoding early janks the slide (docs/DECISIONS.md (j)).
     val context = androidx.compose.ui.platform.LocalContext.current
-    val ambient by produceState<Color?>(initialValue = null, track?.playableUri) {
+    // Keep the previous track's colour until the new one is ready, so the
+    // ambient layer never flashes back to transparent on a track change.
+    var ambient by remember { mutableStateOf<Color?>(null) }
+    LaunchedEffect(track?.playableUri) {
         kotlinx.coroutines.delay(PulseTokens.MotionMediumMs + 60L)
-        value = track?.let { artworkAmbientColor(context, it.playableUri) }
+        ambient = track?.let { artworkAmbientColor(context, it.playableUri) }
     }
     // Playback errors are shown, never silent (docs/DECISIONS.md (i)).
     val playbackError by remember {
@@ -129,13 +136,18 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
         }
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val artworkDp = minOf(maxWidth * 0.72f, 280.dp)
+            val artworkDp = minOf(maxWidth * 0.72f, 280.dp, maxHeight * 0.36f)
             val artScale by animateFloatAsState(
                 targetValue = if (snapshot.playing) 1f else 0.98f,
                 animationSpec = tween(350, easing = PulseTokens.EaseOut),
                 label = "artScale",
             )
-            Column(Modifier.fillMaxSize().padding(PulseTokens.Space4)) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(PulseTokens.Space4),
+            ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     PulseIconButton(onClick = { goBack() }) {
                         Icon(Icons.Filled.ExpandMore, contentDescription = vm.t("back"), tint = headerTint)
@@ -193,7 +205,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PulseIconButton(onClick = {}, enabled = false, modifier = Modifier.size(PulseTokens.MinTouchTarget)) {
-                            Icon(Icons.Filled.SkipPrevious, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(26.dp))
+                            Icon(Icons.Filled.SkipPrevious, contentDescription = vm.t("previous"), tint = palette.textMuted, modifier = Modifier.size(26.dp))
                         }
                         Box(
                             Modifier
@@ -202,13 +214,13 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                                 .background(palette.elevated),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(36.dp))
+                            Icon(Icons.Filled.PlayArrow, contentDescription = vm.t("play"), tint = palette.textMuted, modifier = Modifier.size(36.dp))
                         }
                         PulseIconButton(onClick = {}, enabled = false, modifier = Modifier.size(PulseTokens.MinTouchTarget)) {
-                            Icon(Icons.Filled.SkipNext, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(26.dp))
+                            Icon(Icons.Filled.SkipNext, contentDescription = vm.t("next"), tint = palette.textMuted, modifier = Modifier.size(26.dp))
                         }
                     }
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.height(PulseTokens.Space5))
                     return@Column
                 }
 
@@ -288,7 +300,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     ) {
                         Icon(
                             if (liveTrack.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = vm.t("favorites"),
+                            contentDescription = vm.t(if (liveTrack.favorite) "removeFavorite" else "addFavorite"),
                             tint = if (liveTrack.favorite) PulseTokens.Accent else palette.textSecondary,
                         )
                     }
@@ -323,7 +335,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         onClick = { vm.previous() },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = null, tint = palette.text, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Filled.SkipPrevious, contentDescription = vm.t("previous"), tint = palette.text, modifier = Modifier.size(26.dp))
                     }
                     val playInteraction = remember { MutableInteractionSource() }
                     Box(
@@ -340,7 +352,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     ) {
                         Icon(
                             if (snapshot.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = null,
+                            contentDescription = vm.t(if (snapshot.playing) "pause" else "play"),
                             tint = palette.playFg,
                             modifier = Modifier.size(36.dp),
                         )
@@ -349,7 +361,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         onClick = { vm.next() },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = null, tint = palette.text, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Filled.SkipNext, contentDescription = vm.t("next"), tint = palette.text, modifier = Modifier.size(26.dp))
                     }
                     PulseIconButton(
                         onClick = { vm.seekBy(data.settings.skipForwardSeconds * 1000L) },
@@ -365,6 +377,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                 ) {
                     Row(
                         Modifier
+                            .heightIn(min = PulseTokens.MinTouchTarget)
                             .clip(RoundedCornerShape(PulseTokens.RadiusPill))
                             .background(palette.surface)
                             .pulseClickable { showSpeed = true }
@@ -399,6 +412,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         PulseSlider(
                             value = volume,
                             onValueChange = { vm.setVolume(it) },
+                            onValueChangeFinished = { vm.commitVolume() },
                             valueRange = 0f..1f,
                             modifier = Modifier.weight(1f).padding(horizontal = PulseTokens.Space2),
                         )
@@ -439,8 +453,16 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
 private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: () -> Unit) {
     val palette = pulsePalette
     val snap by vm.snapshot.collectAsStateWithLifecycle()
-    var scrub by remember { mutableStateOf<Float?>(null) }
+    val scrubState = remember { mutableStateOf<Float?>(null) }
+    var scrub by scrubState
+    val scope = rememberCoroutineScope()
     val duration = if (snap.durationMs > 0) snap.durationMs else fallbackDurationMs
+    LaunchedEffect(snap.positionMs, scrub) {
+        val target = scrub
+        if (target != null && kotlin.math.abs(snap.positionMs - target.toLong()) < 2_000L) {
+            scrub = null
+        }
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f).padding(horizontal = PulseTokens.Space4)) {
         Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
@@ -463,9 +485,18 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
             valueRange = 0f..maxOf(1L, duration).toFloat(),
             onValueChange = { scrub = it },
             onValueChangeFinished = {
-                scrub?.let { vm.seekTo(it.toLong()) }
-                scrub = null
+                // Keep showing the target until playback reports near it,
+                // otherwise the thumb bounces back to the old position.
+                val target = scrubState.value
+                if (target != null) {
+                    vm.seekTo(target.toLong())
+                    scope.launch {
+                        kotlinx.coroutines.delay(1_500L)
+                        if (scrub == target) scrub = null
+                    }
+                }
             },
+            onValueChangeCancelled = { scrub = null },
             modifier = Modifier.fillMaxWidth(),
             contentDescription = vm.t("seekBar"),
         )
@@ -505,7 +536,12 @@ private fun trimSpeed(s: Float): String =
 @Composable
 private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
     val haptics = rememberPulseHaptics()
-    var draft by remember { mutableStateOf<Float?>(null) }
+    val draftState = remember { mutableStateOf<Float?>(null) }
+    var draft by draftState
+    LaunchedEffect(speed, draft) {
+        if (draft != null && draft == speed) draft = null
+    }
+    val speedState = androidx.compose.runtime.rememberUpdatedState(speed)
     val shown = draft ?: speed
     AlertDialog(
         onDismissRequest = { haptics.tap(); onClose() },
@@ -523,14 +559,23 @@ private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
                 PulseSlider(
                     value = shown,
                     onValueChange = { draft = (Math.round(it * 20) / 20f) },
-                    onValueChangeFinished = { draft?.let { vm.setSpeed(it) }; draft = null },
+                    onValueChangeFinished = {
+                        val committed = draftState.value
+                        if (committed != null && committed != speedState.value) {
+                            vm.setSpeed(committed)
+                            vm.commitSpeed()
+                        } else {
+                            draft = null
+                        }
+                    },
+                    onValueChangeCancelled = { draft = null },
                     valueRange = 0.5f..2f,
                 )
                 PulseSpeedChips(
                     presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f),
                     selected = shown,
                     label = { trimSpeed(it) },
-                    onSelect = { vm.setSpeed(it) },
+                    onSelect = { vm.setSpeed(it); vm.commitSpeed() },
                 )
             }
         },
@@ -580,7 +625,7 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
     var customM by remember { mutableStateOf(30) }
     var customS by remember { mutableStateOf(0) }
     val customMs = TimeSeek.fromHms(customH, customM, customS)
-    val canStart = isCustom || selectedPreset != null
+    val canStart = if (isCustom) customMs > 0L else selectedPreset != null
 
     Dialog(onDismissRequest = { haptics.tap(); onClose() }) {
         Column(
@@ -732,7 +777,7 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                     kind = HapticKind.CONFIRM,
                     onClick = {
                         when {
-                            isCustom -> if (customMs > 0) vm.startSleepTimed(customMs) else vm.startSleepEndOfTrack()
+                            isCustom -> vm.startSleepTimed(customMs)
                             selectedPreset == -1 -> vm.startSleepEndOfTrack()
                             selectedPreset != null -> vm.startSleepTimed(selectedPreset!! * 60_000L)
                         }

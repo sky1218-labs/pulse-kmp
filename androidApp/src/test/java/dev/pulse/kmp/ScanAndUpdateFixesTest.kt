@@ -23,7 +23,7 @@ class ScanAndUpdateFixesTest {
             existingTracks = listOf(old),
             existingPlaylists = emptyList(),
             found = listOf(fresh),
-            successfulFolders = listOf("/"),
+            successfulFolders = emptyList(),
             now = 100L,
         )
         val t = merged.tracks.single()
@@ -43,6 +43,9 @@ class ScanAndUpdateFixesTest {
         val hash = MediaPaths.mediaUri("/storage/emulated/0/a#b.mp3")
         assertTrue(hash.contains("%23"))
         assertFalse(hash.substringAfter("file://").contains("#"))
+        // A literal %20 in the file name must encode to %2520, not decode to a space.
+        val percent = MediaPaths.mediaUri("/storage/emulated/0/a%20b.mp3")
+        assertTrue(percent.contains("a%2520b.mp3"))
     }
 
     @Test
@@ -83,11 +86,13 @@ class ScanAndUpdateFixesTest {
     }
 
     @Test
-    fun fullDeviceAutoScanPrunesMissingEverywhereAndKeepsIdentity() {
+    fun partialAutoScanKeepsMissingTracksFavoritesAndPlaylists() {
+        // MediaStore can transiently miss files (SD unmounted, index rebuild);
+        // auto-scan merges add/update only, deletion is manual cleanup's job.
         val existing = listOf(
             track("keep", "/storage/emulated/0/Music/keep.mp3", favorite = true, addedAt = 5L),
-            track("gone-music", "/storage/emulated/0/Music/gone.mp3"),
-            track("gone-download", "/storage/emulated/0/Download/gone2.mp3"),
+            track("missing-music", "/storage/emulated/0/Music/gone.mp3", favorite = true),
+            track("missing-download", "/storage/emulated/0/Download/gone2.mp3"),
         )
         val found = listOf(
             track("fresh-keep", "/storage/emulated/0/Music/keep.mp3", title = "Keep"),
@@ -95,30 +100,31 @@ class ScanAndUpdateFixesTest {
         )
         val merged = ScanMerge.merge(
             existingTracks = existing,
-            existingPlaylists = listOf(Playlist(id = "p", name = "mine", trackIds = listOf("keep", "gone-music"))),
+            existingPlaylists = listOf(Playlist(id = "p", name = "mine", trackIds = listOf("keep", "missing-music"))),
             found = found,
-            successfulFolders = listOf("/"),
+            successfulFolders = emptyList(),
             now = 50L,
         )
         val ids = merged.tracks.map { it.id }
-        assertEquals(setOf("keep", "fresh-new"), ids.toSet())
+        assertEquals(setOf("keep", "missing-music", "missing-download", "fresh-new"), ids.toSet())
         assertEquals(true, merged.tracks.first { it.id == "keep" }.favorite)
+        assertEquals(true, merged.tracks.first { it.id == "missing-music" }.favorite)
         assertEquals(5L, merged.tracks.first { it.id == "keep" }.addedAt)
-        assertEquals(listOf("keep"), merged.playlists.first { it.name == "mine" }.trackIds)
+        assertEquals(listOf("keep", "missing-music"), merged.playlists.first { it.name == "mine" }.trackIds)
     }
 
     @Test
-    fun fullDeviceAutoScanWithNoFindingsWouldPruneAllSoCallerMustGuard() {
-        // Why autoScan must refuse an empty merge over a non-empty library.
-        val existing = listOf(track("a", "/music/a.mp3"))
+    fun autoScanWithNoFindingsKeepsWholeLibrary() {
+        val existing = listOf(track("a", "/music/a.mp3", favorite = true))
         val merged = ScanMerge.merge(
             existingTracks = existing,
-            existingPlaylists = emptyList(),
+            existingPlaylists = listOf(Playlist(id = "p", name = "mine", trackIds = listOf("a"))),
             found = emptyList(),
-            successfulFolders = listOf("/"),
+            successfulFolders = emptyList(),
             now = 1L,
         )
-        assertEquals(emptyList<String>(), merged.tracks.map { it.id })
+        assertEquals(listOf("a"), merged.tracks.map { it.id })
+        assertEquals(listOf("a"), merged.playlists.first { it.name == "mine" }.trackIds)
     }
 
     @Test

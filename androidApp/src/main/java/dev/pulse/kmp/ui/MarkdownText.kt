@@ -42,7 +42,11 @@ fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
         LinkInteractionListener { link ->
             if (link is LinkAnnotation.Url) {
                 haptics.tap()
-                uriHandler.openUri(link.url)
+                try {
+                    uriHandler.openUri(link.url)
+                } catch (t: Throwable) {
+                    // Malformed or unhandled URL in release notes: ignore.
+                }
             }
         }
     }

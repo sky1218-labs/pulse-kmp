@@ -47,7 +47,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +75,16 @@ private fun Screen.stableKey(): String = when (this) {
     Screen.Settings -> "settings"
 }
 
+private fun screenFromKey(key: String): Screen = when {
+    key == "player" -> Screen.Player
+    key == "playlists" -> Screen.Playlists
+    key == "favorites" -> Screen.Favorites
+    key.startsWith("playlist:") -> Screen.PlaylistDetail(key.removePrefix("playlist:"))
+    key == "scanner" -> Screen.Scanner
+    key == "settings" -> Screen.Settings
+    else -> Screen.Home
+}
+
 sealed interface Screen {
     data object Home : Screen
     data object Player : Screen
@@ -92,8 +105,18 @@ fun PulseApp(
     requestPermission: () -> Unit,
 ) {
     val toast by vm.toast.collectAsStateWithLifecycle()
-    val backStack = remember { mutableStateListOf<Screen>(Screen.Home) }
-    var forward by remember { mutableStateOf(true) }
+    val backStack = rememberSaveable(
+        saver = listSaver<SnapshotStateList<Screen>, String>(
+            save = { stack -> stack.map { it.stableKey() } },
+            restore = { keys ->
+                mutableStateListOf<Screen>().apply {
+                    addAll(keys.map { screenFromKey(it) })
+                    if (isEmpty()) add(Screen.Home)
+                }
+            },
+        ),
+    ) { mutableStateListOf<Screen>(Screen.Home) }
+    var forward by rememberSaveable { mutableStateOf(true) }
     val screen = backStack.last()
     val stateHolder = rememberSaveableStateHolder()
     val hazeState = rememberHazeState()
@@ -117,21 +140,27 @@ fun PulseApp(
     }
 
 
-    val appData by vm.data.collectAsStateWithLifecycle()
-    // On resume while playing, jump to player (setting-gated).
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    // On resume while playing, jump to player (setting-gated). Never yank
+    // the user out of Settings/Scanner (permission and installer flows
+    // return through ON_RESUME) and never stack a second Player.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-        if (appData.settings.navigateToPlayerOnResume &&
+        val current = backStack.last()
+        if (settings.navigateToPlayerOnResume &&
             vm.snapshot.value.playing &&
-            backStack.last() != Screen.Player
+            current != Screen.Player &&
+            current != Screen.Settings &&
+            current != Screen.Scanner &&
+            Screen.Player !in backStack
         ) {
             push(Screen.Player)
         }
     }
 
-    PulseTheme(darkTheme = appData.settings.darkMode ?: androidx.compose.foundation.isSystemInDarkTheme()) {
+    PulseTheme(darkTheme = settings.darkMode ?: androidx.compose.foundation.isSystemInDarkTheme()) {
       // Haptics master switch: one local feeds all rememberPulseHaptics().
       androidx.compose.runtime.CompositionLocalProvider(
-          LocalPulseHapticsEnabled provides appData.settings.hapticsEnabled,
+          LocalPulseHapticsEnabled provides settings.hapticsEnabled,
       ) {
         // Inside the provider so the Settings haptics switch gates it too.
         val backHaptics = rememberPulseHaptics()
@@ -305,7 +334,7 @@ private fun MiniPlayer(
             PulseIconButton(onClick = { vm.togglePlay() }) {
                 Icon(
                     if (snapshot.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = null,
+                    contentDescription = vm.t(if (snapshot.playing) "pause" else "play"),
                     tint = palette.text,
                 )
             }
@@ -319,133 +348,123 @@ private fun MiniPlayer(
     }
 }
 
-/** In-app update flow: available → download → system installer. */
+/**
+ * In-app update flow in a single dialog host: state changes swap the
+ * content inside one window, so the dim never drops and reappears
+ * (the old per-state dialogs flashed, especially on fast networks).
+ */
 @Composable
 private fun UpdateFlowDialog(vm: AppViewModel) {
     val state by vm.updateState.collectAsStateWithLifecycle()
     val haptics = rememberPulseHaptics()
     val context = androidx.compose.ui.platform.LocalContext.current
+    var canInstall by remember { mutableStateOf(vm.canInstallUpdates()) }
+    var installLaunchedFor by remember { mutableStateOf<String?>(null) }
 
-    androidx.compose.runtime.LaunchedEffect(state) {
-        if (state is UpdateState.Downloaded && vm.canInstallUpdates()) {
+    // Returning from the unknown-sources settings screen re-checks here;
+    // keying only on state would never re-run after the grant.
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        canInstall = vm.canInstallUpdates()
+    }
+    androidx.compose.runtime.LaunchedEffect(state, canInstall) {
+        val downloaded = state as? UpdateState.Downloaded
+        if (downloaded != null && canInstall && installLaunchedFor != downloaded.info.version) {
+            installLaunchedFor = downloaded.info.version
             vm.updateInstallIntent()?.let { context.startActivity(it) }
         }
     }
 
-    when (val st = state) {
-        UpdateState.Checking -> {
-            AlertDialog(
-                onDismissRequest = { haptics.tap(); vm.resetUpdateState() },
-                title = { Text(vm.t("checkForUpdates")) },
-                text = { Text(vm.t("scanning")) },
-                confirmButton = {
-                    PulseTextButton(onClick = { vm.resetUpdateState() }) {
-                        Text(vm.t("updateLater"))
-                    }
-                },
-            )
-        }
-        is UpdateState.Available -> {
-            AlertDialog(
-                onDismissRequest = { haptics.tap(); vm.resetUpdateState() },
-                title = { Text(vm.t("updateAvailable")) },
-                text = {
-                    Column {
-                        Text("Pulse v" + st.info.version)
-                        val notes = st.info.notes.trim()
-                        if (notes.isNotEmpty()) {
-                            Column(
-                                Modifier
-                                    .padding(top = PulseTokens.Space2)
-                                    .heightIn(max = 420.dp)
-                                    .verticalScroll(rememberScrollState()),
-                            ) {
-                                MarkdownView(notes)
-                            }
-                        }
-                        PulseTextButton(onClick = { vm.ignoreUpdateVersion(st.info.version) }) {
-                            Text(vm.t("ignoreThisVersion"))
-                        }
-                    }
-                },
-                confirmButton = {
-                    PulseTextButton(kind = HapticKind.CONFIRM, onClick = { vm.startUpdateDownload() }) {
-                        Text(vm.t("downloadUpdate"))
-                    }
-                },
-                dismissButton = {
-                    PulseTextButton(onClick = { vm.resetUpdateState() }) {
-                        Text(vm.t("updateLater"))
-                    }
-                },
-            )
-        }
-        is UpdateState.Downloading -> {
-            AlertDialog(
-                onDismissRequest = { },
-                title = { Text(vm.t("updateAvailable")) },
-                text = {
-                    Column {
-                        Text(vm.t("updateDownloading", st.percent))
-                        androidx.compose.material3.LinearProgressIndicator(
-                            progress = { st.percent / 100f },
-                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                            color = pulsePalette.sliderFill,
-                            trackColor = pulsePalette.sliderTrack,
-                        )
-                    }
-                },
-                confirmButton = { },
-            )
-        }
-        is UpdateState.Downloaded -> {
-            if (!vm.canInstallUpdates()) {
-                AlertDialog(
-                    onDismissRequest = { haptics.tap(); vm.resetUpdateState() },
-                    title = { Text(vm.t("updateAvailable")) },
-                    text = { Text(vm.t("updateNeedsPermission")) },
-                    confirmButton = {
-                        PulseTextButton(onClick = {
-                            context.startActivity(vm.unknownSourcesIntent())
-                        }) { Text(vm.t("updateOpenSettings")) }
+    val st = state
+    if (st is UpdateState.Idle) return
+
+    AlertDialog(
+        onDismissRequest = {
+            haptics.tap()
+            if (st is UpdateState.Downloading) vm.cancelUpdateDownload() else vm.resetUpdateState()
+        },
+        title = {
+            Text(
+                vm.t(
+                    when (st) {
+                        UpdateState.Checking, UpdateState.UpToDate -> "checkForUpdates"
+                        else -> "updateAvailable"
                     },
-                    dismissButton = {
-                        PulseTextButton(onClick = { vm.resetUpdateState() }) {
-                            Text(vm.t("updateLater"))
+                ),
+            )
+        },
+        text = {
+            when (st) {
+                UpdateState.Checking -> Text(vm.t("updateChecking"))
+                is UpdateState.Available -> Column {
+                    Text("Pulse v" + st.info.version)
+                    val notes = st.info.notes.trim()
+                    if (notes.isNotEmpty()) {
+                        Column(
+                            Modifier
+                                .padding(top = PulseTokens.Space2)
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            MarkdownView(notes)
                         }
-                    },
+                    }
+                    PulseTextButton(onClick = { vm.ignoreUpdateVersion(st.info.version) }) {
+                        Text(vm.t("ignoreThisVersion"))
+                    }
+                }
+                is UpdateState.Downloading -> Column {
+                    Text(vm.t("updateDownloading", st.percent))
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { st.percent / 100f },
+                        modifier = Modifier.fillMaxWidth().padding(top = PulseTokens.Space3),
+                        color = pulsePalette.sliderFill,
+                        trackColor = pulsePalette.sliderTrack,
+                    )
+                }
+                is UpdateState.Downloaded -> Text(
+                    vm.t(if (canInstall) "updateInstall" else "updateNeedsPermission"),
                 )
+                is UpdateState.Failed -> Text(st.message)
+                UpdateState.UpToDate -> Text(vm.t("updateUpToDate"))
+                UpdateState.Idle -> {}
             }
-        }
-        is UpdateState.Failed -> {
-            AlertDialog(
-                onDismissRequest = { haptics.tap(); vm.resetUpdateState() },
-                title = { Text(vm.t("updateAvailable")) },
-                text = { Text(st.message) },
-                confirmButton = {
-                    PulseTextButton(kind = HapticKind.CONFIRM, onClick = { vm.startUpdateDownload() }) {
-                        Text(vm.t("downloadUpdate"))
-                    }
-                },
-                dismissButton = {
+        },
+        confirmButton = {
+            when (st) {
+                UpdateState.Checking, UpdateState.UpToDate -> PulseTextButton(
+                    onClick = { vm.resetUpdateState() },
+                ) { Text(vm.t(if (st is UpdateState.UpToDate) "close" else "updateLater")) }
+                is UpdateState.Available, is UpdateState.Failed -> PulseTextButton(
+                    kind = HapticKind.CONFIRM,
+                    onClick = { vm.startUpdateDownload() },
+                ) { Text(vm.t("downloadUpdate")) }
+                is UpdateState.Downloading -> PulseTextButton(
+                    onClick = { vm.cancelUpdateDownload() },
+                ) { Text(vm.t("cancel")) }
+                is UpdateState.Downloaded -> if (canInstall) {
+                    PulseTextButton(
+                        kind = HapticKind.CONFIRM,
+                        onClick = {
+                            installLaunchedFor = st.info.version
+                            vm.updateInstallIntent()?.let { context.startActivity(it) }
+                        },
+                    ) { Text(vm.t("updateInstall")) }
+                } else {
+                    PulseTextButton(
+                        onClick = { context.startActivity(vm.unknownSourcesIntent()) },
+                    ) { Text(vm.t("updateOpenSettings")) }
+                }
+                UpdateState.Idle -> {}
+            }
+        },
+        dismissButton = {
+            when (st) {
+                is UpdateState.Available, is UpdateState.Failed, is UpdateState.Downloaded ->
                     PulseTextButton(onClick = { vm.resetUpdateState() }) {
                         Text(vm.t("updateLater"))
                     }
-                },
-            )
-        }
-        is UpdateState.UpToDate -> {
-            AlertDialog(
-                onDismissRequest = { haptics.tap(); vm.resetUpdateState() },
-                title = { Text(vm.t("checkForUpdates")) },
-                text = { Text(vm.t("updateUpToDate")) },
-                confirmButton = {
-                    PulseTextButton(onClick = { vm.resetUpdateState() }) {
-                        Text(vm.t("close"))
-                    }
-                },
-            )
-        }
-        else -> {}
-    }
+                else -> {}
+            }
+        },
+    )
 }

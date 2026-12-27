@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.13 — audit fixes: volume sticks, updates read right (2026-12-28)
+
+- **Volume and speed now stick.** Adjusting volume or playback
+  speed on the player screen is remembered, so reopening the app
+  no longer resets volume to the old default.
+- **Update download shows one percent sign** (it showed two),
+  the update dialog no longer flashes between windows, checking
+  says "checking" instead of "scanning", and a download can be
+  cancelled.
+- **Settings rows no longer flash** when tapped, and the whole
+  settings page no longer redraws on every playback tick.
+- **Your library is safer:** an automatic scan can no longer
+  delete tracks, favorites or playlist entries when MediaStore
+  temporarily returns partial results; removing missing files is
+  now only the explicit cleanup action. Clearing data also
+  clears saved positions, and a corrupted library file tries to
+  restore from its backup.
+- **Playback fixes:** after the sleep timer stops playback you
+  can press play again, next/previous follow shuffle order,
+  playback recovers after an error instead of staying stuck, and
+  rewinding then pausing saves the new position.
+- Search text and filters survive leaving a screen, the player
+  fits small/landscape screens, dialogs scroll with large fonts,
+  and lists stay smooth while a track is playing.
+
 ## 1.0.12 — ignore an update version (2026-12-25)
 
 - **The update prompt can now ignore a version.** When a new

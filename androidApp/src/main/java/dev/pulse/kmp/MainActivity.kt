@@ -13,10 +13,13 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.pulse.kmp.ui.AppViewModel
 import dev.pulse.kmp.ui.PulseApp
@@ -96,6 +99,22 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
+            // System-bar icons follow the app theme, not only the system
+            // theme: a forced dark app on a light system (or vice versa)
+            // otherwise gets invisible status-bar icons.
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            val dark = settings.darkMode ?: isSystemInDarkTheme()
+            SideEffect {
+                val style = if (dark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
+                    )
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             PulseApp(
                 vm = vm,
                 hasAudioPermission = hasAudioPermission,

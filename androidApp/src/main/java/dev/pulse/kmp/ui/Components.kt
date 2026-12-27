@@ -53,6 +53,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +91,8 @@ import dev.pulse.kmp.data.Track
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.animateDpAsState
@@ -107,7 +111,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 
@@ -127,7 +134,9 @@ private class ArtworkLruCache : LinkedHashMap<String, Bitmap?>(64, 0.75f, true) 
         if (old != null) bytes -= old.byteCount
         if (value != null) bytes += value.byteCount
         val it = entries.iterator()
-        while (bytes > ARTWORK_CACHE_MAX_BYTES && it.hasNext()) {
+        // Bound entry count too: null (no-artwork) entries cost no bytes
+        // but must not accumulate without limit.
+        while ((bytes > ARTWORK_CACHE_MAX_BYTES || size > 256) && it.hasNext()) {
             val entry = it.next()
             if (entry.key == key) continue
             entry.value?.let { b -> bytes -= b.byteCount }
@@ -145,41 +154,60 @@ private val artworkCache = ArtworkLruCache()
 private val ambientCache = ConcurrentHashMap<String, Color>()
 private val ambientMisses = ConcurrentHashMap.newKeySet<String>()
 
-private fun decodeArtwork(bytes: ByteArray): Bitmap? {
+private fun decodeArtwork(bytes: ByteArray, targetPx: Int = MAX_ARTWORK_PX): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val target = targetPx.coerceIn(64, MAX_ARTWORK_PX)
     var sample = 1
-    while (bounds.outWidth / (sample * 2) >= MAX_ARTWORK_PX ||
-        bounds.outHeight / (sample * 2) >= MAX_ARTWORK_PX
-    ) {
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= target) {
         sample *= 2
     }
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
 }
 
-/** Embedded artwork for [uri], memory-cached. Content URIs go via ContentResolver; raw paths use the path overload. */
-suspend fun artworkBitmap(context: android.content.Context, uri: String): Bitmap? {
-    if (artworkCache.contains(uri)) return artworkCache.get(uri)
-    val bitmap = withContext(Dispatchers.IO) {
-        try {
-            val retriever = MediaMetadataRetriever()
-            try {
-                if (uri.startsWith("content://")) {
-                    retriever.setDataSource(context, android.net.Uri.parse(uri))
-                } else {
-                    retriever.setDataSource(uri)
-                }
-                retriever.embeddedPicture?.let { bytes -> decodeArtwork(bytes) }
-            } finally {
-                retriever.release()
-            }
-        } catch (t: Throwable) {
-            null
-        }
+private val artworkInFlight = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+
+/** Embedded artwork for [uri], memory-cached per size bucket; concurrent loads of one uri share a single extraction. */
+suspend fun artworkBitmap(context: android.content.Context, uri: String, targetPx: Int = MAX_ARTWORK_PX): Bitmap? {
+    val bucket = when {
+        targetPx <= 160 -> 160
+        targetPx <= 320 -> 320
+        else -> MAX_ARTWORK_PX
     }
-    artworkCache.putBounded(uri, bitmap)
-    return bitmap
+    val key = "$uri@$bucket"
+    if (artworkCache.contains(key)) return artworkCache.get(key)
+    val mine = CompletableDeferred<Bitmap?>()
+    val existing = artworkInFlight.putIfAbsent(key, mine)
+    if (existing != null) return existing.await()
+    try {
+        val bitmap = withContext(Dispatchers.IO) {
+            try {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    if (uri.startsWith("content://")) {
+                        retriever.setDataSource(context, android.net.Uri.parse(uri))
+                    } else {
+                        retriever.setDataSource(uri)
+                    }
+                    retriever.embeddedPicture?.let { bytes -> decodeArtwork(bytes, bucket) }
+                } finally {
+                    retriever.release()
+                }
+            } catch (t: Throwable) {
+                null
+            }
+        }
+        artworkCache.putBounded(key, bitmap)
+        mine.complete(bitmap)
+        return bitmap
+    } catch (t: Throwable) {
+        mine.complete(null)
+        if (t is CancellationException) throw t
+        return null
+    } finally {
+        artworkInFlight.remove(key, mine)
+    }
 }
 
 /** Ambient colour from artwork via [AmbientColor] darkening (≥4.5:1 vs white). Null = caller uses base gradient. */
@@ -209,6 +237,10 @@ suspend fun artworkAmbientColor(context: android.content.Context, uri: String): 
             null
         }
     }
+    if (ambientCache.size + ambientMisses.size > 256) {
+        ambientCache.clear()
+        ambientMisses.clear()
+    }
     if (color != null) ambientCache[uri] = color else ambientMisses.add(uri)
     return color
 }
@@ -222,8 +254,15 @@ fun ArtworkImage(
     cornerRadius: Dp = PulseTokens.TrackArtRadius,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val bitmap by produceState<Bitmap?>(initialValue = artworkCache.get(path), path) {
-        value = artworkBitmap(context, path)
+    val density = LocalDensity.current
+    val targetPx = with(density) { sizeDp.dp.roundToPx() }
+    val bucket = when {
+        targetPx <= 160 -> 160
+        targetPx <= 320 -> 320
+        else -> MAX_ARTWORK_PX
+    }
+    val bitmap by produceState<Bitmap?>(initialValue = artworkCache.get("$path@$bucket"), path, bucket) {
+        value = artworkBitmap(context, path, bucket)
     }
     Box(
         modifier = modifier
@@ -299,7 +338,11 @@ fun EqualizerBars(color: Color, modifier: Modifier = Modifier) {
             Box(
                 Modifier
                     .width(3.dp)
-                    .height((16 * fraction).dp)
+                    .height(16.dp)
+                    .graphicsLayer {
+                        scaleY = fraction
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }
                     .background(color, RoundedCornerShape(1.dp)),
             )
         }
@@ -369,6 +412,7 @@ fun TrackRow(
     track: Track,
     isCurrent: Boolean,
     isPlaying: Boolean = false,
+    menuLabel: String = "menu",
     onClick: () -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -406,7 +450,7 @@ fun TrackRow(
             Spacer(Modifier.width(PulseTokens.Space2))
         }
         PulseIconButton(onClick = { onMenu() }) {
-            Icon(Icons.Filled.MoreVert, contentDescription = "menu", tint = pulsePalette.textMuted)
+            Icon(Icons.Filled.MoreVert, contentDescription = menuLabel, tint = pulsePalette.textMuted)
         }
     }
 }
@@ -494,6 +538,7 @@ fun PulseSlider(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     onValueChangeFinished: (() -> Unit)? = null,
+    onValueChangeCancelled: (() -> Unit)? = null,
     enabled: Boolean = true,
 ) {
     PulseThinSlider(
@@ -501,6 +546,7 @@ fun PulseSlider(
         valueRange = valueRange,
         onValueChange = onValueChange,
         onValueChangeFinished = onValueChangeFinished,
+        onValueChangeCancelled = onValueChangeCancelled,
         modifier = modifier,
         enabled = enabled,
     )
@@ -515,12 +561,14 @@ fun PulseSeekBar(
     onValueChangeFinished: () -> Unit,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
+    onValueChangeCancelled: (() -> Unit)? = null,
 ) {
     PulseThinSlider(
         value = value,
         valueRange = valueRange,
         onValueChange = onValueChange,
         onValueChangeFinished = onValueChangeFinished,
+        onValueChangeCancelled = onValueChangeCancelled,
         modifier = modifier,
         enabled = true,
         contentDescription = contentDescription,
@@ -541,12 +589,18 @@ private fun PulseThinSlider(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     contentDescription: String? = null,
+    onValueChangeCancelled: (() -> Unit)? = null,
 ) {
     val palette = pulsePalette
     // Tick on grab/release only — never while scrubbing. rememberUpdatedState
     // keeps the gesture lambda current when the Settings toggle flips.
     val haptics = rememberPulseHaptics()
     val hapticsState = androidx.compose.runtime.rememberUpdatedState(haptics)
+    // The gesture lambda below is keyed only by valueRange; always call the
+    // latest callbacks or a second drag commits against stale captured state.
+    val onValueChangeState = androidx.compose.runtime.rememberUpdatedState(onValueChange)
+    val onFinishedState = androidx.compose.runtime.rememberUpdatedState(onValueChangeFinished)
+    val onCancelledState = androidx.compose.runtime.rememberUpdatedState(onValueChangeCancelled)
     var dragging by remember { mutableStateOf(false) }
     val trackHeight by animateDpAsState(
         targetValue = if (dragging) PulseTokens.SeekTrackHeightActive else PulseTokens.SeekTrackHeight,
@@ -564,7 +618,7 @@ private fun PulseThinSlider(
         label = "seekHalo",
     )
     val rangeStart = valueRange.start
-    val rangeSpan = (valueRange.endInclusive - rangeStart).coerceAtLeast(1f)
+    val rangeSpan = (valueRange.endInclusive - rangeStart).coerceAtLeast(0.0001f)
     val fraction = ((value - rangeStart) / rangeSpan).coerceIn(0f, 1f)
     val fillColor = if (enabled) palette.sliderFill else palette.textFaint
 
@@ -582,8 +636,8 @@ private fun PulseThinSlider(
                         false
                     } else {
                         hapticsState.value.sliderRelease()
-                        onValueChange(target.coerceIn(valueRange.start, valueRange.endInclusive))
-                        onValueChangeFinished?.invoke()
+                        onValueChangeState.value(target.coerceIn(valueRange.start, valueRange.endInclusive))
+                        onFinishedState.value?.invoke()
                         true
                     }
                 }
@@ -593,38 +647,70 @@ private fun PulseThinSlider(
                     Modifier
                 } else {
                     Modifier.pointerInput(valueRange) {
-                fun report(x: Float) {
-                    // Map x via thumb-centre travel so thumb tracks finger.
-                    val thumbPx = PulseTokens.SeekThumbSizeActive.toPx()
-                    val usable = (size.width - thumbPx).coerceAtLeast(1f)
-                    val f = ((x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
-                    onValueChange(rangeStart + f * rangeSpan)
-                }
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    dragging = true
-                    hapticsState.value.sliderTick()
-                    report(down.position.x)
-                    try {
-                        var finished = false
-                        while (!finished) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: break
-                            if (change.pressed) {
-                                change.consume()
-                                report(change.position.x)
-                            } else {
-                                finished = true
+                        fun report(x: Float) {
+                            // Map x via thumb-centre travel so thumb tracks finger.
+                            val thumbPx = PulseTokens.SeekThumbSizeActive.toPx()
+                            val usable = (size.width - thumbPx).coerceAtLeast(1f)
+                            val f = ((x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
+                            onValueChangeState.value(rangeStart + f * rangeSpan)
+                        }
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val slop = viewConfiguration.touchSlop
+                            var started = false
+                            var completed = false
+                            try {
+                                // Decide direction before consuming: a mostly
+                                // vertical move belongs to the scrolling parent,
+                                // so settings lists can still scroll over a slider.
+                                var change = down
+                                while (!started) {
+                                    val event = awaitPointerEvent()
+                                    change = event.changes.firstOrNull() ?: return@awaitEachGesture
+                                    if (!change.pressed) {
+                                        // Plain tap: jump to the tapped value.
+                                        down.consume()
+                                        dragging = true
+                                        hapticsState.value.sliderTick()
+                                        report(change.position.x)
+                                        started = true
+                                        break
+                                    }
+                                    val dx = change.position.x - down.position.x
+                                    val dy = change.position.y - down.position.y
+                                    if (kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                                        return@awaitEachGesture
+                                    }
+                                    if (kotlin.math.abs(dx) > slop) {
+                                        down.consume()
+                                        change.consume()
+                                        dragging = true
+                                        hapticsState.value.sliderTick()
+                                        report(change.position.x)
+                                        started = true
+                                    }
+                                }
+                                if (change.pressed) {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val c = event.changes.firstOrNull() ?: break
+                                        if (c.pressed) {
+                                            c.consume()
+                                            report(c.position.x)
+                                        } else {
+                                            break
+                                        }
+                                    }
+                                }
+                                completed = true
+                                hapticsState.value.sliderRelease()
+                                onFinishedState.value?.invoke()
+                            } finally {
+                                dragging = false
+                                // Cancelled mid-drag: roll the caller's draft back.
+                                if (started && !completed) onCancelledState.value?.invoke()
                             }
                         }
-                        hapticsState.value.sliderRelease()
-                        onValueChangeFinished?.invoke()
-                    } finally {
-                        // Reset visuals on cancel too (no commit then).
-                        dragging = false
-                    }
-                }
                     }
                 },
             ),
@@ -680,6 +766,7 @@ fun PulseTextField(
     placeholder: String? = null,
     leadingIcon: (@Composable () -> Unit)? = null,
     showClear: Boolean = false,
+    clearLabel: String = "clear",
     autoFocus: Boolean = false,
     imeAction: ImeAction = ImeAction.Done,
     onImeAction: (() -> Unit)? = null,
@@ -709,7 +796,7 @@ fun PulseTextField(
             trailingIcon = if (showClear && value.isNotEmpty()) {
                 {
                     PulseIconButton(onClick = { onValueChange("") }) {
-                        Icon(Icons.Filled.Close, contentDescription = "clear", tint = palette.textMuted)
+                        Icon(Icons.Filled.Close, contentDescription = clearLabel, tint = palette.textMuted)
                     }
                 }
             } else {
@@ -750,10 +837,12 @@ fun PulseDialogSurface(content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
+            .heightIn(max = 560.dp)
             .imePadding()
             .clip(RoundedCornerShape(PulseTokens.RadiusDialog))
             .background(palette.elevated)
             .border(1.dp, palette.border, RoundedCornerShape(PulseTokens.RadiusDialog))
+            .verticalScroll(rememberScrollState())
             .padding(PulseTokens.Space5),
     ) { content() }
 }
@@ -782,33 +871,39 @@ fun PulseSortDialog(
                 color = palette.text,
             )
             Spacer(Modifier.height(PulseTokens.Space3))
-            for ((key, label) in options) {
-                val selected = key == selectedKey
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = PulseTokens.MinTouchTarget)
-                        .clip(RoundedCornerShape(PulseTokens.Radius2))
-                        .background(if (selected) palette.interactive else Color.Transparent)
-                        .pulseClickable { onSelect(key) }
-                        .padding(horizontal = PulseTokens.Space3),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = palette.text,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (selected) {
+            Column(
+                Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                for ((key, label) in options) {
+                    val selected = key == selectedKey
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = PulseTokens.MinTouchTarget)
+                            .clip(RoundedCornerShape(PulseTokens.Radius2))
+                            .background(if (selected) palette.interactive else Color.Transparent)
+                            .pulseClickable { onSelect(key) }
+                            .padding(horizontal = PulseTokens.Space3),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            if (ascending) "↑" else "↓",
-                            color = PulseTokens.Accent,
+                            label,
                             style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = palette.text,
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.width(PulseTokens.Space2))
-                        Icon(Icons.Filled.Check, contentDescription = null, tint = PulseTokens.Accent)
+                        if (selected) {
+                            Text(
+                                if (ascending) "↑" else "↓",
+                                color = PulseTokens.Accent,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Spacer(Modifier.width(PulseTokens.Space2))
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = PulseTokens.Accent)
+                        }
                     }
                 }
             }
@@ -857,6 +952,7 @@ fun MenuItem(icon: ImageVector, label: String, danger: Boolean = false, onClick:
         Modifier
             .fillMaxWidth()
             .heightIn(min = PulseTokens.MinTouchTarget)
+            .clip(RoundedCornerShape(PulseTokens.Radius2))
             .pulseClickable { onClick() }
             .padding(horizontal = PulseTokens.Space2),
         verticalAlignment = Alignment.CenterVertically,
@@ -884,7 +980,7 @@ fun InfoRow(label: String, value: String) {
     }
 }
 
-/** Shared ⋮ track menu; owns its sub-dialogs so call sites can't drift. [playlistId] adds remove-from-playlist (id only). */
+/** Shared ⋮ track menu; one dialog host, sub-pages switch inside it so the dim never flashes. */
 @Composable
 fun TrackMenuHost(
     vm: AppViewModel,
@@ -895,135 +991,109 @@ fun TrackMenuHost(
     val palette = pulsePalette
     val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
-    var showPickPlaylist by remember { mutableStateOf(false) }
-    var showInfo by remember { mutableStateOf(false) }
-    var showDeleteFile by remember { mutableStateOf(false) }
+    // 0 = menu, 1 = pick playlist, 2 = info, 3 = delete file.
+    var page by remember { mutableStateOf(0) }
     val liveTrack = data.tracks.find { it.id == track.id } ?: track
 
-    if (!showPickPlaylist && !showInfo && !showDeleteFile) {
-        AlertDialog(
-            onDismissRequest = { haptics.tap(); onDismiss() },
-            containerColor = palette.elevated,
-            shape = RoundedCornerShape(PulseTokens.RadiusDialog),
-            title = {
-                MarqueeText(
+    AlertDialog(
+        onDismissRequest = {
+            haptics.tap()
+            if (page != 0) page = 0 else onDismiss()
+        },
+        containerColor = palette.elevated,
+        shape = RoundedCornerShape(PulseTokens.RadiusDialog),
+        title = {
+            when (page) {
+                1 -> Text(vm.t("playlist"), color = palette.text)
+                2 -> Text(vm.t("trackInfo"), color = palette.text)
+                3 -> Text(vm.t("deleteFile"), color = palette.text)
+                else -> MarqueeText(
                     liveTrack.displayTitle,
                     style = MaterialTheme.typography.headlineSmall,
                     color = palette.text,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            },
-            text = {
-                Column {
-                    MenuItem(Icons.Filled.PlayArrow, vm.t("playNext")) {
-                        vm.playNext(liveTrack); onDismiss(); vm.showToast(vm.t("queuedNext"))
-                    }
-                    MenuItem(Icons.Filled.QueueMusic, vm.t("addToQueue")) {
-                        vm.addToQueue(liveTrack); onDismiss(); vm.showToast(vm.t("queuedAdded"))
-                    }
-                    MenuItem(Icons.Filled.QueueMusic, vm.t("addToPlaylist")) {
-                        showPickPlaylist = true
-                    }
-                    MenuItem(
-                        if (liveTrack.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        if (liveTrack.favorite) vm.t("removeFavorite") else vm.t("addFavorite"),
-                    ) {
-                        vm.toggleFavorite(liveTrack.id); onDismiss()
-                    }
-                    MenuItem(Icons.Filled.Info, vm.t("trackInfo")) { showInfo = true }
-                    if (playlistId != null) {
-                        MenuItem(Icons.Filled.RemoveCircleOutline, vm.t("removeFromPlaylist")) {
-                            vm.removeFromPlaylist(playlistId, liveTrack.id); onDismiss()
+            }
+        },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                when (page) {
+                    1 -> {
+                        if (data.playlists.isEmpty()) {
+                            Text(vm.t("playlistsEmptyHint"), color = palette.textSecondary)
+                        }
+                        for (playlist in data.playlists) {
+                            PulseTextButton(onClick = {
+                                vm.addToPlaylist(playlist.id, liveTrack)
+                                onDismiss()
+                                vm.showToast(vm.t("songsAdded", 1))
+                            }) { Text(playlist.name) }
                         }
                     }
-                    MenuItem(Icons.Filled.Delete, vm.t("deleteFile"), danger = true) {
-                        showDeleteFile = true
+                    2 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        InfoRow(vm.t("sortTitle"), liveTrack.displayTitle)
+                        if (liveTrack.artist.isNotBlank()) InfoRow(vm.t("sortArtist"), liveTrack.artist)
+                        if (liveTrack.album.isNotBlank()) InfoRow(vm.t("sortAlbum"), liveTrack.album)
+                        InfoRow(vm.t("infoDuration"), formatDuration(liveTrack.durationMs))
+                        InfoRow(vm.t("infoSize"), "%.1f MB".format(liveTrack.fileSizeBytes / (1024.0 * 1024.0)))
+                        if (liveTrack.addedAt > 0) {
+                            InfoRow(vm.t("infoAdded"), DateFormat.getDateInstance().format(Date(liveTrack.addedAt)))
+                        }
+                        InfoRow(vm.t("infoPath"), liveTrack.path)
                     }
-                    MenuItem(Icons.Filled.Delete, vm.t("removeFromLibrary"), danger = true) {
-                        vm.removeTrackFromLibrary(liveTrack.id); onDismiss(); vm.showToast(vm.t("musicDeleted"))
+                    3 -> Text(
+                        "${liveTrack.displayTitle}\n\n${vm.t("deleteFileConfirm")}",
+                        color = palette.textSecondary,
+                    )
+                    else -> {
+                        MenuItem(Icons.Filled.PlayArrow, vm.t("playNext")) {
+                            vm.playNext(liveTrack); onDismiss(); vm.showToast(vm.t("queuedNext"))
+                        }
+                        MenuItem(Icons.Filled.QueueMusic, vm.t("addToQueue")) {
+                            vm.addToQueue(liveTrack); onDismiss(); vm.showToast(vm.t("queuedAdded"))
+                        }
+                        MenuItem(Icons.Filled.QueueMusic, vm.t("addToPlaylist")) { page = 1 }
+                        MenuItem(
+                            if (liveTrack.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            if (liveTrack.favorite) vm.t("removeFavorite") else vm.t("addFavorite"),
+                        ) {
+                            vm.toggleFavorite(liveTrack.id); onDismiss()
+                        }
+                        MenuItem(Icons.Filled.Info, vm.t("trackInfo")) { page = 2 }
+                        if (playlistId != null) {
+                            MenuItem(Icons.Filled.RemoveCircleOutline, vm.t("removeFromPlaylist")) {
+                                vm.removeFromPlaylist(playlistId, liveTrack.id); onDismiss()
+                            }
+                        }
+                        MenuItem(Icons.Filled.Delete, vm.t("deleteFile"), danger = true) { page = 3 }
+                        MenuItem(Icons.Filled.Delete, vm.t("removeFromLibrary"), danger = true) {
+                            vm.removeTrackFromLibrary(liveTrack.id); onDismiss(); vm.showToast(vm.t("musicDeleted"))
+                        }
                     }
                 }
-            },
-            confirmButton = { PulseTextButton(onClick = { onDismiss() }) { Text(vm.t("close")) } },
-        )
-    }
-
-    if (showPickPlaylist) {
-        AlertDialog(
-            onDismissRequest = { haptics.tap(); showPickPlaylist = false; onDismiss() },
-            containerColor = palette.elevated,
-            shape = RoundedCornerShape(PulseTokens.RadiusDialog),
-            title = { Text(vm.t("playlist"), color = palette.text) },
-            text = {
-                Column {
-                    if (data.playlists.isEmpty()) {
-                        Text(vm.t("playlistsEmptyHint"), color = palette.textSecondary)
-                    }
-                    for (p in data.playlists) {
-                        PulseTextButton(onClick = {
-                            vm.addToPlaylist(p.id, liveTrack)
-                            showPickPlaylist = false
-                            onDismiss()
-                            vm.showToast(vm.t("songsAdded", 1))
-                        }) { Text(p.name) }
-                    }
-                }
-            },
-            confirmButton = {
-                PulseTextButton(onClick = { showPickPlaylist = false; onDismiss() }) { Text(vm.t("close")) }
-            },
-        )
-    }
-
-    if (showInfo) {
-        AlertDialog(
-            onDismissRequest = { haptics.tap(); showInfo = false; onDismiss() },
-            containerColor = palette.elevated,
-            shape = RoundedCornerShape(PulseTokens.RadiusDialog),
-            title = { Text(vm.t("trackInfo"), color = palette.text) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    InfoRow(vm.t("sortTitle"), liveTrack.displayTitle)
-                    if (liveTrack.artist.isNotBlank()) InfoRow(vm.t("sortArtist"), liveTrack.artist)
-                    if (liveTrack.album.isNotBlank()) InfoRow(vm.t("sortAlbum"), liveTrack.album)
-                    InfoRow(vm.t("infoDuration"), formatDuration(liveTrack.durationMs))
-                    InfoRow(vm.t("infoSize"), "%.1f MB".format(liveTrack.fileSizeBytes / (1024.0 * 1024.0)))
-                    if (liveTrack.addedAt > 0) {
-                        InfoRow(vm.t("infoAdded"), DateFormat.getDateInstance().format(Date(liveTrack.addedAt)))
-                    }
-                    InfoRow(vm.t("infoPath"), liveTrack.path)
-                }
-            },
-            confirmButton = {
-                PulseTextButton(onClick = { showInfo = false; onDismiss() }) { Text(vm.t("close")) }
-            },
-        )
-    }
-
-    if (showDeleteFile) {
-        AlertDialog(
-            onDismissRequest = { haptics.tap(); showDeleteFile = false; onDismiss() },
-            containerColor = palette.elevated,
-            shape = RoundedCornerShape(PulseTokens.RadiusDialog),
-            title = { Text(vm.t("deleteFile"), color = palette.text) },
-            text = {
-                Text(
-                    "${liveTrack.displayTitle}\n\n${vm.t("deleteFileConfirm")}",
-                    color = palette.textSecondary,
-                )
-            },
-            confirmButton = {
+            }
+        },
+        confirmButton = {
+            if (page == 3) {
                 PulseTextButton(kind = HapticKind.REJECT, onClick = {
                     vm.requestDeleteFile(liveTrack)
-                    showDeleteFile = false
                     onDismiss()
                 }) { Text(vm.t("delete"), color = PulseTokens.Error) }
-            },
-            dismissButton = {
-                PulseTextButton(onClick = { showDeleteFile = false; onDismiss() }) { Text(vm.t("cancel")) }
-            },
-        )
-    }
+            } else {
+                PulseTextButton(onClick = { onDismiss() }) { Text(vm.t("close")) }
+            }
+        },
+        dismissButton = {
+            when {
+                page == 3 -> PulseTextButton(onClick = { page = 0 }) { Text(vm.t("cancel")) }
+                page != 0 -> PulseTextButton(onClick = { page = 0 }) { Text(vm.t("back")) }
+            }
+        },
+    )
 }
 
 
@@ -1081,6 +1151,10 @@ fun PulseSpeedChips(
                         if (isSelected) PulseTokens.Accent else palette.border,
                         RoundedCornerShape(PulseTokens.RadiusPill),
                     )
+                    .semantics {
+                        role = Role.RadioButton
+                        selected = isSelected
+                    }
                     .pulseClickable { onSelect(preset) }
                     .padding(horizontal = PulseTokens.Space4),
                 contentAlignment = Alignment.Center,

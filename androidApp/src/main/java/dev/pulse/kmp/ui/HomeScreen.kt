@@ -37,7 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.pulse.kmp.data.SortTracks
 import dev.pulse.kmp.data.Track
 import java.text.DateFormat
@@ -61,11 +65,22 @@ fun HomeScreen(
 ) {
     val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
-    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    // Only current/playing: position ticks must not recompose the list.
+    val playback by remember {
+        vm.snapshot
+            .map { it.currentId to it.playing }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = "" to false)
     val updateHint by vm.updateHint.collectAsStateWithLifecycle()
 
-    var query by remember { mutableStateOf("") }
-    var favOnly by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var favOnly by rememberSaveable { mutableStateOf(false) }
+    // Debounce the expensive filter+sort; the text field stays instant.
+    var debouncedQuery by rememberSaveable { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        kotlinx.coroutines.delay(150L)
+        debouncedQuery = query
+    }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     var confirmClearLibrary by remember { mutableStateOf(false) }
     var showSort by remember { mutableStateOf(false) }
@@ -74,9 +89,9 @@ fun HomeScreen(
     val sortKey = data.settings.librarySortKey
     val sortDir = data.settings.librarySortDir
 
-    val visible = remember(data.tracks, query, favOnly, sortKey, sortDir) {
+    val visible = remember(data.tracks, debouncedQuery, favOnly, sortKey, sortDir) {
         val base = if (favOnly) data.tracks.filter { it.favorite } else data.tracks
-        val filtered = dev.pulse.kmp.data.TrackSearch.filter(base, query)
+        val filtered = dev.pulse.kmp.data.TrackSearch.filter(base, debouncedQuery)
         SortTracks.sort(filtered, sortKey, sortDir)
     }
     val recent = remember(data.tracks) {
@@ -104,7 +119,7 @@ fun HomeScreen(
                 }
                 PulseIconButton(onClick = { goSettings() }) { Icon(Icons.Filled.Settings, contentDescription = vm.t("settings")) }
                 Box {
-                    PulseIconButton(onClick = { showHomeMenu = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = "menu") }
+                    PulseIconButton(onClick = { showHomeMenu = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = vm.t("menu")) }
                     DropdownMenu(
                         expanded = showHomeMenu,
                         onDismissRequest = { haptics.tap(); showHomeMenu = false },
@@ -145,7 +160,7 @@ fun HomeScreen(
                     )
                     PulseTextButton(onClick = { vm.checkForUpdateNow() }) { Text(vm.t("downloadUpdate")) }
                     PulseIconButton(onClick = { vm.dismissUpdateHint() }) {
-                        Icon(Icons.Filled.Close, contentDescription = "dismiss")
+                        Icon(Icons.Filled.Close, contentDescription = vm.t("dismiss"))
                     }
                 }
             }
@@ -167,6 +182,7 @@ fun HomeScreen(
                     placeholder = vm.t("searchHint"),
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     showClear = true,
+                    clearLabel = vm.t("clear"),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
             }
@@ -262,8 +278,9 @@ fun HomeScreen(
             else -> items(visible, key = { it.id }) { tr ->
                 TrackRow(
                     track = tr,
-                    isCurrent = snapshot.currentId == tr.id,
-                    isPlaying = snapshot.playing,
+                    isCurrent = playback.first == tr.id,
+                    isPlaying = playback.second && playback.first == tr.id,
+                    menuLabel = vm.t("menu"),
                     onClick = { vm.playTrack(tr, visible); openPlayer() },
                     onMenu = { menuTrack = tr },
                 )

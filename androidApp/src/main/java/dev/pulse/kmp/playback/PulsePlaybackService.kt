@@ -171,6 +171,9 @@ class PulsePlaybackService : MediaSessionService() {
     }
 
     private fun createPlayerAndSession() {
+        // Settings first: seek increments below and repeat/shuffle/speed/volume
+        // must honour persisted prefs even when the UI never ran (resumption).
+        PlaybackStore.applyPersistedSettings(this)
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -188,10 +191,10 @@ class PulsePlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(PlaybackStore.skipBackwardMs)
             .setSeekForwardIncrementMs(PlaybackStore.skipForwardMs)
             .build()
-        player.repeatMode = Player.REPEAT_MODE_ALL
         player.addListener(playbackListener)
         exoPlayer = player
         PlaybackStore.player = player
+        PlaybackStore.applyPersistedSettings(this)
         PlaybackStore.enforceSpeed()
         PlaybackStore.setAppContext(this)
 
@@ -271,11 +274,12 @@ class PulsePlaybackService : MediaSessionService() {
                     val items: List<QueueItemData>
                     val startIndex: Int
                     val startPositionMs: Long
-                    if (PlaybackStore.fullQueue.isNotEmpty()) {
+                    val liveSnap = PlaybackStore.snapshot()
+                    val liveIndex = PlaybackStore.fullQueue.indexOfFirst { it.id == liveSnap.currentId }
+                    if (PlaybackStore.fullQueue.isNotEmpty() && liveIndex >= 0) {
                         items = PlaybackStore.fullQueue
-                        val snap = PlaybackStore.snapshot()
-                        startIndex = items.indexOfFirst { it.id == snap.currentId }.coerceAtLeast(0)
-                        startPositionMs = snap.positionMs
+                        startIndex = liveIndex
+                        startPositionMs = liveSnap.positionMs
                     } else {
                         val repo = dev.pulse.kmp.data.LibraryRepository(filesDir)
                         val data = repo.load()
@@ -293,8 +297,14 @@ class PulsePlaybackService : MediaSessionService() {
                             )
                         }
                         val currentId = state?.lastCurrentId ?: data.lastCurrentId
-                        startIndex = items.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
-                        startPositionMs = state?.lastPositionMs ?: data.lastPositionMs
+                        val foundIndex = items.indexOfFirst { it.id == currentId }
+                        startIndex = foundIndex.coerceAtLeast(0)
+                        // Current track gone from queue: never apply its position to track one.
+                        startPositionMs = if (foundIndex >= 0) {
+                            state?.lastPositionMs ?: data.lastPositionMs
+                        } else {
+                            0L
+                        }
                         if (items.isNotEmpty()) {
                             PlaybackStore.restoreFullQueue(items)
                         }
@@ -349,8 +359,7 @@ class PulsePlaybackService : MediaSessionService() {
         if (PlaybackStore.player === exoPlayer) {
             PlaybackStore.player = null
         }
-        PlaybackStore.pendingQueue = null
-        PlaybackStore.collapsed = false
+        PlaybackStore.onServiceDestroyed()
         mediaSession?.let { session ->
             session.player.release()
             session.release()

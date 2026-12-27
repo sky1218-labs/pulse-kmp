@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.pulse.kmp.data.Playlist
 import dev.pulse.kmp.data.Track
 
@@ -61,7 +64,7 @@ import dev.pulse.kmp.data.Track
 fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String) -> Unit, openFavorites: () -> Unit) {
     val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var showSort by remember { mutableStateOf(false) }
     val sortKey = data.settings.playlistSortKey
     val sortDir = data.settings.playlistSortDir
@@ -93,6 +96,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                 placeholder = vm.t("searchHint"),
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 showClear = true,
+                clearLabel = vm.t("clear"),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -110,7 +114,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                 }
             }
             // Cover = first track artwork. Pinned Favorites card is always first.
-            val byId = data.tracks.associateBy { it.id }
+            val byId = remember(data.tracks) { data.tracks.associateBy { it.id } }
             val favCount = remember(data.tracks) {
                 dev.pulse.kmp.data.Favorites.favoriteTracks(data.tracks).size
             }
@@ -216,7 +220,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                                 }
                                 Box(Modifier.align(Alignment.TopEnd)) {
                                     PulseIconButton(onClick = { menu = p }) {
-                                        Icon(Icons.Filled.MoreVert, contentDescription = "menu", tint = pulsePalette.text)
+                                        Icon(Icons.Filled.MoreVert, contentDescription = vm.t("menu"), tint = pulsePalette.text)
                                     }
                                     DropdownMenu(
                                         expanded = menu == p,
@@ -305,13 +309,22 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     label = vm.t("playlistName"),
                     placeholder = vm.t("playlistName"),
                     autoFocus = true,
-                    onImeAction = { vm.createPlaylist(name); creating = false },
+                    clearLabel = vm.t("clear"),
+                    onImeAction = {
+                        if (name.isNotBlank()) {
+                            vm.createPlaylist(name.trim()); creating = false
+                        }
+                    },
                 )
                 Spacer(Modifier.height(PulseTokens.Space5))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     PulseTextButton(onClick = { creating = false }) { Text(vm.t("cancel")) }
                     Spacer(Modifier.width(PulseTokens.Space2))
-                    PulseButton(kind = HapticKind.CONFIRM, onClick = { vm.createPlaylist(name); creating = false }) { Text(vm.t("create")) }
+                    PulseButton(
+                        kind = HapticKind.CONFIRM,
+                        enabled = name.isNotBlank(),
+                        onClick = { vm.createPlaylist(name.trim()); creating = false },
+                    ) { Text(vm.t("create")) }
                 }
             }
         }
@@ -332,13 +345,22 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     label = vm.t("playlistName"),
                     placeholder = vm.t("playlistName"),
                     autoFocus = true,
-                    onImeAction = { vm.renamePlaylist(p.id, renameText); renaming = null },
+                    clearLabel = vm.t("clear"),
+                    onImeAction = {
+                        if (renameText.isNotBlank()) {
+                            vm.renamePlaylist(p.id, renameText.trim()); renaming = null
+                        }
+                    },
                 )
                 Spacer(Modifier.height(PulseTokens.Space5))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     PulseTextButton(onClick = { renaming = null }) { Text(vm.t("cancel")) }
                     Spacer(Modifier.width(PulseTokens.Space2))
-                    PulseButton(kind = HapticKind.CONFIRM, onClick = { vm.renamePlaylist(p.id, renameText); renaming = null }) { Text(vm.t("confirm")) }
+                    PulseButton(
+                        kind = HapticKind.CONFIRM,
+                        enabled = renameText.isNotBlank(),
+                        onClick = { vm.renamePlaylist(p.id, renameText.trim()); renaming = null },
+                    ) { Text(vm.t("confirm")) }
                 }
             }
         }
@@ -360,14 +382,18 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
 fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Unit, openPlayer: () -> Unit) {
     val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
-    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    val playback by remember {
+        vm.snapshot
+            .map { it.currentId to it.playing }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = "" to false)
     val playlist = data.playlists.find { it.id == playlistId }
     if (playlist == null) {
         LaunchedBack(goBack)
         return
     }
-    val byId = data.tracks.associateBy { it.id }
-    val tracks = playlist.trackIds.mapNotNull { byId[it] }
+    val byId = remember(data.tracks) { data.tracks.associateBy { it.id } }
+    val tracks = remember(playlist.trackIds, byId) { playlist.trackIds.mapNotNull { byId[it] } }
     var showTrackSort by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
@@ -380,7 +406,10 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
             PulseIconButton(onClick = { showTrackSort = true }) {
                 Icon(Icons.Filled.Sort, contentDescription = vm.t("sortPlaylistTracks"))
             }
-            PulseButton(onClick = { if (tracks.isNotEmpty()) { vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
+            PulseButton(
+                enabled = tracks.isNotEmpty(),
+                onClick = { if (tracks.isNotEmpty()) { vm.playTrack(tracks.first(), tracks); openPlayer() } },
+            ) {
                 Text(vm.t("nowPlaying"))
             }
         }
@@ -388,8 +417,9 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
         var localTracks by remember(playlist.id) { mutableStateOf(tracks) }
         val lazyListState = rememberLazyListState()
         val reorderState = rememberReorderableLazyListState(lazyListState) { from, to ->
+            // Local only while dragging; writing data per step recomposes
+            // and re-saves the whole library on every row crossed.
             localTracks = localTracks.toMutableList().apply { add(to.index, removeAt(from.index)) }
-            vm.setPlaylistTrackIds(playlist.id, localTracks.map { it.id })
         }
         androidx.compose.runtime.LaunchedEffect(playlist.trackIds, data.tracks) {
             if (!reorderState.isAnyItemDragging) localTracks = tracks
@@ -404,7 +434,10 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
                     var wasDragging by remember { mutableStateOf(false) }
                     androidx.compose.runtime.LaunchedEffect(isDragging) {
                         if (isDragging && !wasDragging) haptics.dragStart()
-                        if (!isDragging && wasDragging) haptics.dragEnd()
+                        if (!isDragging && wasDragging) {
+                            haptics.dragEnd()
+                            vm.setPlaylistTrackIds(playlist.id, localTracks.map { it.id })
+                        }
                         wasDragging = isDragging
                     }
                     Row(
@@ -422,8 +455,9 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
                         Box(Modifier.weight(1f)) {
                             TrackRow(
                                 track = tr,
-                                isCurrent = snapshot.currentId == tr.id,
-                                isPlaying = snapshot.playing,
+                                isCurrent = playback.first == tr.id,
+                                isPlaying = playback.second && playback.first == tr.id,
+                                menuLabel = vm.t("menu"),
                                 onClick = { vm.playTrack(tr, localTracks); openPlayer() },
                                 onMenu = { menuTrack = tr },
                             )
@@ -477,7 +511,11 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
 fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit) {
     val haptics = rememberPulseHaptics()
     val data by vm.data.collectAsStateWithLifecycle()
-    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    val playback by remember {
+        vm.snapshot
+            .map { it.currentId to it.playing }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = "" to false)
     val tracks = remember(data.tracks) { dev.pulse.kmp.data.Favorites.favoriteTracks(data.tracks) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
 
@@ -488,7 +526,10 @@ fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit
                 Text(vm.t("favorites"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(vm.t("songsCount", tracks.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            PulseButton(onClick = { if (tracks.isNotEmpty()) { vm.playTrack(tracks.first(), tracks); openPlayer() } }) {
+            PulseButton(
+                enabled = tracks.isNotEmpty(),
+                onClick = { if (tracks.isNotEmpty()) { vm.playTrack(tracks.first(), tracks); openPlayer() } },
+            ) {
                 Text(vm.t("nowPlaying"))
             }
         }
@@ -515,8 +556,9 @@ fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit
                 items(tracks, key = { it.id }) { tr ->
                     TrackRow(
                         track = tr,
-                        isCurrent = snapshot.currentId == tr.id,
-                        isPlaying = snapshot.playing,
+                        isCurrent = playback.first == tr.id,
+                        isPlaying = playback.second && playback.first == tr.id,
+                        menuLabel = vm.t("menu"),
                         onClick = { vm.playTrack(tr, tracks); openPlayer() },
                         onMenu = { menuTrack = tr },
                     )
