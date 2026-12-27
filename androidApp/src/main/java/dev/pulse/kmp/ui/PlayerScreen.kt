@@ -160,7 +160,6 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             sleepDeadline,
                             MaterialTheme.typography.labelLarge,
                             PulseTokens.Accent,
-                            withPrefix = false,
                         )
                     } else if (sleepEndOfTrack) {
                         Text(
