@@ -570,3 +570,11 @@ GitHub Releases API、不上傳任何資料、離線/失敗不跳錯誤。
 內嵌為字串常數，不加依賴。只做字元級折疊、不做詞彙轉換：
 詞彙轉換選錯詞會藏掉真匹配，字元折疊最多多出結果，符合搜尋
 寧可多不可少的原則。代價是 APK 多一張壓縮後約數 KB 的表。
+
+## (an) 模擬器 gate 加速：ATD 映像（1.0.14 後）
+
+launch-core/launch-ui 改用 google_atd 系統映像（Automated Test
+Device，無 Play 服務包袱；Pulse 不依賴 Play 服務），emulator
+加 -camera-back/front none，launch-ui 寫死等待 2–3 秒降為 1 秒
+（斷言本來就用 wait_for_text 輪詢）。快取 key 同步換新，第一次
+跑是冷快取、第二次起才是暖快取的公平數字。

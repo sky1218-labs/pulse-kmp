@@ -314,7 +314,7 @@ jobs:
         id: sdk-cache
         with:
           path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
+          key: android-sdk-37.1-bt36-emu34atd
 
       - name: Link cached SDK packages
         run: |
@@ -338,11 +338,11 @@ jobs:
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
           fi
-          if [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
+          if [ -d "$ANDROID_HOME/system-images/android-34/google_atd/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
             echo "Emulator image already present (cache restore); skipping sdkmanager"
           else
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "emulator" "system-images;android-34;google_apis;x86_64"
+            "$SDKMANAGER" "emulator" "system-images;android-34;google_atd;x86_64"
           fi
 
       - name: Stage SDK packages for cache
@@ -358,7 +358,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
+          key: android-sdk-37.1-bt36-emu34atd
 
       - name: Enable KVM
         run: |
@@ -380,7 +380,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-34-google_apis-x86_64-pixel_6-v2
+          key: avd-34-google_atd-x86_64-pixel_6-v3
 
       - name: Delete AVD lockfiles from cache
         if: steps.avd-cache.outputs.cache-hit == 'true'
@@ -391,12 +391,12 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
-          target: google_apis
+          target: google_atd
           arch: x86_64
           profile: pixel_6
           force-avd-creation: false
           disable-animations: false
-          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 4 -memory 4096
+          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
           # Single line on purpose (see below). The settle script
           # waits for first-boot work to drain so the saved
           # snapshot resumes into a quiet system.
@@ -411,12 +411,12 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
-          target: google_apis
+          target: google_atd
           arch: x86_64
           profile: pixel_6
           force-avd-creation: false
           disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 4 -memory 4096
+          emulator-options: -no-snapshot-save -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
           # Single line on purpose: the runner executes script lines
           # separately, so multi-line shell state (variables) is lost.
           script: bash ci/launch-core.sh
@@ -453,7 +453,7 @@ jobs:
         id: sdk-cache
         with:
           path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
+          key: android-sdk-37.1-bt36-emu34atd
 
       - name: Link cached SDK packages
         run: |
@@ -477,11 +477,11 @@ jobs:
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
           fi
-          if [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
+          if [ -d "$ANDROID_HOME/system-images/android-34/google_atd/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
             echo "Emulator image already present (cache restore); skipping sdkmanager"
           else
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "emulator" "system-images;android-34;google_apis;x86_64"
+            "$SDKMANAGER" "emulator" "system-images;android-34;google_atd;x86_64"
           fi
 
       - name: Stage SDK packages for cache
@@ -497,7 +497,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
+          key: android-sdk-37.1-bt36-emu34atd
 
       - name: Enable KVM
         run: |
@@ -512,7 +512,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-34-google_apis-x86_64-pixel_6-v2
+          key: avd-34-google_atd-x86_64-pixel_6-v3
 
       - name: Delete AVD lockfiles from cache
         if: steps.avd-cache.outputs.cache-hit == 'true'
@@ -523,12 +523,12 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
-          target: google_apis
+          target: google_atd
           arch: x86_64
           profile: pixel_6
           force-avd-creation: false
           disable-animations: false
-          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 4 -memory 4096
+          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
           script: bash ci/avd-settle.sh
 
       - name: Start adb server
@@ -540,12 +540,12 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
-          target: google_apis
+          target: google_atd
           arch: x86_64
           profile: pixel_6
           force-avd-creation: false
           disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 4 -memory 4096
+          emulator-options: -no-snapshot-save -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
           script: bash ci/launch-ui.sh
 
       - name: Upload launch evidence
