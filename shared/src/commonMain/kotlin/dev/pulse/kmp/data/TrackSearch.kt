@@ -15,7 +15,7 @@ object TrackSearch {
             track.artist,
             track.album,
             track.path.substringAfterLast('/'),
-        ).map { it.lowercase() }
+        ).map { ChineseFold.fold(it.lowercase()) }
         return keywords.all { kw -> fields.any { it.contains(kw) } }
     }
 
@@ -29,10 +29,10 @@ object TrackSearch {
     fun matchesName(name: String, query: String): Boolean {
         val keywords = keywords(query)
         if (keywords.isEmpty()) return true
-        val n = name.lowercase()
+        val n = ChineseFold.fold(name.lowercase())
         return keywords.all { n.contains(it) }
     }
 
     private fun keywords(query: String): List<String> =
-        query.trim().lowercase().split(WHITESPACE).filter { it.isNotEmpty() }
+        ChineseFold.fold(query.trim().lowercase()).split(WHITESPACE).filter { it.isNotEmpty() }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.14 — search matches Traditional and Simplified Chinese (2026-12-28)
+
+- **Search now crosses Chinese scripts.** Typing 音乐 finds 音樂,
+  and typing 音樂 finds 音乐 — in track search and playlist-name
+  search alike. Character-level folding (OpenCC table), no phrase
+  conversion, so results can only grow, never hide a real match.
+
 ## 1.0.13 — audit fixes: volume sticks, updates read right (2026-12-28)
 
 - **Volume and speed now stick.** Adjusting volume or playback

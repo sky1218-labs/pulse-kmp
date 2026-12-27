@@ -77,6 +77,36 @@ class TrackSearchTest {
     }
 
     @Test
+    fun simplifiedQueryFindsTraditionalTitle() {
+        val t = track("a", title = "音樂播放器", artist = "周杰倫", album = "葉惠美")
+        assertTrue(TrackSearch.matches(t, "音乐"))
+        assertTrue(TrackSearch.matches(t, "周杰伦"))
+        assertTrue(TrackSearch.matches(t, "叶惠美"))
+        assertTrue(TrackSearch.matches(t, "音乐 周杰伦"))
+    }
+
+    @Test
+    fun traditionalQueryFindsSimplifiedTitle() {
+        val t = track("a", title = "音乐播放器", artist = "周杰伦", path = "/music/爱在西元前.mp3")
+        assertTrue(TrackSearch.matches(t, "音樂"))
+        assertTrue(TrackSearch.matches(t, "周杰倫"))
+        assertTrue(TrackSearch.matches(t, "愛在西元前"))
+    }
+
+    @Test
+    fun crossScriptStillStrict() {
+        val t = track("a", title = "音樂播放器")
+        assertFalse(TrackSearch.matches(t, "音乐盒")) // folded, but not a substring
+        assertFalse(TrackSearch.matches(t, "视频"))
+    }
+
+    @Test
+    fun playlistNameCrossScript() {
+        assertTrue(TrackSearch.matchesName("我的有聲書清單", "有声书"))
+        assertTrue(TrackSearch.matchesName("我的有声书清单", "有聲書"))
+    }
+
+    @Test
     fun playlistNameMatchingIsStrictAnd() {
         assertTrue(TrackSearch.matchesName("我的有聲書清單", "有聲書"))
         assertTrue(TrackSearch.matchesName("我的有聲書清單", "我的 清單"))
