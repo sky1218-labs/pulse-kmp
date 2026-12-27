@@ -162,6 +162,12 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             PulseTokens.Accent,
                             withPrefix = false,
                         )
+                    } else if (sleepEndOfTrack) {
+                        Text(
+                            vm.t("sleepEndOfTrack"),
+                            color = PulseTokens.Accent,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                     PulseIconButton(onClick = { showSleep = true }) {
                         Icon(
@@ -423,16 +429,6 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             color = palette.textSecondary,
                         )
                     }
-                }
-                if (sleepEndOfTrack) {
-                    Text(vm.t("sleepEndOfTrack"), color = PulseTokens.Accent, style = MaterialTheme.typography.labelLarge)
-                } else if (sleepDeadline > 0L) {
-                    SleepRemainingText(
-                        vm,
-                        sleepDeadline,
-                        MaterialTheme.typography.labelLarge,
-                        PulseTokens.Accent,
-                    )
                 }
             }
         }

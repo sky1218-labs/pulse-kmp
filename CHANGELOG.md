@@ -6,6 +6,8 @@
   and typing 音樂 finds 音乐 — in track search and playlist-name
   search alike. Character-level folding (OpenCC table), no phrase
   conversion, so results can only grow, never hide a real match.
+- **Sleep timer shows once, top-right.** The duplicate countdown
+  at the bottom of the player screen is gone.
 
 ## 1.0.13 — audit fixes: volume sticks, updates read right (2026-12-28)
 
