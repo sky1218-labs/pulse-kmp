@@ -152,7 +152,13 @@ track_menu() { # track_menu <title>: tap the row's overflow button
   xy="$(TITLE="$1" python3 - <<'PYEOF' || true
 import os, re
 xml = open("window_dump.xml", encoding="utf-8", errors="ignore").read()
-t = re.search(r'text="' + re.escape(os.environ["TITLE"]) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+# The Recently-added carousel repeats titles; the list row is the
+# occurrence indented past the artwork column.
+t = None
+for cand in re.finditer(r'text="' + re.escape(os.environ["TITLE"]) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+    if 150 <= int(cand.group(1)) <= 300:
+        t = cand
+        break
 if t:
     ty = (int(t.group(2)) + int(t.group(4))) // 2
     best = None
