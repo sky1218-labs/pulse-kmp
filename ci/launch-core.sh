@@ -397,6 +397,40 @@ except Exception:
     pass
 PYEOF2
     }
+    # The prompt auto-dismisses after 5s and a full UI dump takes
+    # several seconds on the emulator, so dump-polling alone keeps
+    # missing the window (runs 52608609436/52610011964/52612103260:
+    # prompt fired in logcat, dialog text never caught). Detect the
+    # prompt via logcat (fast), then take ONE compressed dump to
+    # locate the button. Assertions below are unchanged.
+    prompt_count() {
+      adb logcat -d -t 2000 2>/dev/null | grep -c "resume prompt" || true
+    }
+    wait_prompt() {
+      # $1 = count before the landing tap; waits ~4s for a new prompt.
+      local before="$1" i
+      for i in 1 2 3 4 5 6 7 8; do
+        if [ "$(prompt_count)" -gt "$before" ]; then return 0; fi
+        sleep 0.5
+      done
+      return 1
+    }
+    tap_text_prefix_fast() {
+      timeout 15 adb exec-out uiautomator dump --compressed /dev/tty 2>/dev/null | sed -n '/<?xml/,$p' > window_dump.xml || true
+      if ! grep -q "<hierarchy" window_dump.xml 2>/dev/null; then
+        dump_ui
+      fi
+      python3 - "$1" <<'PYEOF2' || true
+import re, sys
+try:
+    xml = open("window_dump.xml").read()
+    for m in re.finditer(r'text="' + sys.argv[1] + r'[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        print(f"{(int(m.group(1))+int(m.group(3)))//2} {(int(m.group(2))+int(m.group(4)))//2}")
+        break
+except Exception:
+    pass
+PYEOF2
+    }
     # Default mode is auto-jump (no prompt); switch to ask mode in
     # Settings first. This also hard-gates the three-way choice UI.
     adb shell input keyevent KEYCODE_BACK || true
@@ -437,31 +471,32 @@ PYEOF2
     sleep 1
     NEXT_TAP="$(tap_desc '下一首')"
     if [ -z "${NEXT_TAP:-}" ]; then echo "PROMPT FAIL: next button not found"; exit 1; fi
+    PROMPTS_BEFORE="$(prompt_count)"
     adb shell input tap $NEXT_TAP || true
-    # The prompt auto-dismisses after 5s and a UI dump takes ~2-3s
-    # on the emulator, so poll back-to-back with no extra sleep and
-    # few attempts: pulse-test may have no saved position left (near
-    # -end clear), in which case no dialog comes and long polling
-    # just burns the window for the real prompt below (runs
-    # 52608609436/52610011964). Assertions below are unchanged.
-    RESTART_TAP=""
-    for i in 1 2 3; do
-      RESTART_TAP="$(tap_text_prefix '從頭開始')"
-      if [ -n "${RESTART_TAP:-}" ]; then break; fi
-    done
-    if [ -n "${RESTART_TAP:-}" ]; then
-      echo "dismissing prompt on pulse-test with restart"
-      adb shell input tap $RESTART_TAP || true
-      sleep 2
+    # pulse-test may have no saved position left (near-end clear):
+    # only look for its dialog if a prompt actually fired.
+    if wait_prompt "$PROMPTS_BEFORE"; then
+      RESTART_TAP="$(tap_text_prefix_fast '從頭開始')"
+      if [ -n "${RESTART_TAP:-}" ]; then
+        echo "dismissing prompt on pulse-test with restart"
+        adb shell input tap $RESTART_TAP || true
+      fi
+      sleep 1
+    else
+      echo "no prompt on pulse-test (no saved position); continuing"
     fi
     PREV_TAP="$(tap_desc '上一首')"
     if [ -z "${PREV_TAP:-}" ]; then echo "PROMPT FAIL: previous button not found"; exit 1; fi
+    PROMPTS_BEFORE="$(prompt_count)"
     adb shell input tap $PREV_TAP || true
     JUMP_TAP=""
-    for i in 1 2 3 4; do
-      JUMP_TAP="$(tap_text_prefix '跳到 ')"
-      if [ -n "${JUMP_TAP:-}" ]; then break; fi
-    done
+    if wait_prompt "$PROMPTS_BEFORE"; then
+      echo "resume prompt fired for pulse-long; locating jump button"
+      JUMP_TAP="$(tap_text_prefix_fast '跳到 ')"
+      if [ -z "${JUMP_TAP:-}" ]; then
+        JUMP_TAP="$(tap_text_prefix_fast '跳到 ')"
+      fi
+    fi
     adb exec-out screencap -p > screenshots/resume-prompt.png || true
     if [ -z "${JUMP_TAP:-}" ]; then
       echo "PROMPT FAIL: jump-or-restart dialog did not appear for pulse-long"
