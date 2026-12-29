@@ -64,7 +64,8 @@ fun HomeScreen(
     openPlayer: () -> Unit,
 ) {
     val haptics = rememberPulseHaptics()
-    val data by vm.data.collectAsStateWithLifecycle()
+    val tracks by vm.tracks.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     // Only current/playing: position ticks must not recompose the list.
     val playback by vm.currentPlaying.collectAsStateWithLifecycle()
     val updateHint by vm.updateHint.collectAsStateWithLifecycle()
@@ -82,16 +83,16 @@ fun HomeScreen(
     var showSort by remember { mutableStateOf(false) }
     var showHomeMenu by remember { mutableStateOf(false) }
 
-    val sortKey = data.settings.librarySortKey
-    val sortDir = data.settings.librarySortDir
+    val sortKey = settings.librarySortKey
+    val sortDir = settings.librarySortDir
 
-    val visible = remember(data.tracks, debouncedQuery, favOnly, sortKey, sortDir) {
-        val base = if (favOnly) data.tracks.filter { it.favorite } else data.tracks
+    val visible = remember(tracks, debouncedQuery, favOnly, sortKey, sortDir) {
+        val base = if (favOnly) tracks.filter { it.favorite } else tracks
         val filtered = dev.pulse.kmp.data.TrackSearch.filter(base, debouncedQuery)
         SortTracks.sort(filtered, sortKey, sortDir)
     }
-    val recent = remember(data.tracks) {
-        val stamped = data.tracks.filter { it.addedAt > 0 }
+    val recent = remember(tracks) {
+        val stamped = tracks.filter { it.addedAt > 0 }
         if (stamped.size < 4) emptyList()
         else stamped.sortedByDescending { it.addedAt }.take(8)
     }
@@ -248,7 +249,7 @@ fun HomeScreen(
         }
 
         when {
-            data.tracks.isEmpty() -> item(key = "empty-library") {
+            tracks.isEmpty() -> item(key = "empty-library") {
                 Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(vm.t("emptyLibrary"), style = MaterialTheme.typography.titleLarge)

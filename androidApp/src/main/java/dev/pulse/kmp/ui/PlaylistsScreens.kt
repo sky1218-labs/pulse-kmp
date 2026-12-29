@@ -63,11 +63,13 @@ import dev.pulse.kmp.data.Track
 @Composable
 fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String) -> Unit, openFavorites: () -> Unit) {
     val haptics = rememberPulseHaptics()
-    val data by vm.data.collectAsStateWithLifecycle()
+    val tracks by vm.tracks.collectAsStateWithLifecycle()
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var showSort by remember { mutableStateOf(false) }
-    val sortKey = data.settings.playlistSortKey
-    val sortDir = data.settings.playlistSortDir
+    val sortKey = settings.playlistSortKey
+    val sortDir = settings.playlistSortDir
     var creating by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<Playlist?>(null) }
@@ -75,9 +77,9 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
     var confirmDelete by remember { mutableStateOf<Playlist?>(null) }
     var menu by remember { mutableStateOf<Playlist?>(null) }
 
-    val visible = remember(data.playlists, query, sortKey, sortDir) {
-        val filtered = if (query.isBlank()) data.playlists
-            else data.playlists.filter { dev.pulse.kmp.data.TrackSearch.matchesName(it.name, query) }
+    val visible = remember(playlists, query, sortKey, sortDir) {
+        val filtered = if (query.isBlank()) playlists
+            else playlists.filter { dev.pulse.kmp.data.TrackSearch.matchesName(it.name, query) }
         dev.pulse.kmp.data.PlaylistSort.sort(filtered, sortKey, sortDir)
     }
 
@@ -101,7 +103,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
             )
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    vm.t("songsCount", data.playlists.size).replace(Regex("[0-9]+"), data.playlists.size.toString()),
+                    vm.t("songsCount", playlists.size).replace(Regex("[0-9]+"), playlists.size.toString()),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -114,9 +116,9 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                 }
             }
             // Cover = first track artwork. Pinned Favorites card is always first.
-            val byId = remember(data.tracks) { data.tracks.associateBy { it.id } }
-            val favCount = remember(data.tracks) {
-                dev.pulse.kmp.data.Favorites.favoriteTracks(data.tracks).size
+            val byId = remember(tracks) { tracks.associateBy { it.id } }
+            val favCount = remember(tracks) {
+                dev.pulse.kmp.data.Favorites.favoriteTracks(tracks).size
             }
             androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
                 columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
@@ -170,7 +172,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                         )
                     }
                 }
-                if (data.playlists.isEmpty()) {
+                if (playlists.isEmpty()) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                         Column(
                             Modifier.fillMaxWidth().padding(top = PulseTokens.Space4),
@@ -381,14 +383,16 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
 @Composable
 fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Unit, openPlayer: () -> Unit) {
     val haptics = rememberPulseHaptics()
-    val data by vm.data.collectAsStateWithLifecycle()
+    val allTracks by vm.tracks.collectAsStateWithLifecycle()
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val playback by vm.currentPlaying.collectAsStateWithLifecycle()
-    val playlist = data.playlists.find { it.id == playlistId }
+    val playlist = playlists.find { it.id == playlistId }
     if (playlist == null) {
         LaunchedBack(goBack)
         return
     }
-    val byId = remember(data.tracks) { data.tracks.associateBy { it.id } }
+    val byId = remember(allTracks) { allTracks.associateBy { it.id } }
     val tracks = remember(playlist.trackIds, byId) { playlist.trackIds.mapNotNull { byId[it] } }
     var showTrackSort by remember { mutableStateOf(false) }
 
@@ -417,7 +421,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
             // and re-saves the whole library on every row crossed.
             localTracks = localTracks.toMutableList().apply { add(to.index, removeAt(from.index)) }
         }
-        androidx.compose.runtime.LaunchedEffect(playlist.trackIds, data.tracks) {
+        androidx.compose.runtime.LaunchedEffect(playlist.trackIds, tracks) {
             if (!reorderState.isAnyItemDragging) localTracks = tracks
         }
         // Leaving mid-drag (back/dispose) must not lose the local order:
@@ -496,10 +500,10 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
                 it to vm.t("sort" + it.replaceFirstChar { c -> c.uppercase() })
             },
             selectedKey = "",
-            ascending = data.settings.playlistTrackSortDir == "asc",
+            ascending = settings.playlistTrackSortDir == "asc",
             showDirectionButtons = true,
             onSelect = { key ->
-                val dir = data.settings.playlistTrackSortDir
+                val dir = settings.playlistTrackSortDir
                 val sorted = dev.pulse.kmp.data.SortTracks.sort(tracks, key, dir)
                 vm.setPlaylistTrackIds(playlist.id, sorted.map { it.id })
                 showTrackSort = false
@@ -517,9 +521,9 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
 @Composable
 fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit) {
     val haptics = rememberPulseHaptics()
-    val data by vm.data.collectAsStateWithLifecycle()
+    val allTracks by vm.tracks.collectAsStateWithLifecycle()
     val playback by vm.currentPlaying.collectAsStateWithLifecycle()
-    val tracks = remember(data.tracks) { dev.pulse.kmp.data.Favorites.favoriteTracks(data.tracks) }
+    val tracks = remember(allTracks) { dev.pulse.kmp.data.Favorites.favoriteTracks(allTracks) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
 
     Column(Modifier.fillMaxSize()) {

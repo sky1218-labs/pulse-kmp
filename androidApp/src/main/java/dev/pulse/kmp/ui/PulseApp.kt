@@ -276,16 +276,18 @@ private fun MiniPlayer(
     openPlayer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    // Narrow flows only: position ticks must not recompose the whole
+    // pill (blur included); the progress bar leaf collects them.
+    val playback by vm.currentPlaying.collectAsStateWithLifecycle()
     val selected by vm.selectedTrack.collectAsStateWithLifecycle()
-    val track = vm.currentTrack ?: selected ?: return
+    val queue by vm.queue.collectAsStateWithLifecycle()
+    val tracks by vm.tracks.collectAsStateWithLifecycle()
+    val track = queue.firstOrNull { it.id == playback.first }
+        ?: tracks.firstOrNull { it.id == playback.first }
+        ?: selected ?: return
+    val playing = playback.second
     val haptics = rememberPulseHaptics()
     val palette = pulsePalette
-    val fraction = if (snapshot.durationMs > 0L) {
-        (snapshot.positionMs.toFloat() / snapshot.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(PulseTokens.RadiusMini)
     // Blur needs RenderEffect (API 31+); below that skip Haze, keep glass fill.
@@ -334,19 +336,27 @@ private fun MiniPlayer(
             }
             PulseIconButton(onClick = { vm.togglePlay() }) {
                 Icon(
-                    if (snapshot.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = vm.t(if (snapshot.playing) "pause" else "play"),
+                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = vm.t(if (playing) "pause" else "play"),
                     tint = palette.text,
                 )
             }
         }
-        LinearProgressIndicator(
-            progress = { fraction },
-            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp),
-            color = palette.sliderFill,
-            trackColor = palette.sliderTrack,
-        )
+        MiniPlayerProgress(vm, Modifier.align(Alignment.BottomStart))
     }
+}
+
+/** Progress bar leaf: the only MiniPlayer part position ticks recompose. */
+@Composable
+private fun MiniPlayerProgress(vm: AppViewModel, modifier: Modifier = Modifier) {
+    val fraction by vm.progressFraction.collectAsStateWithLifecycle()
+    val palette = pulsePalette
+    LinearProgressIndicator(
+        progress = { fraction },
+        modifier = modifier.fillMaxWidth().height(2.dp),
+        color = palette.sliderFill,
+        trackColor = palette.sliderTrack,
+    )
 }
 
 /**

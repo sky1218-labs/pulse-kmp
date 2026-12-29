@@ -73,7 +73,8 @@ import kotlinx.coroutines.launch
 /** Now Playing. Ambient layer fades to transparent at 62%; track changes cross-fade layer opacity only — never animate the gradient. */
 @Composable
 fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
-    val data by vm.data.collectAsStateWithLifecycle()
+    val tracks by vm.tracks.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     // Progress isolation (docs/DECISIONS.md (d)): observe only
     // playing/current/ended so position ticks don't recompose the screen.
     val playback by remember {
@@ -229,7 +230,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     return@Column
                 }
 
-                val liveTrack = data.tracks.find { it.id == track.id } ?: track
+                val liveTrack = tracks.find { it.id == track.id } ?: track
 
                 Spacer(Modifier.height(PulseTokens.Space2))
                 Box(
@@ -331,7 +332,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PulseIconButton(
-                        onClick = { vm.seekBy(-data.settings.skipBackwardSeconds * 1000L) },
+                        onClick = { vm.seekBy(-settings.skipBackwardSeconds * 1000L) },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
                         Icon(Icons.Filled.FastRewind, contentDescription = vm.t("skipBackward"), tint = palette.text)
@@ -369,7 +370,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         Icon(Icons.Filled.SkipNext, contentDescription = vm.t("next"), tint = palette.text, modifier = Modifier.size(26.dp))
                     }
                     PulseIconButton(
-                        onClick = { vm.seekBy(data.settings.skipForwardSeconds * 1000L) },
+                        onClick = { vm.seekBy(settings.skipForwardSeconds * 1000L) },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
                         Icon(Icons.Filled.FastForward, contentDescription = vm.t("skipForward"), tint = palette.text)

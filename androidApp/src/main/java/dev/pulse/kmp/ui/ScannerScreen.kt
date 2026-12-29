@@ -31,7 +31,7 @@ fun ScannerScreen(
     hasAudioPermission: Boolean,
     requestPermission: () -> Unit,
 ) {
-    val data by vm.data.collectAsStateWithLifecycle()
+    val tracks by vm.tracks.collectAsStateWithLifecycle()
     val scanState by vm.scanState.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
@@ -50,7 +50,7 @@ fun ScannerScreen(
             }
 
             Text(
-                vm.t("libraryCount", data.tracks.size),
+                vm.t("libraryCount", tracks.size),
                 style = MaterialTheme.typography.bodyLarge,
             )
 

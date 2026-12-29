@@ -1076,17 +1076,18 @@ fun TrackMenuHost(
 ) {
     val palette = pulsePalette
     val haptics = rememberPulseHaptics()
-    val data by vm.data.collectAsStateWithLifecycle()
+    val tracks by vm.tracks.collectAsStateWithLifecycle()
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
     // 0 = menu, 1 = pick playlist, 2 = info, 3 = delete file.
     var page by remember { mutableStateOf(0) }
     var deleting by remember { mutableStateOf(false) }
-    val liveTrack = data.tracks.find { it.id == track.id } ?: track
+    val liveTrack = tracks.find { it.id == track.id } ?: track
     val deleteConsent by vm.deleteConsent.collectAsStateWithLifecycle()
     // Keep this dialog up until the system delete-consent dialog replaces
     // it (or the track is gone): closing first flashed the bare list for a
     // frame between the two dialogs (docs/DECISIONS.md (ap)).
-    LaunchedEffect(deleting, deleteConsent, data.tracks) {
-        if (deleting && (deleteConsent != null || data.tracks.none { it.id == track.id })) {
+    LaunchedEffect(deleting, deleteConsent, tracks) {
+        if (deleting && (deleteConsent != null || tracks.none { it.id == track.id })) {
             onDismiss()
         }
     }
@@ -1124,10 +1125,10 @@ fun TrackMenuHost(
             ) {
                 when (page) {
                     1 -> {
-                        if (data.playlists.isEmpty()) {
+                        if (playlists.isEmpty()) {
                             Text(vm.t("playlistsEmptyHint"), color = palette.textSecondary)
                         }
-                        for (playlist in data.playlists) {
+                        for (playlist in playlists) {
                             PulseTextButton(onClick = {
                                 vm.addToPlaylist(playlist.id, liveTrack)
                                 onDismiss()
