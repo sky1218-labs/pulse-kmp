@@ -53,7 +53,14 @@ object ScanMerge {
 
         val claimedExistingIds = mutableSetOf<String>()
         val foundPaths = found.map { MediaPaths.canonicalize(it.path) }.toSet()
+        // Rename matching is indexed by file shape (size+duration+extension)
+        // instead of rescanning both lists per unmatched row.
+        val foundShapeCounts = found.groupingBy { shapeKey(it) }.eachCount()
+        val existingByShape = canonicalExisting.groupBy { shapeKey(it) }
         val foundByKey = LinkedHashMap<String, Track>()
+        // contentUri -> foundByKey key, so duplicate fresh rows are found
+        // in O(1) instead of scanning every already-merged row.
+        val foundKeyByContentUri = mutableMapOf<String, String>()
         val usedIds = mutableSetOf<String>()
         for (fresh in found) {
             val path = MediaPaths.canonicalize(fresh.path)
@@ -63,11 +70,11 @@ object ScanMerge {
             val old = existingByPath[path]
                 ?: fresh.contentUri.takeIf { it.isNotBlank() }?.let { existingByContentUri[it] }
                 ?: existingById[fresh.id]
-                ?: renamedIdentity(fresh, canonicalExisting, claimedExistingIds, foundPaths, found)
-            val previousKey = foundByKey.keys.firstOrNull { key ->
-                val prev = foundByKey[key]!!
-                prev.path == path ||
-                    (fresh.contentUri.isNotBlank() && prev.contentUri == fresh.contentUri)
+                ?: renamedIdentity(fresh, existingByShape, claimedExistingIds, foundPaths, foundShapeCounts)
+            val previousKey = when {
+                path in foundByKey -> path
+                fresh.contentUri.isNotBlank() -> foundKeyByContentUri[fresh.contentUri]
+                else -> null
             }
             val previous = previousKey?.let { foundByKey[it] }
             val base = old ?: previous
@@ -85,17 +92,51 @@ object ScanMerge {
             if (old != null) claimedExistingIds += old.id
             if (previous != null && previousKey != null) {
                 foundByKey.remove(previousKey)
+                if (previous.contentUri.isNotBlank() &&
+                    foundKeyByContentUri[previous.contentUri] == previousKey
+                ) {
+                    foundKeyByContentUri.remove(previous.contentUri)
+                    // A later duplicate with the same contentUri (inherited
+                    // metadata) becomes the indexed row, as the old scan
+                    // would have found it next.
+                    foundByKey.entries.firstOrNull { it.value.contentUri == previous.contentUri }
+                        ?.let { foundKeyByContentUri[previous.contentUri] = it.key }
+                }
             } else if (adopted.id in usedIds) {
                 adopted = adopted.copy(id = uniqueId(adopted.id, path, usedIds))
             }
             usedIds += adopted.id
             foundByKey[path] = adopted
+            if (adopted.contentUri.isNotBlank() && adopted.contentUri !in foundKeyByContentUri) {
+                foundKeyByContentUri[adopted.contentUri] = path
+            }
+        }
+
+        // Successful-folder membership via ancestor lookup instead of
+        // canonicalizing every folder for every kept row. Mirrors
+        // MediaPaths.isUnder: blank folders match nothing, "/" matches
+        // every absolute path, otherwise the folder must be the path
+        // itself or one of its ancestor directories.
+        val successfulFolderSet = successfulFolders
+            .map { MediaPaths.canonicalize(it).trimEnd('/') }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val rootSuccessful = successfulFolders.any { it.trim() == "/" }
+        fun underSuccessfulFolder(path: String): Boolean {
+            if (rootSuccessful && path.startsWith("/")) return true
+            var candidate: String? = path
+            while (candidate != null) {
+                if (candidate in successfulFolderSet) return true
+                val slash = candidate.lastIndexOf('/')
+                candidate = if (slash > 0) candidate.substring(0, slash) else null
+            }
+            return false
         }
 
         val keptOutside = canonicalExisting.mapNotNull { old ->
             if (old.id in claimedExistingIds) return@mapNotNull null
             if (old.path in foundByKey.keys) return@mapNotNull null
-            if (successfulFolders.any { MediaPaths.isUnder(old.path, it) }) return@mapNotNull null
+            if (underSuccessfulFolder(old.path)) return@mapNotNull null
             if (old.id in usedIds) {
                 old.copy(id = uniqueId(old.id, old.path, usedIds)).also { usedIds += it.id }
             } else {
@@ -139,24 +180,26 @@ object ScanMerge {
      * from their file names with the same artist/album). Anything weaker
      * could fold two different songs into one and lose a favourite/position.
      */
+    /** Rename-match shape: same size + duration + extension. */
+    private fun shapeKey(track: Track): Triple<Long, Long, String> = Triple(
+        track.fileSizeBytes,
+        track.durationMs,
+        track.path.substringAfterLast('.', "").lowercase(),
+    )
+
     private fun renamedIdentity(
         fresh: Track,
-        existing: List<Track>,
+        existingByShape: Map<Triple<Long, Long, String>, List<Track>>,
         claimedIds: Set<String>,
         foundPaths: Set<String>,
-        found: List<Track>,
+        foundShapeCounts: Map<Triple<Long, Long, String>, Int>,
     ): Track? {
         if (fresh.fileSizeBytes <= 0L || fresh.durationMs <= 0L) return null
-        fun sameFileShape(a: Track, b: Track): Boolean =
-            a.fileSizeBytes == b.fileSizeBytes && a.durationMs == b.durationMs &&
-                a.path.substringAfterLast('.', "").lowercase() ==
-                b.path.substringAfterLast('.', "").lowercase()
         // Two fresh rows with the same shape: which one is the rename is
         // unknowable, so merge neither.
-        if (found.count { sameFileShape(it, fresh) } != 1) return null
-        val candidates = existing.filter { old ->
-            old.id !in claimedIds && old.path !in foundPaths && sameFileShape(old, fresh) &&
-                metadataAgrees(old, fresh)
+        if (foundShapeCounts[shapeKey(fresh)] != 1) return null
+        val candidates = existingByShape[shapeKey(fresh)].orEmpty().filter { old ->
+            old.id !in claimedIds && old.path !in foundPaths && metadataAgrees(old, fresh)
         }
         return candidates.singleOrNull()
     }
@@ -209,38 +252,54 @@ object ScanMerge {
             val folder = parentFolderPath(track.path) ?: continue
             groups.getOrPut(folder) { mutableListOf() }.add(track.id)
         }
-        var out = playlists
+        val out = playlists.toMutableList()
+        // Indexes so each folder is O(its own tracks), not O(all playlists):
+        // first marked playlist per folder, unmarked playlists by name,
+        // and the used-id set (maintained as playlists are appended).
+        val indexByFolder = mutableMapOf<String, Int>()
+        val unmarkedByName = mutableMapOf<String, MutableList<Int>>()
+        val usedPlaylistIds = mutableSetOf<String>()
+        out.forEachIndexed { i, p ->
+            usedPlaylistIds += p.id
+            if (p.folderPath.isNotBlank()) {
+                if (p.folderPath !in indexByFolder) indexByFolder[p.folderPath] = i
+            } else {
+                unmarkedByName.getOrPut(p.name) { mutableListOf() } += i
+            }
+        }
         for ((folder, ids) in groups) {
             val unique = ids.distinct()
             if (unique.isEmpty()) continue
             val name = folder.substringAfterLast('/')
             if (name.isBlank()) continue
-            var idx = out.indexOfFirst { it.folderPath == folder }
+            var idx = indexByFolder[folder] ?: -1
             if (idx < 0) {
                 // Legacy folder playlists predate the marker: adopt an unmarked
                 // same-name playlist only when every row already belongs to
                 // this folder (a user playlist with outside tracks is left alone).
-                val legacyIdx = out.indexOfFirst { p ->
-                    p.folderPath.isBlank() && p.name == name &&
-                        p.trackIds.isNotEmpty() && p.trackIds.all { it in unique }
-                }
+                val uniqueSet = unique.toSet()
+                val legacyIdx = unmarkedByName[name]?.firstOrNull { i ->
+                    val p = out[i]
+                    p.folderPath.isBlank() && p.trackIds.isNotEmpty() &&
+                        p.trackIds.all { it in uniqueSet }
+                } ?: -1
                 if (legacyIdx >= 0) {
-                    out = out.mapIndexed { i, p ->
-                        if (i == legacyIdx) p.copy(folderPath = folder) else p
-                    }
+                    out[legacyIdx] = out[legacyIdx].copy(folderPath = folder)
+                    indexByFolder[folder] = legacyIdx
                     idx = legacyIdx
                 }
             }
             if (idx < 0) {
                 if (folder in deletedFolderPaths) continue
-                val usedPlaylistIds = out.map { it.id }.toSet()
                 var playlistId = "p_${now}_${folder.hashCode()}"
                 var suffix = 2
                 while (playlistId in usedPlaylistIds) {
                     playlistId = "p_${now}_${folder.hashCode()}_$suffix"
                     suffix++
                 }
-                out = out + Playlist(
+                usedPlaylistIds += playlistId
+                indexByFolder[folder] = out.size
+                out += Playlist(
                     id = playlistId,
                     name = name,
                     trackIds = unique,
@@ -252,26 +311,25 @@ object ScanMerge {
                 val existing = out[idx]
                 // Preserve existing order for tracks still here, append new
                 // ones, drop departed ones. A user rename is respected.
-                val kept = existing.trackIds.filter { it in unique }
-                val missing = unique.filter { it !in existing.trackIds }
+                val uniqueSet = unique.toSet()
+                val existingSet = existing.trackIds.toSet()
+                val kept = existing.trackIds.filter { it in uniqueSet }
+                val missing = unique.filter { it !in existingSet }
                 val nextIds = kept + missing
                 if (nextIds != existing.trackIds) {
-                    out = out.mapIndexed { i, playlist ->
-                        if (i == idx) playlist.copy(trackIds = nextIds, updatedAt = now) else playlist
-                    }
+                    out[idx] = existing.copy(trackIds = nextIds, updatedAt = now)
                 }
             }
         }
         // Marked playlists whose folder no longer holds library tracks empty
         // out (departed tracks leave) instead of keeping stale rows.
-        out = out.map { playlist ->
+        for (i in out.indices) {
+            val playlist = out[i]
             if (playlist.folderPath.isNotBlank() &&
                 playlist.folderPath !in groups.keys &&
                 playlist.trackIds.isNotEmpty()
             ) {
-                playlist.copy(trackIds = emptyList(), updatedAt = now)
-            } else {
-                playlist
+                out[i] = playlist.copy(trackIds = emptyList(), updatedAt = now)
             }
         }
         return out

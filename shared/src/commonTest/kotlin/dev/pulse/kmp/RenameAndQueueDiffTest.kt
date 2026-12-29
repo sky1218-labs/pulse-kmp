@@ -154,6 +154,47 @@ class RenameAndQueueDiffTest {
     }
 
     @Test
+    fun largeRescanMergeKeepsEveryTrackAndFolderPlaylist() {
+        // Indexed merge must stay correct at library scale: 3000 tracks
+        // across 30 folders, half renamed (new path + contentUri, same
+        // shape/title), plus duplicate fresh rows for the first 100.
+        val existing = (0 until 3000).map { i ->
+            Track(
+                id = "t$i", path = "/Music/f${i % 30}/song$i.mp3",
+                title = "song$i", fileName = "song$i.mp3",
+                durationMs = 1000L + i, fileSizeBytes = 5000L + i,
+                favorite = i % 7 == 0, addedAt = i.toLong(),
+                contentUri = "content://media/$i",
+            )
+        }
+        val baseFound = existing.mapIndexed { i, old ->
+            if (i % 2 == 0) {
+                old.copy(
+                    id = "fresh$i", path = "/Music/f${i % 30}/renamed$i.mp3",
+                    fileName = "renamed$i.mp3", contentUri = "content://media/new$i",
+                )
+            } else {
+                old.copy(id = "fresh$i")
+            }
+        }
+        // Exact duplicate fresh rows fold into the first copy.
+        val found = baseFound + baseFound.subList(2000, 2100)
+        val merged = ScanMerge.merge(
+            existing, emptyList(), found,
+            (0 until 30).map { "/Music/f$it" }, now = 50L,
+        )
+        assertEquals(3000, merged.tracks.size)
+        assertEquals(3000, merged.tracks.map { it.id }.toSet().size)
+        // Renamed rows keep identity and favourite.
+        val renamed0 = merged.tracks.first { it.path.endsWith("renamed0.mp3") }
+        assertEquals("t0", renamed0.id)
+        assertTrue(renamed0.favorite)
+        val folderPlaylists = merged.playlists.filter { it.folderPath.isNotBlank() }
+        assertEquals(30, folderPlaylists.size)
+        assertEquals(3000, folderPlaylists.sumOf { it.trackIds.size })
+    }
+
+    @Test
     fun diffTransformsArbitraryQueuesExactly() {
         val cases = listOf(
             listOf("a", "b", "c", "d") to listOf("d", "a", "x", "c"),
