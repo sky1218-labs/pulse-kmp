@@ -264,6 +264,13 @@ adb shell input keyevent KEYCODE_MEDIA_PLAY || true
 sleep 2
 adb shell cmd statusbar expand-notifications || true
 sleep 2
+# Swipe away emulator system notifications (serial console / keyboard)
+# so the shade shot shows only the media controls. Best-effort: the
+# card sits under the media controls; two swipes clear the group.
+adb shell input swipe 800 1350 80 1350 250 || true
+sleep 1
+adb shell input swipe 800 1350 80 1350 250 || true
+sleep 1
 shot notification-shade.png
 adb shell cmd statusbar collapse || true
 
