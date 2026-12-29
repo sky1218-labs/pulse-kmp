@@ -58,11 +58,9 @@
 # rules cover the RenderEffect internals. No blanket keep.
 -dontwarn dev.chrisbanes.haze.**
 
-# App entry points instantiated by the framework
--keep class dev.pulse.kmp.MainActivity { *; }
--keep class * extends android.app.Activity { *; }
--keep class * extends android.app.Service { *; }
--keep class * extends android.content.BroadcastReceiver { *; }
+# App entry points instantiated by the framework: aapt2 keeps
+# manifest components automatically; keep the class names only.
+-keep class dev.pulse.kmp.MainActivity
 
 # Parcelable / Serializable members (standard Android rules)
 -keepclassmembers class * implements android.os.Parcelable {
