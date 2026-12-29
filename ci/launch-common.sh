@@ -12,10 +12,10 @@
 # the streamed dump is empty or malformed, so behaviour is never
 # worse than before.
 dump_ui() {
-  adb exec-out uiautomator dump /dev/tty 2>/dev/null | sed -n '/<?xml/,$p' > window_dump.xml || true
+  timeout 20 adb exec-out uiautomator dump /dev/tty 2>/dev/null | sed -n '/<?xml/,$p' > window_dump.xml || true
   if ! grep -q "<hierarchy" window_dump.xml 2>/dev/null; then
-    adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
-    adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
+    timeout 20 adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1 || true
+    timeout 20 adb pull /sdcard/window_dump.xml window_dump.xml > /dev/null 2>&1 || true
   fi
 }
 # wait_for_text <grep-pattern> <timeout-seconds>: poll the UI
@@ -99,7 +99,7 @@ except Exception:
 PYEOF
 )"
     if [ -n "${found:-}" ]; then
-      adb exec-out screencap -p > "screenshots/$shot" || true
+      timeout 15 adb exec-out screencap -p > "screenshots/$shot" || true
       echo "Tapping permission button ($pattern) at $found"
       adb shell input tap $found || true
       echo "1"
@@ -130,8 +130,8 @@ import math, struct, wave
 w = wave.open("pulse-test.wav", "wb")
 w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
 # 30 seconds: long enough to prove the playback position advances.
-frames = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(44100 * 30))
-w.writeframes(frames); w.close()
+chunk = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(4410))
+w.writeframes(chunk * 300); w.close()
 PYEOF
 adb push pulse-test.wav /sdcard/Music/pulse-test.wav || true
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/pulse-test.wav || true
@@ -156,15 +156,12 @@ START_OUT="$(adb shell am start -W -n dev.pulse.kmp/.MainActivity)"
 echo "$START_OUT"
 COLD_MS="$(echo "$START_OUT" | grep -o 'TotalTime: [0-9]*' | grep -o '[0-9]*' | head -1)"
 echo "PERF COLD_START_TOTAL_MS=${COLD_MS:-unknown}"
-sleep 2
 echo "== audio permission dialog =="
 AUDIO_DIALOG_OK="$(tap_permission_button 'Allow' 'permission-audio-dialog.png' | tail -1)"
 echo "AUDIO DIALOG SEEN: $AUDIO_DIALOG_OK"
-sleep 2
 echo "== notification permission dialog =="
 NOTIF_DIALOG_OK="$(tap_permission_button 'Allow' 'notification-permission-dialog.png' | tail -1)"
 echo "NOTIFICATION DIALOG SEEN: $NOTIF_DIALOG_OK"
-sleep 2
 if adb shell dumpsys package dev.pulse.kmp | grep -A1 "READ_MEDIA_AUDIO" | grep -q "granted=true"; then
   echo "AUDIO PERMISSION OK (dialog seen: $AUDIO_DIALOG_OK)"
 else
@@ -177,7 +174,6 @@ else
   echo "WARN: notification permission not granted via dialog; falling back to pm grant"
   adb shell pm grant dev.pulse.kmp android.permission.POST_NOTIFICATIONS || true
 fi
-sleep 2
 echo "== process =="
 adb shell pidof dev.pulse.kmp || { echo "APP PROCESS NOT RUNNING"; adb logcat -d | tail -n 200; exit 1; }
 echo "== fatal check =="

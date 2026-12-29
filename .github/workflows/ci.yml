@@ -439,7 +439,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     name: launch-ui-${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 40

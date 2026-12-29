@@ -8,25 +8,30 @@
 set -euo pipefail
 source "$(dirname "$0")/launch-common.sh"
 setup_app
+# UI_PART splits the gates across three parallel jobs (1 = player/shade/
+# favourites, 2 = sort/haptics/header/marquee, 3 = permissions).
+# Measured 2026-12-29 (warm cache): part 2 boot+gate was 179-196s vs
+# part 1 at 129-142s, with permission scenarios alone ~52s — splitting
+# them out is the balance fix; no gate or assertion moves or drops.
+# Each part does its own setup_app, so parts are independent;
+# unset/all runs everything in one job as before.
+if [ "${UI_PART:-all}" != "3" ]; then
 # The sort-direction gate needs two tracks in the library; push the
-# long file now so MediaStore indexes it during the earlier sections
-# (its playback gate lives in launch-core).
+# long file now so MediaStore indexes it during the earlier sections.
+# 600s is plenty for sort + the shade skip gate; the 2-hour long-file
+# playback verification lives in launch-core (DECISIONS (l)).
   python3 - <<'PYEOF' || true
-import math, struct, wave
+import math, wave
 w = wave.open("pulse-long.wav", "wb")
 w.setnchannels(1); w.setsampwidth(1); w.setframerate(8000)
 chunk = bytes(int(128 + 60 * math.sin(2 * math.pi * 440 * i / 8000)) for i in range(8000))
-for _ in range(7200):
-    w.writeframes(chunk)
+w.writeframes(chunk * 600)
 w.close()
 PYEOF
   adb push pulse-long.wav /sdcard/Music/pulse-long.wav || true
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/pulse-long.wav || true
-# UI_PART splits the gates across two parallel jobs (1 = player/shade/
-# favourites, 2 = sort/haptics/header/marquee/permissions). Each part
-# does its own setup_app + pulse-long push above, so parts are
-# independent; unset/all runs everything in one job as before.
-if [ "${UI_PART:-all}" != "2" ]; then
+fi
+if [ "${UI_PART:-all}" = "1" ] || [ "${UI_PART:-all}" = "all" ]; then
 TAP="$(find_track_xy)"
 if [ -n "${TAP:-}" ]; then
   echo "Tapping test track at $TAP"
@@ -237,7 +242,7 @@ PYEOF2
     echo "WARN: media notification missing while backgrounded"
   fi
   # --- external-skip position save (DECISIONS (af), HARD GATE) ---
-  # Play the 2h track, skip with media keyevents (the notification/
+  # Play the long track, skip with media keyevents (the notification/
   # headset path: MediaSession -> player directly, no ViewModel
   # pre-save), skip back, and prove via logcat that the outgoing
   # position was force-saved and never overwritten by the restart at 0.
@@ -577,7 +582,7 @@ else
   exit 1
 fi
 fi
-if [ "${UI_PART:-all}" != "1" ]; then
+if [ "${UI_PART:-all}" = "2" ] || [ "${UI_PART:-all}" = "all" ]; then
 # Sort needs pulse-long indexed; poll for it (it was pushed at the
 # top of this script, so this normally passes immediately).
 for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -757,13 +762,11 @@ import math, struct, wave
 for n in range(1, 9):
     w = wave.open(f"scroll-{n:02d}.wav", "wb")
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
-    frames = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * (300 + n * 40) * i / 44100))) for i in range(44100 * 5))
-    w.writeframes(frames); w.close()
+    chunk = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * (300 + n * 40) * i / 44100))) for i in range(4410))
+    w.writeframes(chunk * 50); w.close()
 PYEOF
-for n in 01 02 03 04 05 06 07 08; do
-  adb push scroll-$n.wav /sdcard/Music/scroll-$n.wav > /dev/null 2>&1 || true
-  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/scroll-$n.wav > /dev/null 2>&1 || true
-done
+adb push scroll-01.wav scroll-02.wav scroll-03.wav scroll-04.wav scroll-05.wav scroll-06.wav scroll-07.wav scroll-08.wav /sdcard/Music/ > /dev/null 2>&1 || true
+adb shell 'for n in 01 02 03 04 05 06 07 08; do am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/scroll-$n.wav; done' > /dev/null 2>&1 || true
 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 0.5
 dismiss_anr
@@ -817,8 +820,8 @@ w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
 # 60s, not 5s: a 5s track ends and auto-advances to the next
 # queue item before the assertion dump, so the player no longer
 # shows the long title (root cause of the first gate failures).
-frames = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(44100 * 60))
-w.writeframes(frames); w.close()
+chunk = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(4410))
+w.writeframes(chunk * 600); w.close()
 PYEOF
 adb push "$LONG_NAME.wav" "/sdcard/Music/$LONG_NAME.wav" > /dev/null 2>&1 || true
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Music/$LONG_NAME.wav" > /dev/null 2>&1 || true
@@ -922,16 +925,17 @@ fi
 echo "LONG TITLE EXPAND OK: tapped title shows full wrapped text (node height ${EXPANDED_H}px)"
 adb shell input keyevent KEYCODE_BACK || true
 sleep 0.5
-
+fi
+if [ "${UI_PART:-all}" = "3" ] || [ "${UI_PART:-all}" = "all" ]; then
 # --- permission scenarios (DECISIONS (t)) ---
 # (a) Everything granted -> relaunch shows NO permission dialog.
 # (b) Denied once -> relaunch does NOT bombard; Settings row
 #     re-requests the dialog and granting there works.
 # Runs last: (b) clears app data.
 echo "== permission scenarios =="
-adb shell am force-stop dev.pulse.kmp
+timeout 30 adb shell am force-stop dev.pulse.kmp || true
 sleep 0.5
-adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+timeout 60 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 5
 dump_ui
 adb exec-out screencap -p > screenshots/relaunch-no-dialog.png || true
@@ -941,9 +945,9 @@ else
   echo "NO DIALOG ON RELAUNCH OK: all permissions granted, nothing asked"
 fi
 # (b) fresh data, deny the notification dialog once.
-adb shell pm clear dev.pulse.kmp > /dev/null 2>&1 || true
+timeout 30 adb shell pm clear dev.pulse.kmp > /dev/null 2>&1 || true
 sleep 0.5
-adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+timeout 60 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 5
 DENY_AUDIO_OK="$(tap_permission_button 'Allow' 'permission-audio-dialog-2.png' | tail -1)"
 echo "DENY-SCENARIO AUDIO DIALOG SEEN: $DENY_AUDIO_OK"
@@ -951,12 +955,12 @@ sleep 0.5
 DENY_OK="$(tap_permission_button 'Don.t allow' 'notification-denied-dialog.png' | tail -1)"
 echo "DENY-SCENARIO NOTIFICATION DIALOG SEEN: $DENY_OK"
 sleep 0.5
-adb shell am force-stop dev.pulse.kmp
+timeout 30 adb shell am force-stop dev.pulse.kmp || true
 sleep 0.5
-adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
+timeout 60 adb shell am start -W -n dev.pulse.kmp/.MainActivity > /dev/null 2>&1 || true
 sleep 5
 dump_ui
-adb exec-out screencap -p > screenshots/after-denial-relaunch.png || true
+timeout 15 adb exec-out screencap -p > screenshots/after-denial-relaunch.png || true
 if grep -q 'text="Allow"' window_dump.xml 2>/dev/null; then
   echo "WARN: notification dialog re-popped on relaunch after denial (bombardment)"
 else

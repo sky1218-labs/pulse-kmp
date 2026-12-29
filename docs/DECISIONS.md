@@ -615,3 +615,24 @@ path/contentUri/id），ScanMerge 以大小+時長+副檔名+metadata 一致且
 updateData 與佇列同步；掃描中到來的強制重掃用 pending 旗標補跑
 （上限 3 次防 observer 回聲迴圈）。列表刪除加 animateItem，刪除
 對話框等系統同意框出現（或曲目已消失）才關。
+
+## (aq) launch-ui-2 加速：拆 part 3 + 去固定等待（1.0.16）
+
+量測（暖快取，2026-12-29 三輪）：launch-ui-2 job 273–313s、boot+gate
+179–196s，launch-ui-1 job 271–297s、boot+gate 129–142s。ui-2 慢在
+gate 本體不平衡：permission scenarios 一段約 52s 全壓在 part 2；
+每 job 固定成本另有 SDK cache restore 約 80–85s（2.36GB）+ AVD cache
+約 46–52s（2.79GB），這是三個 launch job 共同的地板，(ah) 已定不動
+SDK cache key。另有一輪 ui-2 在 permission 段 pm clear 後重啟處靜默
+卡住 15 分鐘以上（adb 呼叫無 timeout），手動取消。
+
+做法（gate 與斷言不刪不改）：permission scenarios 拆成 UI_PART=3
+平行 job（matrix [1,2,3]），part 3 不推 pulse-long；setup_app 權限
+對話框前的固定 sleep 2×4 拿掉，tap_permission_button 本來就輪詢
+hierarchy，預算不變；UI 用的 pulse-long 由 7200s/57.6MB 縮為
+600s/4.8MB（sort 第二首 + shade skip 只需約 30s 播放，2 小時長檔
+驗證在 launch-core (l) 不變）；測試 wav 改 chunk 重複生成、scroll
+八檔一次 push + 一次 shell 廣播；dump_ui / screencap / permission
+段的 am/pm 呼叫加 timeout，卡住時同一個斷言失敗而不是吃滿 job
+40 分鐘 timeout。代價是多一個 job 的 cache restore runner 分鐘，
+換牆鐘與 ui-2 本身變快。
