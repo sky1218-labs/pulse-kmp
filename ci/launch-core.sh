@@ -438,15 +438,16 @@ PYEOF2
     NEXT_TAP="$(tap_desc '下一首')"
     if [ -z "${NEXT_TAP:-}" ]; then echo "PROMPT FAIL: next button not found"; exit 1; fi
     adb shell input tap $NEXT_TAP || true
-    # The prompt auto-dismisses after 5s and a UI dump is slow on the
-    # emulator, so poll for the dialog instead of one dump after a
-    # fixed sleep (run 52608609436: prompt fired, dump landed after
-    # expiry). Assertions below are unchanged.
+    # The prompt auto-dismisses after 5s and a UI dump takes ~2-3s
+    # on the emulator, so poll back-to-back with no extra sleep and
+    # few attempts: pulse-test may have no saved position left (near
+    # -end clear), in which case no dialog comes and long polling
+    # just burns the window for the real prompt below (runs
+    # 52608609436/52610011964). Assertions below are unchanged.
     RESTART_TAP=""
-    for i in 1 2 3 4 5 6 7 8; do
+    for i in 1 2 3; do
       RESTART_TAP="$(tap_text_prefix '從頭開始')"
       if [ -n "${RESTART_TAP:-}" ]; then break; fi
-      sleep 0.5
     done
     if [ -n "${RESTART_TAP:-}" ]; then
       echo "dismissing prompt on pulse-test with restart"
@@ -457,10 +458,9 @@ PYEOF2
     if [ -z "${PREV_TAP:-}" ]; then echo "PROMPT FAIL: previous button not found"; exit 1; fi
     adb shell input tap $PREV_TAP || true
     JUMP_TAP=""
-    for i in 1 2 3 4 5 6 7 8; do
+    for i in 1 2 3 4; do
       JUMP_TAP="$(tap_text_prefix '跳到 ')"
       if [ -n "${JUMP_TAP:-}" ]; then break; fi
-      sleep 0.5
     done
     adb exec-out screencap -p > screenshots/resume-prompt.png || true
     if [ -z "${JUMP_TAP:-}" ]; then
