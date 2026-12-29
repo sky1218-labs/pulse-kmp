@@ -74,9 +74,6 @@
     native <methods>;
 }
 
-# ---------------------------------------------------------------------------
-# Reorderable (sh.calvin.reorderable): drag-to-reorder for playlists.
-# Keep the public API; the library is pure Compose with no reflection.
-# ---------------------------------------------------------------------------
--keep class sh.calvin.reorderable.** { *; }
+# Reorderable (sh.calvin.reorderable) is pure Compose with no
+# reflection and direct references; no keep needed.
 -dontwarn sh.calvin.reorderable.**
