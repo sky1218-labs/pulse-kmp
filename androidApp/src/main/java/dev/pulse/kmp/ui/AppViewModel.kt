@@ -106,6 +106,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, _data.value.settings)
 
+    /** Tracks only: position/session writes must not recompose lists. */
+    val tracks: StateFlow<List<Track>> = _data
+        .map { it.tracks }
+        .distinctUntilChanged { a, b -> a === b }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _data.value.tracks)
+
+    /** Playlists only, same isolation as [tracks]. */
+    val playlists: StateFlow<List<Playlist>> = _data
+        .map { it.playlists }
+        .distinctUntilChanged { a, b -> a === b }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _data.value.playlists)
+
     private val _snapshot = MutableStateFlow(PlaybackSnapshot())
     val snapshot: StateFlow<PlaybackSnapshot> = _snapshot.asStateFlow()
 
@@ -118,6 +130,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope, SharingStarted.Eagerly,
             _snapshot.value.let { it.currentId to it.playing },
         )
+
+    /** MiniPlayer progress fraction only, so position ticks recompose
+     *  the progress bar leaf instead of the whole pill (with blur). */
+    val progressFraction: StateFlow<Float> = _snapshot
+        .map {
+            if (it.durationMs > 0L) {
+                (it.positionMs.toFloat() / it.durationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0f)
 
     /** Jump-or-restart prompt raised by PlaybackStore (any landing path). */
     private val _resumePrompt =
@@ -198,6 +223,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Pending explicit clear, completed synchronously in onCleared if needed. */
     private var pendingClearData: LibraryData? = null
     private var lastPositionSaveAt = 0L
+
+    // Last progress actually written, so unchanged periodic saves
+    // (paused/background) skip the file write, the SQLite upsert and
+    // the _data copy entirely instead of rewriting every tick.
+    private var lastPersistedSession: PlaybackStateData? = null
+    private var lastPersistedTrackId: String = ""
+    private var lastPersistedPositionMs: Long = -1L
+    private var cachedQueueRef: List<Track>? = null
+    private var cachedQueueIds: List<String> = emptyList()
+
+    /** Queue ids recomputed only when the queue list itself changes. */
+    private fun currentQueueIds(): List<String> {
+        val queue = _queue.value
+        if (queue !== cachedQueueRef) {
+            cachedQueueRef = queue
+            cachedQueueIds = queue.map { it.id }
+        }
+        return cachedQueueIds
+    }
     private var lastAutoScanAt = 0L
 
     /** A forced scan requested while one was running; honoured once it ends. */
@@ -540,19 +584,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val nowOff = System.currentTimeMillis()
             if (!force && nowOff - lastPositionSaveAt < 5000L) return
             lastPositionSaveAt = nowOff
-            val queueIdsOff = _queue.value.map { it.id }
-            _data.value = _data.value.copy(
-                lastQueueIds = queueIdsOff,
-                lastCurrentId = snap.currentId,
-                lastPositionMs = 0L,
-            )
             val stateOff = PlaybackStateData(
                 positions = emptyMap(),
-                lastQueueIds = queueIdsOff,
+                lastQueueIds = currentQueueIds(),
                 lastCurrentId = snap.currentId,
                 lastPositionMs = 0L,
             )
-            if (sync) repo.savePlaybackState(stateOff) else launchWrite { repo.savePlaybackState(stateOff) }
+            // Unchanged session (paused/background tick): nothing to write.
+            if (!sync && stateOff == lastPersistedSession) return
+            lastPersistedSession = stateOff
+            val currentOff = _data.value
+            if (currentOff.lastQueueIds != stateOff.lastQueueIds ||
+                currentOff.lastCurrentId != stateOff.lastCurrentId ||
+                currentOff.lastPositionMs != 0L
+            ) {
+                _data.value = currentOff.copy(
+                    lastQueueIds = stateOff.lastQueueIds,
+                    lastCurrentId = stateOff.lastCurrentId,
+                    lastPositionMs = 0L,
+                )
+            }
+            if (sync) {
+                repo.savePlaybackState(stateOff)
+            } else {
+                launchWrite { repo.savePlaybackState(stateOff, fsync = force) }
+            }
             return
         }
         if (ResumeLogic.guardBlocksSave(guardTrackId, guardPositionMs, snap.currentId, snap.positionMs, snap.ended)) return
@@ -563,7 +619,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         if (!force && now - lastPositionSaveAt < 5000L) return
         lastPositionSaveAt = now
-        val queueIds = _queue.value.map { it.id }
+        val queueIds = currentQueueIds()
         val clear = ResumeLogic.shouldClearOnSave(snap.positionMs, snap.durationMs, snap.ended)
         // A zero report (track just restarted at 0) must never overwrite a
         // saved resume point; PositionStore.upsert already ignores <= 0.
@@ -573,14 +629,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> _data.value.positions
         }
         val savedPosition = if (clear) 0L else snap.positionMs
-        // Sync in-memory copy without scheduling a full library.json write.
-        _data.value = _data.value.copy(
-            positions = newPositions,
-            lastQueueIds = queueIds,
-            lastCurrentId = snap.currentId,
-            lastPositionMs = savedPosition,
-        )
-        PlaybackStore.updateSavedPositions(newPositions)
         // JSON positions written empty so JSON/SQLite can never disagree.
         val state = PlaybackStateData(
             positions = emptyMap(),
@@ -588,14 +636,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             lastCurrentId = snap.currentId,
             lastPositionMs = savedPosition,
         )
+        val sessionChanged = state != lastPersistedSession
+        val positionChanged = snap.currentId != lastPersistedTrackId ||
+            savedPosition != lastPersistedPositionMs
+        // Unchanged (paused/background tick): the persisted copy is
+        // already correct, so skip the write, the upsert and the
+        // _data copy. Forced saves still write when anything changed
+        // (DECISIONS (af)); teardown sync always writes.
+        if (!sync && !sessionChanged && !positionChanged) return
+        lastPersistedSession = state
+        lastPersistedTrackId = snap.currentId
+        lastPersistedPositionMs = savedPosition
+        // Sync in-memory copy without scheduling a full library.json write,
+        // and only when a field actually changed (no whole-app recompose).
+        val current = _data.value
+        if (current.positions != newPositions ||
+            current.lastQueueIds != queueIds ||
+            current.lastCurrentId != snap.currentId ||
+            current.lastPositionMs != savedPosition
+        ) {
+            _data.value = current.copy(
+                positions = newPositions,
+                lastQueueIds = queueIds,
+                lastCurrentId = snap.currentId,
+                lastPositionMs = savedPosition,
+            )
+            PlaybackStore.updateSavedPositions(newPositions)
+        }
         val writeAll = {
-            try {
-                if (clear) positionStore.delete(snap.currentId)
-                else positionStore.upsert(snap.currentId, snap.positionMs)
-            } catch (t: Throwable) {
-                android.util.Log.e("PulseAppViewModel", "position upsert failed", t)
+            if (positionChanged || sync) {
+                try {
+                    if (clear) positionStore.delete(snap.currentId)
+                    else positionStore.upsert(snap.currentId, snap.positionMs)
+                } catch (t: Throwable) {
+                    android.util.Log.e("PulseAppViewModel", "position upsert failed", t)
+                }
             }
-            repo.savePlaybackState(state)
+            // Periodic writes skip fsync; forced/teardown writes keep it.
+            repo.savePlaybackState(state, fsync = force || sync)
         }
         if (sync) {
             writeAll()
@@ -634,11 +712,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val action = ResumeLogic.outgoingAction(positionMs, durationMs, ended)
         if (action == ResumeLogic.OutgoingAction.SKIP) return
         val clear = action == ResumeLogic.OutgoingAction.CLEAR
-        _data.value = _data.value.copy(
-            positions = if (clear) _data.value.positions - trackId
-            else _data.value.positions + (trackId to positionMs),
-        )
-        PlaybackStore.updateSavedPositions(_data.value.positions)
+        // Already persisted at this exact position: skip the write
+        // and the _data copy (the log line below stays as evidence).
+        val alreadySaved = if (clear) {
+            trackId !in _data.value.positions
+        } else {
+            _data.value.positions[trackId] == positionMs
+        }
+        if (!alreadySaved) {
+            _data.value = _data.value.copy(
+                positions = if (clear) _data.value.positions - trackId
+                else _data.value.positions + (trackId to positionMs),
+            )
+            PlaybackStore.updateSavedPositions(_data.value.positions)
+        }
+        if (alreadySaved) {
+            android.util.Log.i(
+                "PulseAppViewModel",
+                "persistOutgoing id=" + trackId + " pos=" + positionMs + " clear=" + clear + " via=service",
+            )
+            return
+        }
         launchWrite {
             try {
                 if (clear) positionStore.delete(trackId) else positionStore.upsert(trackId, positionMs)

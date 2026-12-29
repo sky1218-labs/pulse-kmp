@@ -22,35 +22,78 @@ class LibraryRepository(private val dir: File) {
     private val playbackStateFile = File(dir, "playback-state.json")
 
     fun load(): LibraryData = synchronized(LOCK) {
-        loadLocked(file, LibraryData.serializer()) ?: LibraryData()
+        // Process-wide parse cache: startup used to fully parse
+        // library.json in the ViewModel, twice in the playback
+        // service settings path, and again on resumption/favourite
+        // checks. Keyed by (mtime, length); our own saves refresh it.
+        val stamp = stampOf(file)
+        cachedLibrary?.let { (path, cachedStamp, data) ->
+            if (path == file.absolutePath && stamp != null && stamp == cachedStamp) {
+                return data
+            }
+        }
+        val loaded = loadLocked(file, LibraryData.serializer())
+        if (loaded != null) {
+            stampOf(file)?.let { cachedLibrary = Triple(file.absolutePath, it, loaded) }
+        }
+        loaded ?: LibraryData()
     }
+
+    private fun stampOf(target: File): Pair<Long, Long>? =
+        if (target.exists()) target.lastModified() to target.length() else null
 
     fun save(data: LibraryData) {
         synchronized(LOCK) {
             // SQLite is the sole position authority: JSON positions are a
             // legacy import source only and are always written empty, so a
             // deleted/rewound SQLite position can never resurrect from JSON.
-            writeAtomicallyLocked(
-                file,
-                json.encodeToString(LibraryData.serializer(), data.copy(positions = emptyMap())),
-            )
+            val stored = data.copy(positions = emptyMap())
+            if (writeAtomicallyLocked(
+                    file,
+                    json.encodeToString(LibraryData.serializer(), stored),
+                )
+            ) {
+                stampOf(file)?.let { cachedLibrary = Triple(file.absolutePath, it, stored) }
+            }
         }
     }
 
     /** Null when no playback-state file exists yet (first run). */
     fun loadPlaybackState(): PlaybackStateData? = synchronized(LOCK) {
-        loadLocked(playbackStateFile, PlaybackStateData.serializer())
+        val stamp = stampOf(playbackStateFile)
+        cachedPlaybackState?.let { (path, cachedStamp, data) ->
+            if (path == playbackStateFile.absolutePath && stamp != null && stamp == cachedStamp) {
+                return data
+            }
+        }
+        val loaded = loadLocked(playbackStateFile, PlaybackStateData.serializer())
+        if (loaded != null) {
+            stampOf(playbackStateFile)?.let {
+                cachedPlaybackState = Triple(playbackStateFile.absolutePath, it, loaded)
+            }
+        }
+        loaded
     }
 
-    fun savePlaybackState(state: PlaybackStateData) {
+    /**
+     * Persist session state. Periodic progress writes pass
+     * [fsync] = false: the atomic rename still protects readers, and
+     * the next forced save (pause/background/teardown) fsyncs, so a
+     * power loss can only lose the last few seconds of position.
+     */
+    fun savePlaybackState(state: PlaybackStateData, fsync: Boolean = true) {
         synchronized(LOCK) {
-            writeAtomicallyLocked(
-                playbackStateFile,
-                json.encodeToString(
-                    PlaybackStateData.serializer(),
-                    state.copy(positions = emptyMap()),
-                ),
-            )
+            val stored = state.copy(positions = emptyMap())
+            if (writeAtomicallyLocked(
+                    playbackStateFile,
+                    json.encodeToString(PlaybackStateData.serializer(), stored),
+                    fsync = fsync,
+                )
+            ) {
+                stampOf(playbackStateFile)?.let {
+                    cachedPlaybackState = Triple(playbackStateFile.absolutePath, it, stored)
+                }
+            }
         }
     }
 
@@ -65,6 +108,7 @@ class LibraryRepository(private val dir: File) {
     /** Drop the persisted session so cleared data cannot resurrect on restart. */
     fun clearPlaybackState() {
         synchronized(LOCK) {
+            cachedPlaybackState = null
             blockedPaths.remove(playbackStateFile.absolutePath)
             try {
                 playbackStateFile.delete()
@@ -141,8 +185,8 @@ class LibraryRepository(private val dir: File) {
         }
     }
 
-    private fun writeAtomicallyLocked(target: File, text: String) {
-        if (target.absolutePath in blockedPaths) return
+    private fun writeAtomicallyLocked(target: File, text: String, fsync: Boolean = true): Boolean {
+        if (target.absolutePath in blockedPaths) return false
         var tmp: File? = null
         try {
             dir.mkdirs()
@@ -151,7 +195,7 @@ class LibraryRepository(private val dir: File) {
             FileOutputStream(tmpFile).use { out ->
                 out.write(text.toByteArray(Charsets.UTF_8))
                 out.flush()
-                out.fd.sync()
+                if (fsync) out.fd.sync()
             }
             // Atomic replace: readers never see a missing/truncated file,
             // and a failed move leaves the previous good copy untouched.
@@ -185,8 +229,10 @@ class LibraryRepository(private val dir: File) {
                 }
                 backup.delete()
             }
+            return true
         } catch (t: Throwable) {
             // Persistence must never crash playback; the next save retries.
+            return false
         } finally {
             try {
                 tmp?.delete()
@@ -201,5 +247,9 @@ class LibraryRepository(private val dir: File) {
 
         /** Paths whose last load failed; saves must not overwrite them. Guarded by [LOCK]. */
         val blockedPaths = mutableSetOf<String>()
+
+        /** Parse caches: (absolute path, (mtime, length) stamp, value). Guarded by [LOCK]. */
+        var cachedLibrary: Triple<String, Pair<Long, Long>, LibraryData>? = null
+        var cachedPlaybackState: Triple<String, Pair<Long, Long>, PlaybackStateData>? = null
     }
 }
