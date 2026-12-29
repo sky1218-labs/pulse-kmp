@@ -636,3 +636,23 @@ hierarchy，預算不變；UI 用的 pulse-long 由 7200s/57.6MB 縮為
 段的 am/pm 呼叫加 timeout，卡住時同一個斷言失敗而不是吃滿 job
 40 分鐘 timeout。代價是多一個 job 的 cache restore runner 分鐘，
 換牆鐘與 ui-2 本身變快。
+
+## (ar) launch-ui 視情況跑，不用每次都跑（1.0.16）
+
+sky 2026-12-29 常設規定：「不用每事都跑全部 UI 測試，視情況而定」。
+舊規則太寬：playback/ 變更順帶觸發 launch-ui、workflow/gradle/
+manifest/MainActivity 一律 core+ui 全跑、版號 bump 也跑兩個 gate。
+新規則（ci.yml `changes` job，AGENTS.md 與 MAINTENANCE.md 同步明文，
+之後 agent 不得自行擴大）：launch-ui 只在真的影響畫面/互動時跑——
+`ui/`、`res/`、shared `ui/`、`MainActivity`、`PermissionPolicy`、
+通知 service/artwork（通知列是 UI 表面）、launch-ui 腳本本身；
+playback/data/shared 邏輯走 launch-core + 單元測試，不順帶 UI；
+ci.yml 本身、build script、proguard、manifest、AVD 建立、依賴/
+plugin 變更改到 APK 或 gate 本身，兩個都跑；docs/CHANGELOG、版號
+bump（versionName/versionCode-only，diff 內容判斷）、release.yml、
+Gradle wrapper、gradle.properties 不跑 gate。AppViewModel 雖偏邏輯
+仍觸發 UI：它持有掃描、刪除同意、佇列等 UI 狀態，UI gate 驗的
+sort/haptics/permission/player 流程都經它，漏跑會漏掉真影響畫面的
+路徑。安全網不變：每日排程全量、手動 `full_gates=true`、打 tag 前
+main 全量 gate 綠（2026-12-25 定案）；1.0.16 本身改播放/刪除/名稱
+顯示，發布前照跑全量，不因新規則跳過。

@@ -93,12 +93,22 @@ from `PulseTokens.kt`; colors from COLOR_PALETTE.
   cannot compile this project — edit carefully, verify via CI.
 - Verification matrix: shared logic → `:shared:jvmTest`;
   Android code → `:androidApp:testDebugUnitTest
-  :androidApp:lintDebug`; UI/playback/proguard/manifest/workflow
-  changes also need the emulator launch gates. Push to `main`
-  runs tiered CI; force the full gates with workflow_dispatch
-  `full_gates=true` (Actions tab or `gh workflow run CI`).
-  CI red: read the failing job log, fix the cause, push again —
-  never weaken a guard test to go green.
+  :androidApp:lintDebug`. Push to `main` runs tiered CI; force
+  the full gates with workflow_dispatch `full_gates=true`
+  (Actions tab or `gh workflow run CI`). CI red: read the
+  failing job log, fix the cause, push again — never weaken a
+  guard test to go green.
+- **UI gate policy (user standing rule, DECISIONS (ar)):**
+  `launch-ui` does NOT run on every push/commit — only when the
+  change really affects screens/interaction (`ui/`, `res/`,
+  shared `ui/`, `MainActivity`, `PermissionPolicy`, the
+  notification service/artwork, or the launch-ui script
+  itself), on the daily schedule, on manual `full_gates=true`,
+  and as a full-gate-green main before tagging a release.
+  playback/data/shared logic changes run `launch-core` + unit
+  tests only, never launch-ui as a side effect;
+  docs/CHANGELOG/version-bump changes run no UI gate. Do not
+  widen these triggers without the user's approval.
 - i18n: every string key exists in all three locales
   (zh-TW/en/zh-CN) with identical format specifiers; `%%` is a
   literal percent. `StringsTest` enforces parity.

@@ -47,11 +47,26 @@ JDK 25 跑 AGP 9。
 每次 push 只跑快速路徑：`test`（測試+Lint）與 `release-apk`
 平行，暖快取約 2 分鐘。模擬器 gate 按變更範圍跑：
 
-- `launch-ui`：ui/res/playback 或 launch-ui 腳本變更時
-- `launch-core`：playback/data/shared 或 launch-core 腳本變更時
-- workflow/gradle/manifest/MainActivity 變更：兩個都跑
+**常設規定（sky 2026-12-29，DECISIONS (ar)）：launch-ui 不用
+每次 push 都跑，視情況而定。** 之後任何 agent 不要自行擴大
+觸發範圍；要改規則先經 sky 同意。
+
+- `launch-ui`：只在真的影響畫面/互動時跑——`ui/`（含
+  AppViewModel，它持有掃描/刪除同意/佇列等 UI 狀態，UI gate
+  正是驗這些流程）、`res/`、shared `ui/`、`MainActivity`、
+  `PermissionPolicy`、通知 service/artwork（通知列也是 UI
+  表面）、launch-ui 腳本本身
+- `launch-core`：playback/data/shared 邏輯或 launch-core
+  腳本變更時；這類變更**不順帶跑 launch-ui**，單元測試 +
+  launch-core 即可
+- 兩個都跑：ci.yml 本身、build script、proguard、manifest、
+  AVD 建立腳本、依賴/plugin 版本變更（改到 APK 或 gate 本身）
+- 不跑 gate：docs/CHANGELOG、版號 bump
+  （versionName/versionCode-only）、release.yml、Gradle
+  wrapper、gradle.properties（test + release-apk 已證明能建）
 - docs-only commit：跳過 CI
-- 每日排程與手動 dispatch（`full_gates=true`）：全量
+- 安全網不變：每日排程全量、手動 dispatch
+  （`full_gates=true`）全量、打 tag 前 main 全量 gate 綠
 
 **打 tag 發布前，main 必須是全量 gate 綠的 commit。** gate 不准
 拿掉或改假通過；重試只准用在已證明的基礎設施 flake（例如模擬器

@@ -27,14 +27,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Tiered validation (DECISIONS (ah)): every push runs test +
-  # release-apk (fast path, ~1-2 min warm). The emulator gates are
-  # the expensive part (launch-ui ~8 min, launch-core ~4 min warm)
-  # and run only when their area changed, on the daily schedule,
-  # or on manual dispatch. UI changes always run launch-ui;
-  # playback/data/shared changes always run launch-core; workflow/
-  # gradle/manifest changes run both. Tagging a release requires a
-  # full-gate-green main commit (see docs/MAINTENANCE.md).
+  # Tiered validation (DECISIONS (ah), narrowed in (ar)): every
+  # push runs test + release-apk (fast path, ~1-2 min warm). The
+  # emulator gates are the expensive part and run only when their
+  # area changed, on the daily schedule, or on manual dispatch.
+  # Standing rule: launch-ui does NOT run on every push — only
+  # when a change really affects screens/interaction (ui/, res/,
+  # shared ui, MainActivity, PermissionPolicy, the notification
+  # service/artwork, or the launch-ui script itself).
+  # playback/data/shared logic runs launch-core + unit tests
+  # only, never launch-ui as a side effect. Docs/CHANGELOG and a
+  # versionName/versionCode-only bump run no gate. Tagging a
+  # release still requires a full-gate-green main commit (see
+  # docs/MAINTENANCE.md); do not widen these triggers without
+  # the user's approval.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -77,9 +83,27 @@ jobs:
           FILES="$(git diff --name-only "$BASE" HEAD)"
           echo "changed files:"; echo "$FILES"
           CORE=false; UI=false
-          if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/(playback|data)/|shared/|ci/launch-core\.sh|ci/launch-common\.sh)'; then CORE=true; fi
-          if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/(ui|playback)/|androidApp/src/main/res/|ci/launch-ui\.sh|ci/launch-common\.sh)'; then UI=true; fi
-          if echo "$FILES" | grep -qE '^(\.github/workflows/(ci|release)\.yml|gradle/|gradle\.properties|androidApp/build\.gradle|shared/build\.gradle|build\.gradle|settings\.gradle|androidApp/proguard-rules\.pro|ci/avd-settle\.sh|androidApp/src/main/AndroidManifest\.xml|androidApp/src/main/java/dev/pulse/kmp/MainActivity\.kt|shared/src/commonMain/kotlin/dev/pulse/kmp/ui/)'; then CORE=true; UI=true; fi
+          # launch-core: playback/data/shared logic (DECISIONS (ar)).
+          if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/(playback|data)/|shared/src/commonMain/kotlin/dev/pulse/kmp/data/|ci/launch-core\.sh|ci/launch-common\.sh)'; then CORE=true; fi
+          # launch-ui: only what really affects screens/interaction.
+          # AppViewModel stays in ui/ on purpose: it holds UI state
+          # (scan/delete-consent/queue) that the UI gates exercise.
+          if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/ui/|androidApp/src/main/res/|shared/src/commonMain/kotlin/dev/pulse/kmp/ui/|androidApp/src/main/java/dev/pulse/kmp/(MainActivity|PermissionPolicy)\.kt|ci/launch-ui\.sh|ci/launch-common\.sh)'; then UI=true; fi
+          # The notification shade is a UI surface: service/artwork
+          # changes also run launch-ui (core already matched above).
+          if echo "$FILES" | grep -qE '^androidApp/src/main/java/dev/pulse/kmp/playback/(PulsePlaybackService|EmbeddedArtworkBitmapLoader)\.kt$'; then UI=true; fi
+          # Both gates: this workflow, build scripts, proguard,
+          # manifest, AVD creation — these change the APK or the
+          # gates themselves. release.yml, the Gradle wrapper and
+          # gradle.properties run no gate (test + release-apk prove
+          # the build; the release workflow tests again at tag).
+          if echo "$FILES" | grep -qE '^(\.github/workflows/ci\.yml|androidApp/build\.gradle|shared/build\.gradle|build\.gradle|settings\.gradle|androidApp/proguard-rules\.pro|ci/avd-settle\.sh|androidApp/src/main/AndroidManifest\.xml)'; then CORE=true; UI=true; fi
+          # Version catalog: a versionName/versionCode-only bump
+          # runs no gate; any other line is a dependency/plugin
+          # change and runs both.
+          if echo "$FILES" | grep -qx 'gradle/libs.versions.toml'; then
+            if git diff "$BASE" HEAD -- gradle/libs.versions.toml | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | grep -qvE '^[+-](versionName|versionCode) = '; then CORE=true; UI=true; fi
+          fi
           echo "core=$CORE" >> "$GITHUB_OUTPUT"
           echo "ui=$UI" >> "$GITHUB_OUTPUT"
           echo "gate tiers: core=$CORE ui=$UI"
