@@ -135,7 +135,19 @@ shot() { sleep 1; adb exec-out screencap -p > "screenshots/$1"; echo "captured $
 must() { if ! "$@"; then echo "SCREENSHOT FAIL: $*"; dump_ui; grep -o 'text="[^"]*"' window_dump.xml | head -30 || true; exit 1; fi; }
 
 # Wait for the demo library, then switch the app language to English.
-wait_for_text 'Midnight Drive' 30 || { echo "demo tracks never appeared"; exit 1; }
+# One relaunch retry: a slow first scan / missed permission dialog on a
+# loaded emulator must not sink the whole capture.
+if ! wait_for_text 'Midnight Drive' 20; then
+  echo "demo tracks not visible yet; relaunching once"
+  dismiss_anr
+  adb shell am force-stop dev.pulse.kmp || true
+  sleep 1
+  adb shell am start -W -n dev.pulse.kmp/.MainActivity || true
+  tap_permission_button 'Allow' 'permission-audio.png' > /dev/null || true
+  tap_permission_button 'Allow' 'permission-notification.png' > /dev/null || true
+  adb shell cmd uimode night yes > /dev/null 2>&1 || true
+  wait_for_text 'Midnight Drive' 30 || { echo "demo tracks never appeared"; adb exec-out screencap -p > screenshots/debug-home.png || true; exit 1; }
+fi
 must tap_desc '設定|Settings'
 wait_for_text 'English' 8 || true
 must tap_text 'English'
