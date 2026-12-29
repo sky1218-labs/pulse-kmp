@@ -54,10 +54,8 @@
 # consumer rules cover most of this; keep the future types intact.
 -dontwarn com.google.common.**
 
-# ---------------------------------------------------------------------------
-# Haze (backdrop blur): keep the public API surface.
-# ---------------------------------------------------------------------------
--keep class dev.chrisbanes.haze.** { *; }
+# Haze (backdrop blur) is directly referenced; its AAR consumer
+# rules cover the RenderEffect internals. No blanket keep.
 -dontwarn dev.chrisbanes.haze.**
 
 # App entry points instantiated by the framework
