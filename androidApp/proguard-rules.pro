@@ -38,9 +38,9 @@
 # keep: R8 must be able to shrink unused Compose/icon classes.
 -dontwarn androidx.compose.**
 
-# Material icons: icon classes are referenced as static properties from
-# app code; keep them so R8 does not strip/rename the accessors.
--keep class androidx.compose.material.icons.** { *; }
+# Material icons are static extension-property references; R8
+# reachability keeps the ~34 used icons and drops the rest of
+# material-icons-extended.
 
 # ---------------------------------------------------------------------------
 # Media3 / ExoPlayer: Media3 ships consumer rules; keep the session
