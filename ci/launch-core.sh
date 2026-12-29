@@ -416,10 +416,10 @@ PYEOF2
       return 1
     }
     tap_text_prefix_fast() {
-      timeout 15 adb exec-out uiautomator dump --compressed /dev/tty 2>/dev/null | sed -n '/<?xml/,$p' > window_dump.xml || true
-      if ! grep -q "<hierarchy" window_dump.xml 2>/dev/null; then
-        dump_ui
-      fi
+      # Full dump: compressed dumps did not surface the dialog text
+      # (run 52613796418). Logcat detection above buys the head start
+      # a single full dump needs to land inside the 5s window.
+      dump_ui
       python3 - "$1" <<'PYEOF2' || true
 import re, sys
 try:
@@ -500,6 +500,8 @@ PYEOF2
     adb exec-out screencap -p > screenshots/resume-prompt.png || true
     if [ -z "${JUMP_TAP:-}" ]; then
       echo "PROMPT FAIL: jump-or-restart dialog did not appear for pulse-long"
+      echo "--- dialog-ish nodes in last dump ---"
+      grep -oE 'text="[^"]*(跳|從頭|上次)[^"]*"[^>]*' window_dump.xml | head -5 || true
       adb logcat -d | grep -E "resume prompt|persistOutgoing" | tail -n 20 || true
       exit 1
     fi
