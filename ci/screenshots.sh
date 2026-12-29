@@ -104,6 +104,11 @@ tap_permission_button 'Allow' 'permission-notification.png' > /dev/null || true
 adb shell pm grant dev.pulse.kmp android.permission.READ_MEDIA_AUDIO || true
 adb shell pm grant dev.pulse.kmp android.permission.POST_NOTIFICATIONS || true
 dismiss_anr
+# Dark mode: re-assert after launch (the pre-install call alone did not
+# stick on the snapshot-restored emulator) and log the resulting mode.
+adb shell cmd uimode night yes > /dev/null 2>&1 || adb shell uimode night yes > /dev/null 2>&1 || true
+sleep 2
+echo "uimode night: $(adb shell cmd uimode night 2>/dev/null || adb shell uimode night 2>/dev/null || echo unknown)"
 
 # --- helpers ---
 tap_xy() { # tap_xy <python-regex-on-dump> ; echoes nothing, returns 1 if absent
@@ -125,7 +130,7 @@ PYEOF
   return 1
 }
 tap_text() { tap_xy "text=\"$1\"[^>]*bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\""; }
-tap_desc() { tap_xy "content-desc=\"$1\"[^>]*bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\""; }
+tap_desc() { tap_xy "content-desc=\"[^\"]*(?:$1)[^\"]*\"[^>]*bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\""; }
 shot() { sleep 1; adb exec-out screencap -p > "screenshots/$1"; echo "captured $1"; }
 must() { if ! "$@"; then echo "SCREENSHOT FAIL: $*"; dump_ui; grep -o 'text="[^"]*"' window_dump.xml | head -30 || true; exit 1; fi; }
 
