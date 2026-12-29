@@ -34,6 +34,7 @@ object TrackSearch {
         return keywords.all { n.contains(it) }
     }
 
-    private fun keywords(query: String): List<String> =
+    /** Shared with [TrackIndex] so both paths split/fold identically. */
+    internal fun keywords(query: String): List<String> =
         ChineseFold.fold(query.trim().lowercase()).split(WHITESPACE).filter { it.isNotEmpty() }
 }

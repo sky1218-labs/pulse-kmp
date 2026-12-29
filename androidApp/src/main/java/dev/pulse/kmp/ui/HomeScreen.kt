@@ -86,10 +86,11 @@ fun HomeScreen(
     val sortKey = settings.librarySortKey
     val sortDir = settings.librarySortDir
 
-    val visible = remember(tracks, debouncedQuery, favOnly, sortKey, sortDir) {
-        val base = if (favOnly) tracks.filter { it.favorite } else tracks
-        val filtered = dev.pulse.kmp.data.TrackSearch.filter(base, debouncedQuery)
-        SortTracks.sort(filtered, sortKey, sortDir)
+    // Precomputed index: keystrokes scan folded haystacks and reuse
+    // cached sort orders instead of re-folding/re-sorting per query.
+    val trackIndex = remember(tracks) { dev.pulse.kmp.data.TrackIndex(tracks) }
+    val visible = remember(trackIndex, debouncedQuery, favOnly, sortKey, sortDir) {
+        trackIndex.visible(debouncedQuery, favOnly, sortKey, sortDir)
     }
     val recent = remember(tracks) {
         val stamped = tracks.filter { it.addedAt > 0 }
