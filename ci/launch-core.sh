@@ -397,12 +397,16 @@ except Exception:
     pass
 PYEOF2
     }
-    # The prompt auto-dismisses after 5s and a full UI dump takes
-    # several seconds on the emulator, so dump-polling alone keeps
-    # missing the window (runs 52608609436/52610011964/52612103260:
-    # prompt fired in logcat, dialog text never caught). Detect the
-    # prompt via logcat (fast), then take ONE compressed dump to
-    # locate the button. Assertions below are unchanged.
+    # The prompt auto-dismisses after 5s and uiautomator cannot dump
+    # it: the countdown recomposes every 100ms with an animated
+    # progress bar, so the UI never goes idle and dumps return a
+    # hierarchy without the dialog (runs 52608609436..52615218414:
+    # prompt in logcat every time, dialog text never caught).
+    # Detect the prompt via logcat (fast), screenshot it as evidence,
+    # then tap the button by coordinates (M3 AlertDialog layout on
+    # the 1080x2400 emulator; jump is the text button left of the
+    # filled restart button). Correctness is still hard-gated below
+    # by the "answered jump=true" log and the resumed position.
     prompt_count() {
       adb logcat -d -t 2000 2>/dev/null | grep -c "resume prompt" || true
     }
@@ -415,22 +419,8 @@ PYEOF2
       done
       return 1
     }
-    tap_text_prefix_fast() {
-      # Full dump: compressed dumps did not surface the dialog text
-      # (run 52613796418). Logcat detection above buys the head start
-      # a single full dump needs to land inside the 5s window.
-      dump_ui
-      python3 - "$1" <<'PYEOF2' || true
-import re, sys
-try:
-    xml = open("window_dump.xml").read()
-    for m in re.finditer(r'text="' + sys.argv[1] + r'[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
-        print(f"{(int(m.group(1))+int(m.group(3)))//2} {(int(m.group(2))+int(m.group(4)))//2}")
-        break
-except Exception:
-    pass
-PYEOF2
-    }
+    PROMPT_JUMP_TAP="480 1375"
+    PROMPT_RESTART_TAP="780 1375"
     # Default mode is auto-jump (no prompt); switch to ask mode in
     # Settings first. This also hard-gates the three-way choice UI.
     adb shell input keyevent KEYCODE_BACK || true
@@ -476,12 +466,14 @@ PYEOF2
     # pulse-test may have no saved position left (near-end clear):
     # only look for its dialog if a prompt actually fired.
     if wait_prompt "$PROMPTS_BEFORE"; then
-      RESTART_TAP="$(tap_text_prefix_fast '從頭開始')"
-      if [ -n "${RESTART_TAP:-}" ]; then
-        echo "dismissing prompt on pulse-test with restart"
-        adb shell input tap $RESTART_TAP || true
-      fi
+      echo "dismissing prompt on pulse-test with restart"
+      adb shell input tap $PROMPT_RESTART_TAP || true
       sleep 1
+      # If the tap missed, the 5s timeout still restarts; wait it out
+      # so the previous tap below lands on a settled player.
+      if ! adb logcat -d -t 2000 2>/dev/null | grep -q "resume prompt answered"; then
+        sleep 5
+      fi
     else
       echo "no prompt on pulse-test (no saved position); continuing"
     fi
@@ -489,24 +481,20 @@ PYEOF2
     if [ -z "${PREV_TAP:-}" ]; then echo "PROMPT FAIL: previous button not found"; exit 1; fi
     PROMPTS_BEFORE="$(prompt_count)"
     adb shell input tap $PREV_TAP || true
-    JUMP_TAP=""
-    if wait_prompt "$PROMPTS_BEFORE"; then
-      echo "resume prompt fired for pulse-long; locating jump button"
-      JUMP_TAP="$(tap_text_prefix_fast '跳到 ')"
-      if [ -z "${JUMP_TAP:-}" ]; then
-        JUMP_TAP="$(tap_text_prefix_fast '跳到 ')"
-      fi
-    fi
-    adb exec-out screencap -p > screenshots/resume-prompt.png || true
-    if [ -z "${JUMP_TAP:-}" ]; then
-      echo "PROMPT FAIL: jump-or-restart dialog did not appear for pulse-long"
-      echo "--- dialog-ish nodes in last dump ---"
-      grep -oE 'text="[^"]*(跳|從頭|上次)[^"]*"[^>]*' window_dump.xml | head -5 || true
+    if ! wait_prompt "$PROMPTS_BEFORE"; then
+      echo "PROMPT FAIL: jump-or-restart prompt did not fire for pulse-long"
       adb logcat -d | grep -E "resume prompt|persistOutgoing" | tail -n 20 || true
       exit 1
     fi
-    adb shell input tap $JUMP_TAP || true
+    echo "resume prompt fired for pulse-long; tapping jump at $PROMPT_JUMP_TAP"
+    adb exec-out screencap -p > screenshots/resume-prompt.png || true
+    adb shell input tap $PROMPT_JUMP_TAP || true
     sleep 2
+    if ! adb logcat -d -t 2000 2>/dev/null | grep -q "resume prompt answered jump=true"; then
+      echo "PROMPT FAIL: jump choice was not answered (tap missed?)"
+      adb logcat -d | grep -E "resume prompt" | tail -n 20 || true
+      exit 1
+    fi
     back_pos=$(adb shell dumpsys media_session | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
     echo "position after previous + jump choice: $back_pos"
     adb logcat -d | grep -E "resume prompt" | tail -n 10 || true
