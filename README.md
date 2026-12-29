@@ -24,9 +24,9 @@ small number of things and tries to do them well.
 
 | Library | Now Playing |
 | --- | --- |
-| ![Pulse library screen with automatically scanned tracks](docs/screenshots/home.png) | ![Pulse Now Playing screen with artwork placeholder, progress and playback controls](docs/screenshots/player.png) |
+| ![Pulse library in dark mode with automatically scanned tracks, artwork and recently added row](docs/screenshots/home.png) | ![Pulse Now Playing screen in dark mode with embedded artwork, progress and playback controls](docs/screenshots/player.png) |
 | ![Pulse precise seek dialog with hour minute second wheels](docs/screenshots/seek.png) | ![Pulse sleep timer dialog with presets and custom time](docs/screenshots/sleep.png) |
-| ![Pulse settings screen with unified sliders, switches and single-row speed presets](docs/screenshots/settings.png) | ![Pulse library screen in light mode](docs/screenshots/home-light.png) |
+| ![Pulse settings screen in dark mode with appearance, language, sliders and speed presets](docs/screenshots/settings.png) | ![Pulse playlists page with Favorites and a user playlist](docs/screenshots/playlists.png) |
 | ![Pulse media controls in the notification shade with favorite and seek buttons](docs/screenshots/notification-shade.png) | ![Pulse Favorites page listing hearted tracks](docs/screenshots/favorites.png) |
 
 ## Features
