@@ -438,8 +438,16 @@ PYEOF2
     NEXT_TAP="$(tap_desc '下一首')"
     if [ -z "${NEXT_TAP:-}" ]; then echo "PROMPT FAIL: next button not found"; exit 1; fi
     adb shell input tap $NEXT_TAP || true
-    sleep 2
-    RESTART_TAP="$(tap_text_prefix '從頭開始')"
+    # The prompt auto-dismisses after 5s and a UI dump is slow on the
+    # emulator, so poll for the dialog instead of one dump after a
+    # fixed sleep (run 52608609436: prompt fired, dump landed after
+    # expiry). Assertions below are unchanged.
+    RESTART_TAP=""
+    for i in 1 2 3 4 5 6 7 8; do
+      RESTART_TAP="$(tap_text_prefix '從頭開始')"
+      if [ -n "${RESTART_TAP:-}" ]; then break; fi
+      sleep 0.5
+    done
     if [ -n "${RESTART_TAP:-}" ]; then
       echo "dismissing prompt on pulse-test with restart"
       adb shell input tap $RESTART_TAP || true
@@ -448,9 +456,13 @@ PYEOF2
     PREV_TAP="$(tap_desc '上一首')"
     if [ -z "${PREV_TAP:-}" ]; then echo "PROMPT FAIL: previous button not found"; exit 1; fi
     adb shell input tap $PREV_TAP || true
-    sleep 2
+    JUMP_TAP=""
+    for i in 1 2 3 4 5 6 7 8; do
+      JUMP_TAP="$(tap_text_prefix '跳到 ')"
+      if [ -n "${JUMP_TAP:-}" ]; then break; fi
+      sleep 0.5
+    done
     adb exec-out screencap -p > screenshots/resume-prompt.png || true
-    JUMP_TAP="$(tap_text_prefix '跳到 ')"
     if [ -z "${JUMP_TAP:-}" ]; then
       echo "PROMPT FAIL: jump-or-restart dialog did not appear for pulse-long"
       adb logcat -d | grep -E "resume prompt|persistOutgoing" | tail -n 20 || true

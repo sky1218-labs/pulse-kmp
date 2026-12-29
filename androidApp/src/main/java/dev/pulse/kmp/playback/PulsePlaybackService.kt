@@ -205,6 +205,13 @@ class PulsePlaybackService : MediaSessionService() {
             // Seek increments match in-app skip buttons.
             .setSeekBackIncrementMs(PlaybackStore.skipBackwardMs)
             .setSeekForwardIncrementMs(PlaybackStore.skipForwardMs)
+            // External previous (notification/headset) always means the
+            // neighbouring item, same as in-app previous: Media3's default
+            // restarts the current track past 3s, which after an auto-jump
+            // landing deep in a track would restart it and overwrite the
+            // saved resume position instead of landing on the previous
+            // track (DECISIONS (as)).
+            .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
             .build()
         player.addListener(playbackListener)
         exoPlayer = player
