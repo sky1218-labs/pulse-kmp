@@ -459,7 +459,12 @@ PYEOF2
     # play button) to reopen the player without landing on a track.
     adb shell input tap 400 2280 || true
     sleep 1
-    NEXT_TAP="$(tap_desc '下一首')"
+    NEXT_TAP=""
+    for i in 1 2 3; do
+      NEXT_TAP="$(tap_desc '下一首')"
+      if [ -n "${NEXT_TAP:-}" ]; then break; fi
+      sleep 1
+    done
     if [ -z "${NEXT_TAP:-}" ]; then echo "PROMPT FAIL: next button not found"; exit 1; fi
     PROMPTS_BEFORE="$(prompt_count)"
     adb shell input tap $NEXT_TAP || true
@@ -467,6 +472,8 @@ PYEOF2
     # only look for its dialog if a prompt actually fired.
     if wait_prompt "$PROMPTS_BEFORE"; then
       echo "dismissing prompt on pulse-test with restart"
+      sleep 1
+      adb exec-out screencap -p > screenshots/resume-prompt-test.png || true
       adb shell input tap $PROMPT_RESTART_TAP || true
       sleep 1
       # If the tap missed, the 5s timeout still restarts; wait it out
@@ -477,7 +484,12 @@ PYEOF2
     else
       echo "no prompt on pulse-test (no saved position); continuing"
     fi
-    PREV_TAP="$(tap_desc '上一首')"
+    PREV_TAP=""
+    for i in 1 2 3; do
+      PREV_TAP="$(tap_desc '上一首')"
+      if [ -n "${PREV_TAP:-}" ]; then break; fi
+      sleep 1
+    done
     if [ -z "${PREV_TAP:-}" ]; then echo "PROMPT FAIL: previous button not found"; exit 1; fi
     PROMPTS_BEFORE="$(prompt_count)"
     adb shell input tap $PREV_TAP || true
