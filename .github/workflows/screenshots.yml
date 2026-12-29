@@ -1,0 +1,157 @@
+# Manual README screenshot capture: installs the released universal APK
+# on the same emulator image as the launch gates, seeds demo tracks, and
+# captures the README screens in English + dark mode (ci/screenshots.sh).
+# Dispatch-only on purpose — screenshots change when the UI does, not on
+# every push, and this never gates a release.
+name: Screenshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to screenshot"
+        required: true
+        default: "v1.0.16"
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download released universal APK
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p ci-apk
+          curl -fL -o ci-apk/pulse-android-universal.apk \
+            "https://github.com/sky1218-labs/pulse-kmp/releases/download/$TAG/pulse-android-universal.apk"
+          ls -l ci-apk
+
+      # Home-dir SDK caching (same as the build job), plus the
+      # emulator and the API 34 system image.
+      - name: Restore Android SDK + emulator image cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sdk-cache
+        with:
+          path: ~/sdk-cache
+          key: android-sdk-37.1-bt36-emu34
+
+      - name: Link cached SDK packages
+        run: |
+          link_pkg() {
+            if [ -d "$HOME/sdk-cache/$1" ] && [ ! -e "$ANDROID_HOME/$1" ]; then
+              mkdir -p "$(dirname "$ANDROID_HOME/$1")"
+              ln -s "$HOME/sdk-cache/$1" "$ANDROID_HOME/$1"
+              echo "linked $1"
+            fi
+          }
+          link_pkg emulator
+          link_pkg system-images/android-34
+          if [ -d "$HOME/sdk-cache/licenses" ]; then
+            mkdir -p "$ANDROID_HOME/licenses"
+            cp -r "$HOME/sdk-cache/licenses/." "$ANDROID_HOME/licenses/" || true
+          fi
+
+      - name: Install Android SDK + emulator image
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
+          fi
+          if [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
+            echo "Emulator image already present (cache restore); skipping sdkmanager"
+          else
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" "emulator" "system-images;android-34;google_apis;x86_64"
+          fi
+
+      - name: Stage SDK packages for cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/sdk-cache/system-images
+          cp -r "$ANDROID_HOME/emulator" ~/sdk-cache/ || true
+          cp -r "$ANDROID_HOME/system-images/android-34" ~/sdk-cache/system-images/ || true
+          cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
+
+      - name: Save Android SDK + emulator image cache
+        if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/sdk-cache
+          key: android-sdk-37.1-bt36-emu34
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # AVD snapshot caching (android-emulator-runner README,
+      # "AVD caching"): cache the AVD + quickboot snapshot so the
+      # emulator resumes from a clean booted state (~15s) instead
+      # of a cold first boot every run. Cold first boots also put
+      # the system under indexing load, which made the launcher
+      # ANR and flake this job. Bump the key suffix if the system
+      # image or profile changes.
+      - name: AVD cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-34-google_apis-x86_64-pixel_6-v2
+
+      - name: Delete AVD lockfiles from cache
+        if: steps.avd-cache.outputs.cache-hit == 'true'
+        run: rm -f ~/.android/avd/*.avd/*.lock ~/.android/avd/*/*.lock
+
+      - name: Create AVD and generate snapshot for caching
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          disable-animations: false
+          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
+          # Single line on purpose (see below). The settle script
+          # waits for first-boot work to drain so the saved
+          # snapshot resumes into a quiet system.
+          script: bash ci/avd-settle.sh
+
+      - name: Start adb server
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" kill-server || true
+          "$ANDROID_HOME/platform-tools/adb" start-server || true
+
+      - name: Boot emulator and capture screenshots
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
+          # Single line on purpose: the runner executes script lines
+          # separately, so multi-line shell state (variables) is lost.
+          script: bash ci/screenshots.sh
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: readme-screenshots
+          retention-days: 7
+          path: screenshots/*.png
+          if-no-files-found: ignore
