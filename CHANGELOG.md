@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.18 — faster and lighter on modest phones (2026-12-30)
+
+- **Smaller download.** Unused library code (including most of the
+  bundled icon set) is no longer packaged, so the APK shrinks
+  noticeably. Just install over the old version; your library,
+  playlists and saved positions stay.
+- **Smoother scrolling and searching.** Cover art is decoded at
+  display size with bounded concurrency, library search/sort uses
+  a precomputed index, and playback progress no longer redraws
+  whole screens or the mini player.
+- **Less background work.** Paused/background playback no longer
+  rewrites its state file every few seconds, rescans of large
+  libraries merge in linear time, and startup parses the library
+  once instead of several times.
+- **Notification artwork** no longer reads a whole audio file
+  when a track has no embedded cover.
+
 ## 1.0.17 — choose how your last position is used (2026-12-30)
 
 - **Next/previous now remember where you left each track.** Skipping

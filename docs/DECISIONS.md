@@ -715,3 +715,38 @@ test/benchmark（androidx.benchmark）。性能指標、CI 可跑的
 JVM 量測與 ADB 實機量測方式另記於 docs/PERFORMANCE.md；
 benchmark 模組不得進 release APK，門檻維持 APK size gate，
 benchmark 先 warn-only 記錄趨勢、不擋發布。
+## (au) 性能最佳化：少寫、少算、少包（1.0.18）
+
+目標是輕量手機也快又流暢，取適中值，不調大 ExoPlayer buffer
+（大檔本來就串流播放）。八項唯讀審查問題分三批處理：
+
+- 通知封面刪掉 DataSourceBitmapLoader fallback：封面 URI 就是音檔
+  本身，無內嵌封面時 fallback 會把整檔讀進記憶體當圖片解。
+- 掃描合併索引化（contentUri、檔案形狀、資料夾、祖先目錄），
+  原本大曲庫是 O(n²)；語意不變，3000 首合併測試把關。
+- 封面解碼長邊對齊顯示 bucket（原本近 2 倍、快取像素 4 倍）、
+  抽取並發 Semaphore(3)、快取依 memoryClass 分級 8/16/32MB。
+- 位置存檔未變更跳過（暫停/背景 tick 不再每 10 秒寫檔+fsync+
+  重寫全佇列 id；queueIds 依佇列清單快取；週期寫免 fsync，
+  force/teardown 仍 fsync）。(af) 語意不變：有變更的 force-save
+  照寫，0 不覆寫、近結尾清除不變。
+- library.json 程序內解析快取（mtime+length 為鍵、自家 save 更新），
+  啟動不再在 ViewModel、service 設定路徑（兩次）、resumption
+  重複全量解析。settings 分檔與首幀空狀態背景載入評估後不做：
+  快取已消除重複解析，分檔的遷移風險大於收益。
+- 畫面改收集 tracks/playlists/settings 窄 flow（reference 隔離），
+  位置寫入不再整頁重組；MiniPlayer 進度條獨立葉子，500ms tick
+  不再重組整個 pill（含 blur）。
+- proguard blanket keep 逐組刪除（Compose、material-icons、
+  Reorderable、Haze、Media3/playback、entry points），一組一
+  commit、CI test/release-apk 把關、量 APK delta；序列化規則不動。
+  ui-tooling-preview 改 debugImplementation（無 @Preview）；
+  resourceConfigurations 只留 en/zh-rTW/zh-rCN（App 字串在
+  shared Kotlin 三語，不受影響）。
+- 搜尋/排序預算索引 TrackIndex：haystack 一次 fold、排序快取；
+  與 filter-then-sort 等價性 oracle 測試把關。
+- CI 性能門檻：arm64 APK 超 baseline +max(2%, 200KB) fail
+  （ci/apk-size-baseline.txt，發布時更新）；PERF 彙整進 job
+  summary 與 artifact。冷啟動/benchmark 依 (at) 改 ADB 實機量測
+  （docs/PERFORMANCE.md），warn-only 記錄趨勢、不擋發布；
+  gfxinfo 不設 gate。
