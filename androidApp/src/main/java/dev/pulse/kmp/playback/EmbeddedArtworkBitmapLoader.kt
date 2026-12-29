@@ -9,27 +9,31 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSourceBitmapLoader
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import java.util.concurrent.Executors
 
 /**
- * BitmapLoader for the media session: extracts embedded cover art via [MediaMetadataRetriever]
- * (same source as in-app artwork); non-audio URIs fall back to [DataSourceBitmapLoader].
- * Decoding capped at ~512px so huge embedded images cannot blow up service memory.
+ * BitmapLoader for the media session: extracts embedded cover art via
+ * [MediaMetadataRetriever] (same source as in-app artwork). The artwork
+ * URI is the audio file itself, so there is deliberately no generic
+ * image-loader fallback: when a track has no embedded picture that
+ * fallback would read the whole audio file into memory trying to
+ * decode it as an image. No embedded picture means no artwork.
+ * Decoding capped at ~512px so huge embedded images cannot blow up
+ * service memory.
  */
 @OptIn(UnstableApi::class)
 class EmbeddedArtworkBitmapLoader(context: Context) : BitmapLoader {
 
     private val appContext = context.applicationContext
-    private val fallback = DataSourceBitmapLoader(appContext)
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "pulse-artwork-loader").apply { isDaemon = true }
     }
 
-    override fun supportsMimeType(mimeType: String): Boolean = fallback.supportsMimeType(mimeType)
+    override fun supportsMimeType(mimeType: String): Boolean =
+        mimeType.startsWith("image/")
 
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
         val future = SettableFuture.create<Bitmap>()
@@ -56,15 +60,7 @@ class EmbeddedArtworkBitmapLoader(context: Context) : BitmapLoader {
             } catch (t: Throwable) {
                 null
             }
-            if (bitmap != null) {
-                future.set(bitmap)
-            } else {
-                try {
-                    future.set(fallback.loadBitmap(uri).get())
-                } catch (t: Throwable) {
-                    future.set(null)
-                }
-            }
+            future.set(bitmap)
         }
         return future
     }
