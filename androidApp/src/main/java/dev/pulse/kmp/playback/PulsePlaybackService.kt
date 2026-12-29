@@ -71,6 +71,16 @@ class PulsePlaybackService : MediaSessionService() {
 
     private val playbackListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            // Landing on a track with a saved position (tap, next/
+            // previous, auto-advance, notification/headset skip): pause
+            // and ask jump-or-restart (DECISIONS (as)). Repeat-one
+            // restarts the finished track without asking.
+            val itemId = mediaItem?.mediaId
+            if (!itemId.isNullOrBlank() &&
+                reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+            ) {
+                PlaybackStore.onTrackLanded(itemId)
+            }
             PlaybackStore.enforceSpeed()
             PlaybackStore.enforceSpeedSoon()
             PlaybackStore.notifyChanged()
@@ -108,6 +118,11 @@ class PulsePlaybackService : MediaSessionService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Pressing play while the jump-or-restart prompt is up is the
+            // default answer: restart from the beginning (already at 0).
+            if (playWhenReady && PlaybackStore.pendingPrompt != null) {
+                PlaybackStore.dismissPromptAsRestart()
+            }
             if (playWhenReady) PlaybackStore.pauseIfSleepHeld()
             PlaybackStore.notifyChanged()
         }
@@ -300,7 +315,10 @@ class PulsePlaybackService : MediaSessionService() {
                         val foundIndex = items.indexOfFirst { it.id == currentId }
                         startIndex = foundIndex.coerceAtLeast(0)
                         // Current track gone from queue: never apply its position to track one.
-                        startPositionMs = if (foundIndex >= 0) {
+                        startPositionMs = if (foundIndex >= 0 &&
+                            dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
+                                data.settings.playbackPositionMode, data.settings.resumePlaybackOnTrackTap,
+                            ).records) {
                             state?.lastPositionMs ?: data.lastPositionMs
                         } else {
                             0L

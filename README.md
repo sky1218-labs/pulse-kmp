@@ -33,7 +33,10 @@ small number of things and tries to do them well.
 
 - Plays MP3 / FLAC / WAV / AAC / OGG / Opus / M4A from your device,
   with embedded artwork everywhere
-- Per-track position memory, including 40–50 hour files
+- Per-track position memory, including 40–50 hour files — Settings
+  picks how a saved position is used: jump there automatically
+  (default), ask first (5-second prompt, defaults to starting over),
+  or don't remember at all
 - Long titles and artists scroll on the player and mini player;
   tap the title to see the full name at once
 - Playlists with drag-to-reorder and sort direction, favorites,

@@ -98,6 +98,156 @@ object PlaybackStore {
     var repeatModePref: String = "all"
     var shufflePref: Boolean = false
 
+    /** Playback-position mode: off / ask / auto (default) (DECISIONS (as)). */
+    @Volatile
+    var positionModePref: dev.pulse.kmp.data.ResumeLogic.PositionMode =
+        dev.pulse.kmp.data.ResumeLogic.PositionMode.AUTO
+        private set
+
+    /** Saved positions mirror so skip/resume decisions need no disk read. */
+    @Volatile
+    private var savedPositions: Map<String, Long> = emptyMap()
+
+    fun updatePositionModePref(mode: dev.pulse.kmp.data.ResumeLogic.PositionMode) {
+        positionModePref = mode
+    }
+
+    fun updateSavedPositions(positions: Map<String, Long>) {
+        savedPositions = positions
+    }
+
+    /**
+     * Jump-or-restart prompt (DECISIONS (as)): landing on a track with a
+     * saved position pauses and asks; default and 5s timeout restart
+     * from the beginning, only an explicit choice jumps. Lives here,
+     * not the UI, so auto-advance and external skips (notification /
+     * headset, app in background) pause, ask and time out the same way
+     * instead of playing on or getting stuck forever.
+     */
+    data class ResumePrompt(
+        val trackId: String,
+        val title: String,
+        val savedMs: Long,
+        val deadlineMs: Long,
+    )
+
+    @Volatile
+    var pendingPrompt: ResumePrompt? = null
+        private set
+
+    /** UI mirror of [pendingPrompt]; null callback (background) still times out. */
+    @Volatile
+    var onPromptChanged: ((ResumePrompt?) -> Unit)? = null
+
+    /** Restart chosen: the UI resume guard must let new progress overwrite. */
+    @Volatile
+    var onPromptRestart: ((String) -> Unit)? = null
+
+    /** AUTO mode jumped: the UI resume guard must protect the target. */
+    @Volatile
+    var onAutoJump: ((String, Long) -> Unit)? = null
+
+    @Volatile
+    private var promptAutoplay: Boolean = false
+
+    private var promptTimeout: Runnable? = null
+
+    /**
+     * An in-app start was chosen without asking (session restore,
+     * delete successor): the next landing must not prompt. Time-boxed
+     * so a suppressed start that produces no transition cannot swallow
+     * a later real prompt.
+     */
+    @Volatile
+    private var suppressPromptUntilMs: Long = 0L
+
+    fun suppressNextPrompt() {
+        suppressPromptUntilMs = System.currentTimeMillis() + 3_000L
+    }
+
+    private fun consumeSuppressPrompt(): Boolean {
+        val until = suppressPromptUntilMs
+        suppressPromptUntilMs = 0L
+        return System.currentTimeMillis() <= until
+    }
+
+    /**
+     * A track just became current (tap, next/previous, auto-advance,
+     * external skip). Returns true when a prompt was raised and
+     * playback paused to wait for the answer.
+     */
+    fun onTrackLanded(itemId: String): Boolean {
+        if (consumeSuppressPrompt()) return false
+        val item = fullQueue.firstOrNull { it.id == itemId } ?: return false
+        val landing = dev.pulse.kmp.data.ResumeLogic.landing(
+            savedPositions[itemId], item.durationMs, positionModePref,
+        )
+        if (landing.action == dev.pulse.kmp.data.ResumeLogic.LandingAction.RESTART) return false
+        val target = landing.targetMs
+        val p = player ?: return false
+        // Only a fresh landing near 0 asks/jumps; a metadata replace or
+        // queue rebuild that keeps the current position must not interrupt.
+        if (p.currentPosition > dev.pulse.kmp.data.ResumeLogic.NEAR_END_MS) return false
+        if (landing.action == dev.pulse.kmp.data.ResumeLogic.LandingAction.JUMP) {
+            // AUTO mode: no question, straight to the saved position.
+            onAutoJump?.invoke(itemId, target)
+            Log.i(TAG, "resume auto-jump id=$itemId saved=$target")
+            withPlayer { it.seekTo(target) }
+            notifyChanged()
+            return false
+        }
+        promptAutoplay = p.playWhenReady
+        val prompt = ResumePrompt(
+            trackId = itemId,
+            title = item.title,
+            savedMs = target,
+            deadlineMs = System.currentTimeMillis() +
+                dev.pulse.kmp.data.ResumeLogic.PROMPT_TIMEOUT_MS,
+        )
+        pendingPrompt = prompt
+        Log.i(TAG, "resume prompt id=$itemId saved=$target autoplay=$promptAutoplay")
+        withPlayer { it.pause() }
+        promptTimeout?.let { mainHandler.removeCallbacks(it) }
+        val timeout = Runnable { answerPrompt(jump = false) }
+        promptTimeout = timeout
+        mainHandler.postDelayed(
+            timeout, dev.pulse.kmp.data.ResumeLogic.PROMPT_TIMEOUT_MS,
+        )
+        onPromptChanged?.invoke(prompt)
+        notifyChanged()
+        return true
+    }
+
+    /** Answer (or dismiss/timeout = restart) the pending prompt. */
+    fun answerPrompt(jump: Boolean) {
+        val prompt = pendingPrompt ?: return
+        pendingPrompt = null
+        promptTimeout?.let { mainHandler.removeCallbacks(it) }
+        promptTimeout = null
+        onPromptChanged?.invoke(null)
+        val autoplay = promptAutoplay
+        if (!jump) onPromptRestart?.invoke(prompt.trackId)
+        Log.i(TAG, "resume prompt answered jump=$jump id=${prompt.trackId}")
+        withPlayer { p ->
+            if (p.currentMediaItem?.mediaId == prompt.trackId) {
+                p.seekTo(if (jump) prompt.savedMs else 0L)
+                if (autoplay) p.play()
+                enforceSpeedOn(p)
+            }
+        }
+        notifyChanged()
+    }
+
+    /** User pressed play / seeked while a prompt was up: restart wins. */
+    fun dismissPromptAsRestart() {
+        val prompt = pendingPrompt ?: return
+        pendingPrompt = null
+        onPromptRestart?.invoke(prompt.trackId)
+        promptTimeout?.let { mainHandler.removeCallbacks(it) }
+        promptTimeout = null
+        onPromptChanged?.invoke(null)
+    }
+
     /** User-chosen speed; player/session rewrites get put back to this. */
     @Volatile
     var desiredSpeed: Float = 1f
@@ -135,7 +285,14 @@ object PlaybackStore {
 
     // transport
 
-    fun setQueue(items: List<QueueItemData>, startIndex: Int, startPositionMs: Long, autoplay: Boolean) {
+    fun setQueue(
+        items: List<QueueItemData>,
+        startIndex: Int,
+        startPositionMs: Long,
+        autoplay: Boolean,
+        suppressPrompt: Boolean = false,
+    ) {
+        if (suppressPrompt) suppressNextPrompt()
         if (autoplay) clearSleepHold()
         fullQueue = items
         val p = player
@@ -350,6 +507,8 @@ object PlaybackStore {
         }
         if (next == C.INDEX_UNSET || next !in 0 until count) return@withPlayer
         refreshItemIfStale(p, next)
+        // Land at 0; the transition hook pauses and asks jump-or-restart
+        // when the landed track has a saved position.
         p.seekTo(next, 0L)
         prepareIfIdle(p)
         p.playWhenReady = true
@@ -358,6 +517,7 @@ object PlaybackStore {
     }
 
     fun seekTo(positionMs: Long) {
+        dismissPromptAsRestart()
         val target = positionMs.coerceAtLeast(0L)
         val trackId = snapshot().currentId
         if (trackId.isNotBlank()) onExplicitSeek?.invoke(trackId, target)
@@ -446,6 +606,9 @@ object PlaybackStore {
             // A bound player with items is live UI state: persisted defaults
             // must not overwrite its volume/speed/repeat/shuffle. Only the
             // seek increments (not user-visible live state) still update.
+            positionModePref = dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
+                settings.playbackPositionMode, settings.resumePlaybackOnTrackTap,
+            )
             val live = player
             if (live != null && live.mediaItemCount > 0) {
                 updateSkipPrefs(settings.skipForwardSeconds, settings.skipBackwardSeconds)
@@ -453,6 +616,13 @@ object PlaybackStore {
             }
             repeatModePref = settings.repeatMode
             shufflePref = settings.shuffleEnabled
+            // Seed the resume cache for service-only starts (headset /
+            // resumption skips before the UI ever ran).
+            try {
+                savedPositions = dev.pulse.kmp.data.PositionStore.getInstance(context).getAll()
+            } catch (t: Throwable) {
+                Log.e(TAG, "load saved positions failed", t)
+            }
             updateSkipPrefs(settings.skipForwardSeconds, settings.skipBackwardSeconds)
             desiredSpeed = settings.defaultPlaybackSpeed.coerceIn(0.5f, 2f)
             withPlayer { p ->
@@ -471,6 +641,7 @@ object PlaybackStore {
      * collapse is over, and repeat/shuffle prefs reapply to the player.
      */
     fun prepareForResumption() {
+        suppressNextPrompt()
         collapsed = false
         withPlayer { p ->
             if (!stopAtTrackEnd) p.repeatMode = repeatModeConstant()
@@ -598,6 +769,8 @@ object PlaybackStore {
     /** Force-save an outgoing track's position; never throttled, never on the caller's thread for the fallback. */
     fun persistOutgoingPosition(trackId: String, positionMs: Long, durationMs: Long, ended: Boolean) {
         if (trackId.isBlank()) return
+        // OFF mode: neither write nor clear saved positions.
+        if (!positionModePref.records) return
         val handler = onPersistOutgoingPosition
         if (handler != null) {
             try {
@@ -613,8 +786,14 @@ object PlaybackStore {
             try {
                 val store = dev.pulse.kmp.data.PositionStore.getInstance(ctx)
                 when (dev.pulse.kmp.data.ResumeLogic.outgoingAction(positionMs, durationMs, ended)) {
-                    dev.pulse.kmp.data.ResumeLogic.OutgoingAction.SAVE -> store.upsert(trackId, positionMs)
-                    dev.pulse.kmp.data.ResumeLogic.OutgoingAction.CLEAR -> store.delete(trackId)
+                    dev.pulse.kmp.data.ResumeLogic.OutgoingAction.SAVE -> {
+                        store.upsert(trackId, positionMs)
+                        savedPositions = savedPositions + (trackId to positionMs)
+                    }
+                    dev.pulse.kmp.data.ResumeLogic.OutgoingAction.CLEAR -> {
+                        store.delete(trackId)
+                        savedPositions = savedPositions - trackId
+                    }
                     dev.pulse.kmp.data.ResumeLogic.OutgoingAction.SKIP -> Unit
                 }
                 Log.i(TAG, "persistOutgoing id=$trackId pos=$positionMs ended=$ended via=fallback")

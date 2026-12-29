@@ -73,6 +73,15 @@ data class Settings(
     val darkMode: Boolean? = null,
     val autoResume: Boolean = true,
     val resumePlaybackOnTrackTap: Boolean = true,
+    /**
+     * Playback-position mode (DECISIONS (as)): "off" never records or
+     * resumes, "ask" records and prompts jump-or-restart on landing,
+     * "auto" records and jumps straight to the saved position (the
+     * default, matching pre-mode behaviour). Empty = unset in a
+     * pre-mode file; [dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored]
+     * then maps the legacy resume-on-tap preference. Additive field.
+     */
+    val playbackPositionMode: String = "",
     val navigateToPlayerOnResume: Boolean = false,
     val hapticsEnabled: Boolean = true,
     /** Last direction in the playlist track-sort dialog; only remembers the opening direction, never re-sorts. */

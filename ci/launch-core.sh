@@ -365,6 +365,107 @@ PYEOF
       cat crash-stack.txt
       exit 1
     fi
+    # --- jump-or-restart prompt (HARD GATE) ---
+    # pulse-long has played ~8s. Next to pulse-test (dismiss its prompt
+    # with the default restart if one appears), then Previous back:
+    # the prompt must appear for pulse-long, and choosing jump must
+    # resume near the saved position instead of restarting at 0.
+    echo "== jump-or-restart prompt test =="
+    tap_desc() {
+      dump_ui
+      python3 - "$1" <<'PYEOF2' || true
+import re, sys
+try:
+    xml = open("window_dump.xml").read()
+    for m in re.finditer(r'content-desc="' + sys.argv[1] + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        print(f"{(int(m.group(1))+int(m.group(3)))//2} {(int(m.group(2))+int(m.group(4)))//2}")
+        break
+except Exception:
+    pass
+PYEOF2
+    }
+    tap_text_prefix() {
+      dump_ui
+      python3 - "$1" <<'PYEOF2' || true
+import re, sys
+try:
+    xml = open("window_dump.xml").read()
+    for m in re.finditer(r'text="' + sys.argv[1] + r'[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        print(f"{(int(m.group(1))+int(m.group(3)))//2} {(int(m.group(2))+int(m.group(4)))//2}")
+        break
+except Exception:
+    pass
+PYEOF2
+    }
+    # Default mode is auto-jump (no prompt); switch to ask mode in
+    # Settings first. This also hard-gates the three-way choice UI.
+    adb shell input keyevent KEYCODE_BACK || true
+    sleep 1
+    SETTINGS_TAP="$(tap_desc '設定')"
+    if [ -z "${SETTINGS_TAP:-}" ]; then echo "PROMPT FAIL: settings button not found"; exit 1; fi
+    adb shell input tap $SETTINGS_TAP || true
+    sleep 1
+    ASK_TAP=""
+    for i in 1 2 3 4 5; do
+      ASK_TAP="$(tap_text_prefix '記錄並詢問')"
+      if [ -n "${ASK_TAP:-}" ]; then break; fi
+      adb shell input swipe 540 1800 540 900 300 || true
+      sleep 1
+    done
+    if [ -z "${ASK_TAP:-}" ]; then
+      echo "PROMPT FAIL: playback-position ask option not found in Settings"
+      exit 1
+    fi
+    dump_ui
+    for opt in '不記錄' '記錄並詢問' '記錄並自動跳轉'; do
+      if ! grep -q "$opt" window_dump.xml; then
+        echo "PROMPT FAIL: playback-position option missing: $opt"
+        exit 1
+      fi
+    done
+    echo "playback-position three-way choice present; selecting ask mode"
+    adb shell input tap $ASK_TAP || true
+    sleep 1
+    adb exec-out screencap -p > screenshots/settings-position-mode.png || true
+    adb shell input keyevent KEYCODE_BACK || true
+    sleep 1
+    # Back on home with the mini player; reopen the player (no track
+    # landing, so no prompt yet), then next/previous as before.
+    # Mini player pill sits at the bottom; tap its title area (not the
+    # play button) to reopen the player without landing on a track.
+    adb shell input tap 400 2280 || true
+    sleep 1
+    NEXT_TAP="$(tap_desc '下一首')"
+    if [ -z "${NEXT_TAP:-}" ]; then echo "PROMPT FAIL: next button not found"; exit 1; fi
+    adb shell input tap $NEXT_TAP || true
+    sleep 2
+    RESTART_TAP="$(tap_text_prefix '從頭開始')"
+    if [ -n "${RESTART_TAP:-}" ]; then
+      echo "dismissing prompt on pulse-test with restart"
+      adb shell input tap $RESTART_TAP || true
+      sleep 2
+    fi
+    PREV_TAP="$(tap_desc '上一首')"
+    if [ -z "${PREV_TAP:-}" ]; then echo "PROMPT FAIL: previous button not found"; exit 1; fi
+    adb shell input tap $PREV_TAP || true
+    sleep 2
+    adb exec-out screencap -p > screenshots/resume-prompt.png || true
+    JUMP_TAP="$(tap_text_prefix '跳到 ')"
+    if [ -z "${JUMP_TAP:-}" ]; then
+      echo "PROMPT FAIL: jump-or-restart dialog did not appear for pulse-long"
+      adb logcat -d | grep -E "resume prompt|persistOutgoing" | tail -n 20 || true
+      exit 1
+    fi
+    adb shell input tap $JUMP_TAP || true
+    sleep 2
+    back_pos=$(adb shell dumpsys media_session | grep -o ", position=[0-9]*, buffered" | grep -o "[0-9]*" | sort -n | tail -1 || true)
+    echo "position after previous + jump choice: $back_pos"
+    adb logcat -d | grep -E "resume prompt" | tail -n 10 || true
+    if [ -z "${back_pos:-}" ] || [ "$back_pos" -lt 5000 ]; then
+      echo "PROMPT FAIL: jump landed at $back_pos ms, expected >= 5000"
+      exit 1
+    fi
+    echo "PROMPT OK: dialog shown, jump resumed at $back_pos ms"
   else
     echo "LONG-FILE FAIL: pulse-long not found in library"
     exit 1

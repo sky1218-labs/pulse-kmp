@@ -260,6 +260,7 @@ fun PulseApp(
                     )
                 }
                 UpdateFlowDialog(vm)
+                ResumePromptDialog(vm)
             }
         }
       }
@@ -463,6 +464,66 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
                         Text(vm.t("updateLater"))
                     }
                 else -> {}
+            }
+        },
+    )
+}
+
+/**
+ * Jump-or-restart prompt (DECISIONS (as)): shown over any screen when a
+ * track with a saved position becomes current. Default, dismiss and
+ * the 5-second timeout all restart from the beginning; only the jump
+ * button seeks to the saved position. The countdown is visible as a
+ * progress bar plus seconds on the default button.
+ */
+@Composable
+private fun ResumePromptDialog(vm: AppViewModel) {
+    val prompt by vm.resumePrompt.collectAsStateWithLifecycle()
+    val current = prompt ?: return
+    val haptics = rememberPulseHaptics()
+    var remainingMs by remember(current.deadlineMs) {
+        mutableStateOf((current.deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L))
+    }
+    LaunchedEffect(current.deadlineMs) {
+        while (true) {
+            remainingMs =
+                (current.deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            if (remainingMs <= 0L) break
+            delay(100L)
+        }
+    }
+    val savedText = formatDuration(current.savedMs)
+    val secondsLeft = ((remainingMs + 999L) / 1000L).toInt()
+    AlertDialog(
+        onDismissRequest = { haptics.tap(); vm.answerResumePrompt(jump = false) },
+        title = { Text(vm.t("resumePromptTitle")) },
+        text = {
+            Column {
+                Text(current.title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    vm.t("resumePromptBody", savedText),
+                    Modifier.padding(top = PulseTokens.Space2),
+                )
+                LinearProgressIndicator(
+                    progress = {
+                        (remainingMs.toFloat() /
+                            dev.pulse.kmp.data.ResumeLogic.PROMPT_TIMEOUT_MS.toFloat())
+                            .coerceIn(0f, 1f)
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = PulseTokens.Space3),
+                    color = pulsePalette.sliderFill,
+                    trackColor = pulsePalette.sliderTrack,
+                )
+            }
+        },
+        confirmButton = {
+            PulseButton(onClick = { vm.answerResumePrompt(jump = false) }) {
+                Text(vm.t("resumePromptRestart") + " (" + secondsLeft + ")")
+            }
+        },
+        dismissButton = {
+            PulseTextButton(onClick = { vm.answerResumePrompt(jump = true) }) {
+                Text(vm.t("resumePromptJump", savedText))
             }
         },
     )

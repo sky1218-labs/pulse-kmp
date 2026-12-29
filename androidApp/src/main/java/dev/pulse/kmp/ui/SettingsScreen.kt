@@ -1,6 +1,8 @@
 package dev.pulse.kmp.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
@@ -34,7 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
@@ -118,17 +124,43 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             },
             onClick = { vm.cycleRepeat() },
         )
+        // Playback position: one three-way choice instead of two
+        // overlapping switches (DECISIONS (as)). Default is auto —
+        // the behaviour before this setting existed.
+        Text(
+            vm.t("playbackPosition"),
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        )
+        val positionMode = dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
+            s.playbackPositionMode, s.resumePlaybackOnTrackTap,
+        )
+        for ((mode, stored, titleKey, descKey) in listOf(
+            ModeOption(
+                dev.pulse.kmp.data.ResumeLogic.PositionMode.OFF, "off",
+                "playbackPositionOff", "playbackPositionOffDesc",
+            ),
+            ModeOption(
+                dev.pulse.kmp.data.ResumeLogic.PositionMode.ASK, "ask",
+                "playbackPositionAsk", "playbackPositionAskDesc",
+            ),
+            ModeOption(
+                dev.pulse.kmp.data.ResumeLogic.PositionMode.AUTO, "auto",
+                "playbackPositionAuto", "playbackPositionAutoDesc",
+            ),
+        )) {
+            ModeRow(
+                title = vm.t(titleKey),
+                desc = vm.t(descKey),
+                selected = positionMode == mode,
+                onSelect = { vm.updateSettings { it.copy(playbackPositionMode = stored) } },
+            )
+        }
         SwitchRow(
             title = vm.t("autoResume"),
             desc = vm.t("autoResumeDesc"),
             on = s.autoResume,
             onToggle = { vm.updateSettings { it.copy(autoResume = !s.autoResume) } },
-        )
-        SwitchRow(
-            title = vm.t("resumePlaybackOnTrackTap"),
-            desc = vm.t("resumePlaybackOnTrackTapDesc"),
-            on = s.resumePlaybackOnTrackTap,
-            onToggle = { vm.updateSettings { it.copy(resumePlaybackOnTrackTap = !s.resumePlaybackOnTrackTap) } },
         )
         SwitchRow(
             title = vm.t("navigateToPlayerOnResume"),
@@ -353,6 +385,56 @@ private fun SettingSlider(
             valueRange = range,
             contentDescription = title,
         )
+    }
+}
+
+private data class ModeOption(
+    val mode: dev.pulse.kmp.data.ResumeLogic.PositionMode,
+    val stored: String,
+    val titleKey: String,
+    val descKey: String,
+)
+
+/** One radio option of the playback-position three-way choice. */
+@Composable
+private fun ModeRow(title: String, desc: String, selected: Boolean, onSelect: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(PulseTokens.Radius2))
+            .background(if (selected) pulsePalette.interactive else Color.Transparent)
+            .border(
+                1.dp,
+                if (selected) PulseTokens.Accent else pulsePalette.border,
+                RoundedCornerShape(PulseTokens.Radius2),
+            )
+            .semantics(mergeDescendants = true) {
+                role = Role.RadioButton
+                this.selected = selected
+            }
+            .pressScale(interaction, pressedScale = 0.99f)
+            .pulseClickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.RadioButton,
+            ) { onSelect() }
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            )
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (selected) {
+            Spacer(Modifier.width(PulseTokens.Space2))
+            Icon(Icons.Filled.Check, contentDescription = null, tint = PulseTokens.Accent)
+        }
     }
 }
 

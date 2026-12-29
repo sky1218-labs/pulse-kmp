@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.17 — choose how your last position is used (2026-12-30)
+
+- **Next/previous now remember where you left each track.** Skipping
+  away saved the position before, but coming back with next/previous
+  always restarted from the beginning.
+- **New Settings choice: Playback position**, three ways to pick
+  from. *Remember and jump automatically* is the default, exactly
+  like before: landing on a track jumps straight to where you
+  stopped. *Remember and ask* shows a dialog first — whether you
+  tap the track, skip to it, or it starts automatically after the
+  previous track ends — and only jumps if you choose it; dismissing
+  it or not answering within 5 seconds starts from the beginning
+  (playback pauses while the question is up, including in the
+  background, then continues on its own). *Don't remember* always
+  starts from the beginning and records nothing; positions saved
+  earlier are kept.
+
 ## 1.0.16 — renamed files show their new name, deleting no longer pauses playback (2026-12-29)
 
 - **Renaming a file outside Pulse now shows the new name.** The list,

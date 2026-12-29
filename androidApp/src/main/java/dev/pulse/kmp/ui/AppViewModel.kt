@@ -119,6 +119,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _snapshot.value.let { it.currentId to it.playing },
         )
 
+    /** Jump-or-restart prompt raised by PlaybackStore (any landing path). */
+    private val _resumePrompt =
+        MutableStateFlow<dev.pulse.kmp.playback.PlaybackStore.ResumePrompt?>(null)
+    val resumePrompt: StateFlow<dev.pulse.kmp.playback.PlaybackStore.ResumePrompt?> =
+        _resumePrompt.asStateFlow()
+
+    fun answerResumePrompt(jump: Boolean) = PlaybackStore.answerPrompt(jump)
+
+    private fun positionMode(): ResumeLogic.PositionMode =
+        ResumeLogic.PositionMode.fromStored(
+            _data.value.settings.playbackPositionMode,
+            _data.value.settings.resumePlaybackOnTrackTap,
+        )
+
     private val _queue = MutableStateFlow<List<Track>>(emptyList())
     val queue: StateFlow<List<Track>> = _queue.asStateFlow()
 
@@ -297,6 +311,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _data.value.settings.skipForwardSeconds,
                 _data.value.settings.skipBackwardSeconds,
             )
+            PlaybackStore.updatePositionModePref(positionMode())
+            PlaybackStore.updateSavedPositions(_data.value.positions)
             // Notification heart routes through the same toggle as the UI.
             PlaybackStore.onToggleFavoriteRequest = { id -> toggleFavorite(id) }
             PlaybackStore.favoriteStateProvider = { id ->
@@ -334,6 +350,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.onPersistOutgoingPosition = { trackId, positionMs, durationMs, ended ->
             persistOutgoingFromService(trackId, positionMs, durationMs, ended)
         }
+        PlaybackStore.onPromptChanged = { prompt -> _resumePrompt.value = prompt }
+        PlaybackStore.onPromptRestart = { trackId ->
+            if (guardTrackId == trackId) clearResumeGuard()
+        }
+        PlaybackStore.onAutoJump = { trackId, targetMs -> armResumeGuard(trackId, targetMs) }
+        _resumePrompt.value = PlaybackStore.pendingPrompt
         PlaybackStore.onSleepStateCleared = {
             _sleepDeadline.value = 0L
             _sleepEndOfTrack.value = false
@@ -371,7 +393,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val foundIdx = restored.indexOfFirst { it.id == d.lastCurrentId }
                 val startIdx = foundIdx.coerceAtLeast(0)
                 // Current track gone: never apply its position to the first track.
-                val startPositionMs = if (foundIdx >= 0) d.lastPositionMs else 0L
+                val startPositionMs = if (foundIdx >= 0 && dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
+                d.settings.playbackPositionMode, d.settings.resumePlaybackOnTrackTap,
+            ).records) d.lastPositionMs else 0L
                 if (restored.isNotEmpty()) {
                     val snap = PlaybackStore.snapshot()
                     if (!ResumeLogic.sessionRestoreNeedsQueue(
@@ -394,6 +418,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             startIdx,
                             startPositionMs,
                             autoplay = d.settings.autoResume,
+                            suppressPrompt = true,
                         )
                         PlaybackStore.setVolume(_volume.value)
                         PlaybackStore.setSpeed(_speed.value)
@@ -463,6 +488,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.onStateChanged = null
         PlaybackStore.onPersistOutgoingPosition = null
         PlaybackStore.onSleepStateCleared = null
+        PlaybackStore.onPromptChanged = null
+        PlaybackStore.onPromptRestart = null
+        PlaybackStore.onAutoJump = null
         PlaybackStore.onExplicitSeek = null
         PlaybackStore.onToggleFavoriteRequest = null
         PlaybackStore.favoriteStateProvider = null
@@ -505,6 +533,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun persistPlaybackProgress(force: Boolean = false, sync: Boolean = false) {
         val snap = _snapshot.value
         if (!ResumeLogic.mayPersist(snap.playerBound, snap.currentId)) return
+        if (!positionMode().records) {
+            // Recording off: keep the session queue/current fresh but
+            // store no position (saved positions stay untouched), so a
+            // relaunch starts the track from the beginning.
+            val nowOff = System.currentTimeMillis()
+            if (!force && nowOff - lastPositionSaveAt < 5000L) return
+            lastPositionSaveAt = nowOff
+            val queueIdsOff = _queue.value.map { it.id }
+            _data.value = _data.value.copy(
+                lastQueueIds = queueIdsOff,
+                lastCurrentId = snap.currentId,
+                lastPositionMs = 0L,
+            )
+            val stateOff = PlaybackStateData(
+                positions = emptyMap(),
+                lastQueueIds = queueIdsOff,
+                lastCurrentId = snap.currentId,
+                lastPositionMs = 0L,
+            )
+            if (sync) repo.savePlaybackState(stateOff) else launchWrite { repo.savePlaybackState(stateOff) }
+            return
+        }
         if (ResumeLogic.guardBlocksSave(guardTrackId, guardPositionMs, snap.currentId, snap.positionMs, snap.ended)) return
         if (ResumeLogic.guardSatisfied(guardPositionMs, snap.positionMs) && guardTrackId == snap.currentId) {
             guardTrackId = null
@@ -530,6 +580,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             lastCurrentId = snap.currentId,
             lastPositionMs = savedPosition,
         )
+        PlaybackStore.updateSavedPositions(newPositions)
         // JSON positions written empty so JSON/SQLite can never disagree.
         val state = PlaybackStateData(
             positions = emptyMap(),
@@ -578,6 +629,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * already points at the incoming track. Guard rules apply unchanged.
      */
     private fun persistOutgoingFromService(trackId: String, positionMs: Long, durationMs: Long, ended: Boolean) {
+        if (!positionMode().records) return
         if (ResumeLogic.guardBlocksSave(guardTrackId, guardPositionMs, trackId, positionMs, ended)) return
         val action = ResumeLogic.outgoingAction(positionMs, durationMs, ended)
         if (action == ResumeLogic.OutgoingAction.SKIP) return
@@ -586,6 +638,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             positions = if (clear) _data.value.positions - trackId
             else _data.value.positions + (trackId to positionMs),
         )
+        PlaybackStore.updateSavedPositions(_data.value.positions)
         launchWrite {
             try {
                 if (clear) positionStore.delete(trackId) else positionStore.upsert(trackId, positionMs)
@@ -647,10 +700,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
+        // Land at 0; if the track has a saved position the transition
+        // hook pauses and asks jump-or-restart (default restart).
         val start = if (track.id == _snapshot.value.currentId) {
             _snapshot.value.positionMs
         } else {
-            resumePositionMs(track)
+            0L
         }
         armResumeGuard(track.id, start)
         android.util.Log.i("PulseAppViewModel", "playTrack id=" + track.id + " resumeStart=" + start)
@@ -665,11 +720,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Saved position used as-is; only near-end restarts. */
-    private fun resumePositionMs(track: Track): Long = ResumeLogic.resolveResume(
-        savedMs = _data.value.positions[track.id],
-        durationMs = track.durationMs,
-        resumeEnabled = _data.value.settings.resumePlaybackOnTrackTap,
-    )
+    private fun resumePositionMs(track: Track): Long =
+        ResumeLogic.resolveResume(
+            savedMs = _data.value.positions[track.id],
+            durationMs = track.durationMs,
+            resumeEnabled = positionMode().records,
+        )
 
     fun jumpToQueueTrack(track: Track) {
         val q = _queue.value
@@ -717,6 +773,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Persist an explicit seek target now; guard armed to it until playback passes it. */
     private fun persistSeekTarget(trackId: String, targetMs: Long) {
+        if (!positionMode().records) return
         val duration = _data.value.tracks.firstOrNull { it.id == trackId }?.durationMs ?: 0L
         val clear = targetMs <= 0L ||
             ResumeLogic.shouldClearOnSave(targetMs, duration, ended = false)
@@ -728,6 +785,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             lastCurrentId = trackId,
             lastPositionMs = saved,
         )
+        PlaybackStore.updateSavedPositions(_data.value.positions)
         val queueIds = _queue.value.map { it.id }
         launchWrite {
             try {
@@ -855,6 +913,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateData { d -> d.copy(settings = transform(d.settings)) }
         val s = _data.value.settings
         PlaybackStore.updateSkipPrefs(s.skipForwardSeconds, s.skipBackwardSeconds)
+        PlaybackStore.updatePositionModePref(dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(s.playbackPositionMode, s.resumePlaybackOnTrackTap))
     }
 
     fun toggleFavorite(trackId: String) {
@@ -973,6 +1032,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             nextQueue.indexOfFirst { it.id == freshSuccessor.id },
             start,
             autoplay = _snapshot.value.playing,
+            suppressPrompt = true,
         )
     }
 
@@ -989,6 +1049,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.updateRepeatModePref(settings.repeatMode)
         PlaybackStore.updateShufflePref(settings.shuffleEnabled)
         PlaybackStore.updateSkipPrefs(settings.skipForwardSeconds, settings.skipBackwardSeconds)
+        PlaybackStore.updatePositionModePref(dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(settings.playbackPositionMode, settings.resumePlaybackOnTrackTap))
         PlaybackStore.setVolume(_volume.value)
         PlaybackStore.setSpeed(_speed.value)
     }

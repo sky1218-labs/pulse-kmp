@@ -202,4 +202,114 @@ class ResumeLogicTest {
             ResumeLogic.sessionRestoreNeedsQueue(true, "", listOf("t1", "t2")),
         )
     }
+
+    @Test
+    fun positionModeDefaultsToAutoAndOldJsonStillReads() {
+        val fresh = dev.pulse.kmp.data.Settings()
+        assertEquals(
+            ResumeLogic.PositionMode.AUTO,
+            ResumeLogic.PositionMode.fromStored(fresh.playbackPositionMode, fresh.resumePlaybackOnTrackTap),
+        )
+        // Pre-mode file: unset mode keeps pre-mode behaviour (auto jump).
+        val old = json.decodeFromString<dev.pulse.kmp.data.Settings>("{\"autoResume\":false}")
+        assertFalse(old.autoResume)
+        assertEquals(
+            ResumeLogic.PositionMode.AUTO,
+            ResumeLogic.PositionMode.fromStored(old.playbackPositionMode, old.resumePlaybackOnTrackTap),
+        )
+        // Legacy explicit opt-out of resume-on-tap maps to ask (default restart).
+        val optedOut = json.decodeFromString<dev.pulse.kmp.data.Settings>(
+            "{\"resumePlaybackOnTrackTap\":false}",
+        )
+        assertEquals(
+            ResumeLogic.PositionMode.ASK,
+            ResumeLogic.PositionMode.fromStored(
+                optedOut.playbackPositionMode, optedOut.resumePlaybackOnTrackTap,
+            ),
+        )
+        // Explicit stored mode wins over the legacy preference.
+        assertEquals(ResumeLogic.PositionMode.OFF, ResumeLogic.PositionMode.fromStored("off", true))
+        assertEquals(ResumeLogic.PositionMode.ASK, ResumeLogic.PositionMode.fromStored("ask", true))
+        assertEquals(ResumeLogic.PositionMode.AUTO, ResumeLogic.PositionMode.fromStored("auto", false))
+        assertEquals(ResumeLogic.PositionMode.AUTO, ResumeLogic.PositionMode.fromStored("bogus", true))
+    }
+
+    @Test
+    fun landingFollowsTheThreeModes() {
+        val off = ResumeLogic.PositionMode.OFF
+        val ask = ResumeLogic.PositionMode.ASK
+        val auto = ResumeLogic.PositionMode.AUTO
+        // OFF: never jumps, never asks — even with a saved position.
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.RESTART),
+            ResumeLogic.landing(45_000, 180_000, off),
+        )
+        assertFalse(off.records)
+        assertTrue(ask.records)
+        assertTrue(auto.records)
+        // ASK: prompts only for a saved position worth asking about;
+        // no saved position means no prompt and a plain restart.
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.PROMPT, 45_000),
+            ResumeLogic.landing(45_000, 180_000, ask),
+        )
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.RESTART),
+            ResumeLogic.landing(null, 180_000, ask),
+        )
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.RESTART),
+            ResumeLogic.landing(4_999, 180_000, ask),
+        )
+        // AUTO: jumps straight there, even under the prompt threshold;
+        // nothing saved or near-end restarts.
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.JUMP, 45_000),
+            ResumeLogic.landing(45_000, 180_000, auto),
+        )
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.JUMP, 3_000),
+            ResumeLogic.landing(3_000, 180_000, auto),
+        )
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.RESTART),
+            ResumeLogic.landing(null, 180_000, auto),
+        )
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.RESTART),
+            ResumeLogic.landing(179_500, 180_000, auto),
+        )
+    }
+
+    @Test
+    fun promptOnlyForSavedPositionsWorthAsking() {
+        assertEquals(
+            45_000L,
+            ResumeLogic.promptTarget(45_000, 180_000, rememberEnabled = true),
+        )
+        // Under 5s: no prompt, restart from the beginning.
+        assertEquals(null, ResumeLogic.promptTarget(4_999, 180_000, rememberEnabled = true))
+        assertEquals(5_000L, ResumeLogic.promptTarget(5_000, 180_000, rememberEnabled = true))
+        // Near-end counts as finished: no prompt.
+        assertEquals(null, ResumeLogic.promptTarget(179_500, 180_000, rememberEnabled = true))
+        assertEquals(null, ResumeLogic.promptTarget(null, 180_000, rememberEnabled = true))
+        assertEquals(5_000L, ResumeLogic.PROMPT_TIMEOUT_MS)
+    }
+
+    @Test
+    fun recordingOffNeitherSavesClearsNorResumes() {
+        assertEquals(
+            ResumeLogic.OutgoingAction.SKIP,
+            ResumeLogic.outgoingAction(45_000, 180_000, ended = false, rememberEnabled = false),
+        )
+        assertEquals(
+            ResumeLogic.OutgoingAction.SKIP,
+            ResumeLogic.outgoingAction(180_000, 180_000, ended = true, rememberEnabled = false),
+        )
+        assertEquals(
+            null,
+            ResumeLogic.promptTarget(45_000, 180_000, rememberEnabled = false),
+        )
+        assertEquals(0L, ResumeLogic.resolveResume(45_000, 180_000, resumeEnabled = false))
+    }
 }

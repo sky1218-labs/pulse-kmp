@@ -58,10 +58,90 @@ object ResumeLogic {
      * one (a track restarted at 0 by a skip must not erase its resume
      * point); anything else saves.
      */
-    fun outgoingAction(positionMs: Long, durationMs: Long, ended: Boolean): OutgoingAction = when {
+    fun outgoingAction(
+        positionMs: Long,
+        durationMs: Long,
+        ended: Boolean,
+        rememberEnabled: Boolean = true,
+    ): OutgoingAction = when {
+        // Recording off: write nothing and clear nothing — saved
+        // positions survive for when the switch is turned back on.
+        !rememberEnabled -> OutgoingAction.SKIP
         shouldClearOnSave(positionMs, durationMs, ended) -> OutgoingAction.CLEAR
         positionMs <= 0L -> OutgoingAction.SKIP
         else -> OutgoingAction.SAVE
+    }
+
+    /** The three playback-position modes offered in Settings (DECISIONS (as)); AUTO is the default. */
+    enum class PositionMode {
+        OFF, ASK, AUTO;
+
+        /** OFF neither writes nor uses saved positions; ASK/AUTO record. */
+        val records: Boolean get() = this != OFF
+
+        companion object {
+            /**
+             * Stored value. Unset/unknown (pre-mode files) maps the
+             * legacy resume-on-tap preference: on (or never touched,
+             * the old default) keeps today's behaviour as AUTO; an
+             * explicit off becomes ASK, whose default answer is the
+             * restart those users chose, with jumping one tap away.
+             */
+            fun fromStored(
+                value: String?,
+                legacyResumeOnTrackTap: Boolean = true,
+            ): PositionMode = when (value?.lowercase()) {
+                "off" -> OFF
+                "ask" -> ASK
+                "auto" -> AUTO
+                else -> if (legacyResumeOnTrackTap) AUTO else ASK
+            }
+        }
+    }
+
+    enum class LandingAction { RESTART, PROMPT, JUMP }
+
+    data class Landing(val action: LandingAction, val targetMs: Long = 0L)
+
+    /**
+     * What landing on a track (tap, next/previous, auto-advance,
+     * external skip) does under [mode]: OFF always restarts; ASK
+     * prompts when the saved position is worth asking about (default
+     * and timeout restart — only an explicit choice jumps); AUTO
+     * jumps straight to the saved position. Near-end counts as
+     * finished in every mode.
+     */
+    fun landing(savedMs: Long?, durationMs: Long, mode: PositionMode): Landing =
+        when (mode) {
+            PositionMode.OFF -> Landing(LandingAction.RESTART)
+            PositionMode.ASK -> {
+                val target = promptTarget(savedMs, durationMs, rememberEnabled = true)
+                if (target != null) Landing(LandingAction.PROMPT, target)
+                else Landing(LandingAction.RESTART)
+            }
+            PositionMode.AUTO -> {
+                val target = resolveResume(savedMs, durationMs, resumeEnabled = true)
+                if (target > 0L) Landing(LandingAction.JUMP, target)
+                else Landing(LandingAction.RESTART)
+            }
+        }
+
+    /** Saved positions below this are not worth asking about. */
+    const val PROMPT_MIN_MS: Long = 5_000L
+
+    /** Seconds the jump-or-restart prompt waits before defaulting to restart. */
+    const val PROMPT_TIMEOUT_MS: Long = 5_000L
+
+    /**
+     * Landing on a track (tap, next/previous, auto-advance, external
+     * skip) with a saved position worth asking about: the prompt target.
+     * Default is always restart from the beginning — only an explicit
+     * user choice jumps here. Near-end and sub-[PROMPT_MIN_MS] positions
+     * never prompt. Returns null when no prompt should show.
+     */
+    fun promptTarget(savedMs: Long?, durationMs: Long, rememberEnabled: Boolean): Long? {
+        val target = resolveResume(savedMs, durationMs, rememberEnabled)
+        return if (target >= PROMPT_MIN_MS) target else null
     }
 
     /** Migration merge: per track keep the larger position so neither copy rewinds the other. */
