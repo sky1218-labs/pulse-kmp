@@ -3,21 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
-    # Docs/devcontainer/cache-cleanup-only commits do not need a
-    # 9-minute emulator run; the release workflow still runs
-    # tests+build on every tag.
     paths-ignore: ["**.md", "docs/**", ".devcontainer/**", ".github/workflows/cache-cleanup.yml"]
   pull_request:
     paths-ignore: ["**.md", "docs/**", ".devcontainer/**", ".github/workflows/cache-cleanup.yml"]
-  # Daily full-gate run catches drift the per-push tiers skip.
-  schedule:
-    - cron: "0 18 * * *"
   workflow_dispatch:
-    inputs:
-      full_gates:
-        description: "Run emulator launch gates (false = fast path only)"
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -27,92 +16,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Tiered validation (DECISIONS (ah), narrowed in (ar)): every
-  # push runs test + release-apk (fast path, ~1-2 min warm). The
-  # emulator gates are the expensive part and run only when their
-  # area changed, on the daily schedule, or on manual dispatch.
-  # Standing rule: launch-ui does NOT run on every push — only
-  # when a change really affects screens/interaction (ui/, res/,
-  # shared ui, MainActivity, PermissionPolicy, the notification
-  # service/artwork, or the launch-ui script itself).
-  # playback/data/shared logic runs launch-core + unit tests
-  # only, never launch-ui as a side effect. Docs/CHANGELOG and a
-  # versionName/versionCode-only bump run no gate. Tagging a
-  # release still requires a full-gate-green main commit (see
-  # docs/MAINTENANCE.md); do not widen these triggers without
-  # the user's approval.
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      core: ${{ steps.decide.outputs.core }}
-      ui: ${{ steps.decide.outputs.ui }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Decide gate tiers
-        id: decide
-        env:
-          EVENT: ${{ github.event_name }}
-          FULL_GATES: ${{ inputs.full_gates }}
-          BEFORE: ${{ github.event.before }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if [ "$EVENT" = "schedule" ]; then
-            echo "core=true" >> "$GITHUB_OUTPUT"
-            echo "ui=true" >> "$GITHUB_OUTPUT"
-            echo "scheduled full-gate run"
-            exit 0
-          fi
-          if [ "$EVENT" = "workflow_dispatch" ]; then
-            echo "core=$FULL_GATES" >> "$GITHUB_OUTPUT"
-            echo "ui=$FULL_GATES" >> "$GITHUB_OUTPUT"
-            echo "manual dispatch full_gates=$FULL_GATES"
-            exit 0
-          fi
-          BASE="$BEFORE"
-          if [ "$EVENT" = "pull_request" ]; then BASE="$PR_BASE"; fi
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
-            echo "core=true" >> "$GITHUB_OUTPUT"
-            echo "ui=true" >> "$GITHUB_OUTPUT"
-            echo "no usable base; running full gates"
-            exit 0
-          fi
-          FILES="$(git diff --name-only "$BASE" HEAD)"
-          echo "changed files:"; echo "$FILES"
-          CORE=false; UI=false
-          # launch-core: playback/data/shared logic (DECISIONS (ar)).
-          if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/(playback|data)/|shared/src/commonMain/kotlin/dev/pulse/kmp/data/|ci/launch-core\.sh|ci/launch-common\.sh)'; then CORE=true; fi
-          # launch-ui: only what really affects screens/interaction.
-          # AppViewModel stays in ui/ on purpose: it holds UI state
-          # (scan/delete-consent/queue) that the UI gates exercise.
-          if echo "$FILES" | grep -qE '^(androidApp/src/main/java/dev/pulse/kmp/ui/|androidApp/src/main/res/|shared/src/commonMain/kotlin/dev/pulse/kmp/ui/|androidApp/src/main/java/dev/pulse/kmp/(MainActivity|PermissionPolicy)\.kt|ci/launch-ui\.sh|ci/launch-common\.sh)'; then UI=true; fi
-          # The notification shade is a UI surface: service/artwork
-          # changes also run launch-ui (core already matched above).
-          if echo "$FILES" | grep -qE '^androidApp/src/main/java/dev/pulse/kmp/playback/(PulsePlaybackService|EmbeddedArtworkBitmapLoader)\.kt$'; then UI=true; fi
-          # Both gates: this workflow, build scripts, proguard,
-          # manifest, AVD creation — these change the APK or the
-          # gates themselves. release.yml, the Gradle wrapper and
-          # gradle.properties run no gate (test + release-apk prove
-          # the build; the release workflow tests again at tag).
-          if echo "$FILES" | grep -qE '^(\.github/workflows/ci\.yml|androidApp/build\.gradle|shared/build\.gradle|build\.gradle|settings\.gradle|androidApp/proguard-rules\.pro|ci/avd-settle\.sh|androidApp/src/main/AndroidManifest\.xml)'; then CORE=true; UI=true; fi
-          # Version catalog: a versionName/versionCode-only bump
-          # runs no gate; any other line is a dependency/plugin
-          # change and runs both.
-          if echo "$FILES" | grep -qx 'gradle/libs.versions.toml'; then
-            if git diff "$BASE" HEAD -- gradle/libs.versions.toml | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | grep -qvE '^[+-](versionName|versionCode) = '; then CORE=true; UI=true; fi
-          fi
-          echo "core=$CORE" >> "$GITHUB_OUTPUT"
-          echo "ui=$UI" >> "$GITHUB_OUTPUT"
-          echo "gate tiers: core=$CORE ui=$UI"
+  # Necessary validation only (DECISIONS (at), user rule 2026-12-30):
+  # unit tests + lint, signed release APK build, lockfiles on manual
+  # dispatch. No emulator/UI-touch jobs in CI; performance is measured
+  # separately (APK size gate + benchmarks, docs/MAINTENANCE.md).
 
-  # Tests + lint. Parallel with release-apk; launch jobs only wait
-  # for release-apk, so emulator gates start as soon as the APK is
-  # ready instead of after the whole test suite (DECISIONS (ah)).
-  # Cache read-only: release-apk is the one Gradle-cache writer, so
-  # a commit adds one gradle-home entry, not one per job.
+  # Tests + lint, parallel with release-apk. Cache read-only:
+  # release-apk is the one Gradle-cache writer, so a commit adds one
+  # gradle-home entry, not one per job.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -206,10 +117,9 @@ jobs:
             androidApp/build/reports/lint-results-debug.xml
           if-no-files-found: ignore
 
-  # Signed (throwaway-key) release APK for the emulator launch jobs.
-  # assembleDebug is not built in CI: nothing consumed the debug
-  # artifact (launch gates install the minified release APK, unit
-  # tests + lint already compile the debug variant).
+  # Signed (throwaway-key) release APK build check. assembleDebug is
+  # not built in CI: unit tests + lint already compile the debug
+  # variant, and nothing consumes a debug artifact.
   release-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -295,9 +205,7 @@ jobs:
           name: ci-release-apk
           retention-days: 7
           # Single directory only: adding mapping.txt from another
-          # tree changes the artifact's common ancestor and breaks
-          # the launch jobs' ci-apk/*universal*.apk glob
-          # (runs 51747305291/51747939264/51748566171).
+          # tree changes the artifact's common ancestor.
           path: androidApp/build/outputs/apk/release/*universal*.apk
           if-no-files-found: error
 
@@ -307,286 +215,6 @@ jobs:
           name: pulse-mapping
           retention-days: 14
           path: androidApp/build/outputs/mapping/release/mapping.txt
-          if-no-files-found: ignore
-
-  # Real launch verification, split into two parallel jobs (core
-  # playback gates / UI gates) that share ci/launch-common.sh.
-  # Each installs the signed (minified) release APK from the build
-  # job on an emulator and fails on fatal exceptions or gate
-  # failures. Added after a pre-release device launch crash, which
-  # debug tests never caught. Neither job runs Gradle, so neither
-  # sets up JDK/Gradle or writes Gradle caches.
-  launch-core:
-    needs: [release-apk, changes]
-    if: needs.changes.outputs.core == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Download release APK
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ci-release-apk
-          path: ci-apk
-
-      # Home-dir SDK caching (same as the build job), plus the
-      # emulator and the API 34 system image.
-      - name: Restore Android SDK + emulator image cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: sdk-cache
-        with:
-          path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
-
-      - name: Link cached SDK packages
-        run: |
-          link_pkg() {
-            if [ -d "$HOME/sdk-cache/$1" ] && [ ! -e "$ANDROID_HOME/$1" ]; then
-              mkdir -p "$(dirname "$ANDROID_HOME/$1")"
-              ln -s "$HOME/sdk-cache/$1" "$ANDROID_HOME/$1"
-              echo "linked $1"
-            fi
-          }
-          link_pkg emulator
-          link_pkg system-images/android-34
-          if [ -d "$HOME/sdk-cache/licenses" ]; then
-            mkdir -p "$ANDROID_HOME/licenses"
-            cp -r "$HOME/sdk-cache/licenses/." "$ANDROID_HOME/licenses/" || true
-          fi
-
-      - name: Install Android SDK + emulator image
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
-          fi
-          if [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
-            echo "Emulator image already present (cache restore); skipping sdkmanager"
-          else
-            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "emulator" "system-images;android-34;google_apis;x86_64"
-          fi
-
-      - name: Stage SDK packages for cache
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p ~/sdk-cache/system-images
-          cp -r "$ANDROID_HOME/emulator" ~/sdk-cache/ || true
-          cp -r "$ANDROID_HOME/system-images/android-34" ~/sdk-cache/system-images/ || true
-          cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
-
-      - name: Save Android SDK + emulator image cache
-        if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      # AVD snapshot caching (android-emulator-runner README,
-      # "AVD caching"): cache the AVD + quickboot snapshot so the
-      # emulator resumes from a clean booted state (~15s) instead
-      # of a cold first boot every run. Cold first boots also put
-      # the system under indexing load, which made the launcher
-      # ANR and flake this job. Bump the key suffix if the system
-      # image or profile changes.
-      - name: AVD cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: avd-cache
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: avd-34-google_apis-x86_64-pixel_6-v2
-
-      - name: Delete AVD lockfiles from cache
-        if: steps.avd-cache.outputs.cache-hit == 'true'
-        run: rm -f ~/.android/avd/*.avd/*.lock ~/.android/avd/*/*.lock
-
-      - name: Create AVD and generate snapshot for caching
-        if: steps.avd-cache.outputs.cache-hit != 'true'
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          force-avd-creation: false
-          disable-animations: false
-          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
-          # Single line on purpose (see below). The settle script
-          # waits for first-boot work to drain so the saved
-          # snapshot resumes into a quiet system.
-          script: bash ci/avd-settle.sh
-
-      - name: Start adb server
-        run: |
-          "$ANDROID_HOME/platform-tools/adb" kill-server || true
-          "$ANDROID_HOME/platform-tools/adb" start-server || true
-
-      - name: Boot emulator and run core gates
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          force-avd-creation: false
-          disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
-          # Single line on purpose: the runner executes script lines
-          # separately, so multi-line shell state (variables) is lost.
-          script: bash ci/launch-core.sh
-
-      - name: Upload launch evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: launch-evidence-core
-          retention-days: 14
-          path: |
-            launch-screenshot.png
-            screenshots/*.png
-            crash-stack.txt
-          if-no-files-found: ignore
-
-  launch-ui:
-    needs: [release-apk, changes]
-    if: needs.changes.outputs.ui == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
-    name: launch-ui-${{ matrix.part }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Download release APK
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ci-release-apk
-          path: ci-apk
-
-      - name: Restore Android SDK + emulator image cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: sdk-cache
-        with:
-          path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
-
-      - name: Link cached SDK packages
-        run: |
-          link_pkg() {
-            if [ -d "$HOME/sdk-cache/$1" ] && [ ! -e "$ANDROID_HOME/$1" ]; then
-              mkdir -p "$(dirname "$ANDROID_HOME/$1")"
-              ln -s "$HOME/sdk-cache/$1" "$ANDROID_HOME/$1"
-              echo "linked $1"
-            fi
-          }
-          link_pkg emulator
-          link_pkg system-images/android-34
-          if [ -d "$HOME/sdk-cache/licenses" ]; then
-            mkdir -p "$ANDROID_HOME/licenses"
-            cp -r "$HOME/sdk-cache/licenses/." "$ANDROID_HOME/licenses/" || true
-          fi
-
-      - name: Install Android SDK + emulator image
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
-          fi
-          if [ -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" ] && [ -x "$ANDROID_HOME/emulator/emulator" ]; then
-            echo "Emulator image already present (cache restore); skipping sdkmanager"
-          else
-            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "emulator" "system-images;android-34;google_apis;x86_64"
-          fi
-
-      - name: Stage SDK packages for cache
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p ~/sdk-cache/system-images
-          cp -r "$ANDROID_HOME/emulator" ~/sdk-cache/ || true
-          cp -r "$ANDROID_HOME/system-images/android-34" ~/sdk-cache/system-images/ || true
-          cp -r "$ANDROID_HOME/licenses" ~/sdk-cache/ || true
-
-      - name: Save Android SDK + emulator image cache
-        if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/sdk-cache
-          key: android-sdk-37.1-bt36-emu34
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: AVD cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: avd-cache
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: avd-34-google_apis-x86_64-pixel_6-v2
-
-      - name: Delete AVD lockfiles from cache
-        if: steps.avd-cache.outputs.cache-hit == 'true'
-        run: rm -f ~/.android/avd/*.avd/*.lock ~/.android/avd/*/*.lock
-
-      - name: Create AVD and generate snapshot for caching
-        if: steps.avd-cache.outputs.cache-hit != 'true'
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          force-avd-creation: false
-          disable-animations: false
-          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
-          script: bash ci/avd-settle.sh
-
-      - name: Start adb server
-        run: |
-          "$ANDROID_HOME/platform-tools/adb" kill-server || true
-          "$ANDROID_HOME/platform-tools/adb" start-server || true
-
-      - name: Boot emulator and run UI gates
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          force-avd-creation: false
-          disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -cores 4 -memory 4096
-          script: UI_PART=${{ matrix.part }} bash ci/launch-ui.sh
-
-      - name: Upload launch evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: launch-evidence-ui-${{ matrix.part }}
-          retention-days: 14
-          path: |
-            launch-screenshot.png
-            screenshots/*.png
-            crash-stack.txt
           if-no-files-found: ignore
 
   lockfiles:

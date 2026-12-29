@@ -18,12 +18,11 @@ from `PulseTokens.kt`; colors from COLOR_PALETTE.
 - **Docs move with code:** every release updates `CHANGELOG.md`
   (the in-app updater renders it) and non-trivial changes add a
   `docs/DECISIONS.md` entry in the same change.
-- **Verification before release:** full tests + lint + CI green
-  (including the emulator `launch-core`/`launch-ui` gates) + release green +
-  APK unpack checks (package, versionCode, permissions, service
-  declaration, signing cert unchanged). Emulator passes never
-  substitute for real-device confirmation — list device-pending
-  items explicitly.
+- **Verification before release:** full tests + lint + CI green +
+  release green + APK unpack checks (package, versionCode,
+  permissions, service declaration, signing cert unchanged).
+  CI has no emulator/UI-touch jobs (DECISIONS (at)); list
+  device-pending items explicitly for real-device confirmation.
 
 ## Release & history rules (2026-12-04)
 
@@ -93,22 +92,15 @@ from `PulseTokens.kt`; colors from COLOR_PALETTE.
   cannot compile this project — edit carefully, verify via CI.
 - Verification matrix: shared logic → `:shared:jvmTest`;
   Android code → `:androidApp:testDebugUnitTest
-  :androidApp:lintDebug`. Push to `main` runs tiered CI; force
-  the full gates with workflow_dispatch `full_gates=true`
-  (Actions tab or `gh workflow run CI`). CI red: read the
+  :androidApp:lintDebug`. Push to `main` runs CI (test/lint +
+  release-apk; lockfiles on manual dispatch). CI red: read the
   failing job log, fix the cause, push again — never weaken a
   guard test to go green.
-- **UI gate policy (user standing rule, DECISIONS (ar)):**
-  `launch-ui` does NOT run on every push/commit — only when the
-  change really affects screens/interaction (`ui/`, `res/`,
-  shared `ui/`, `MainActivity`, `PermissionPolicy`, the
-  notification service/artwork, or the launch-ui script
-  itself), on the daily schedule, on manual `full_gates=true`,
-  and as a full-gate-green main before tagging a release.
-  playback/data/shared logic changes run `launch-core` + unit
-  tests only, never launch-ui as a side effect;
-  docs/CHANGELOG/version-bump changes run no UI gate. Do not
-  widen these triggers without the user's approval.
+- **No emulator CI (user standing rule, DECISIONS (at)):**
+  CI/CD contains no emulator or UI-touch jobs; only necessary
+  simple validation runs. Performance measurement stays and is
+  done with benchmarks/ADB on a real device, not UI automation.
+  Do not re-add emulator gates without the user's approval.
 - i18n: every string key exists in all three locales
   (zh-TW/en/zh-CN) with identical format specifiers; `%%` is a
   literal percent. `StringsTest` enforces parity.

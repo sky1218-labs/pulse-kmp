@@ -57,7 +57,7 @@ jobs:
           # Anything else unused for 14+ days, except the SDK/AVD
           # infrastructure caches (content-keyed, costly to rebuild).
           for c in caches:
-              if c["key"].startswith(("android-sdk-", "avd-")):
+              if c["key"].startswith("android-sdk-"):
                   continue
               if now - ts(c, "lastAccessedAt") > timedelta(days=14):
                   delete[c["id"]] = "unused >14d"

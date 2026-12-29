@@ -20,7 +20,6 @@ shared/       KMP 共用邏輯：模型、排序、搜尋、掃描合併、續�
               版本比較、Markdown 解析、觸覺政策、i18n。jvmTest 測試。
 androidApp/   Compose UI + Media3 播放、MediaStore 掃描、
               library.json、SQLite 播放位置。Token 在 ui/PulseTokens.kt。
-ci/           模擬器 gate 腳本（launch-common + launch-core / launch-ui）。
 .github/      ci.yml、release.yml、cache-cleanup.yml。
 ```
 
@@ -42,42 +41,26 @@ JDK 25 跑 AGP 9。
 ./gradlew -Ppulse.noSplits=true :androidApp:bundleRelease
 ```
 
-## CI 分級
+## CI（必要驗證）
 
-每次 push 只跑快速路徑：`test`（測試+Lint）與 `release-apk`
-平行，暖快取約 2 分鐘。模擬器 gate 按變更範圍跑：
+sky 2026-12-30 常設規則（DECISIONS (at)）：CI/CD 不放模擬器/
+手機觸控 test，只跑必要的簡單驗證。每次 push 跑 `test`
+（單元測試+Lint）與 `release-apk`（簽名 release APK 建置）
+平行；`lockfiles` 只在手動 dispatch 時重生 Gradle lockfile。
+docs-only commit 跳過 CI。舊 Actions 紀錄/Release/tag 保留不刪。
 
-**常設規定（sky 2026-12-29，DECISIONS (ar)）：launch-ui 不用
-每次 push 都跑，視情況而定。** 之後任何 agent 不要自行擴大
-觸發範圍；要改規則先經 sky 同意。
+性能量測保留且重要，但不用 UI 自動化：APK size gate 與
+benchmark/ADB 實機量測見 DECISIONS (at) 後續條目與
+`docs/PERFORMANCE.md`（建立後）。
 
-- `launch-ui`：只在真的影響畫面/互動時跑——`ui/`（含
-  AppViewModel，它持有掃描/刪除同意/佇列等 UI 狀態，UI gate
-  正是驗這些流程）、`res/`、shared `ui/`、`MainActivity`、
-  `PermissionPolicy`、通知 service/artwork（通知列也是 UI
-  表面）、launch-ui 腳本本身
-- `launch-core`：playback/data/shared 邏輯或 launch-core
-  腳本變更時；這類變更**不順帶跑 launch-ui**，單元測試 +
-  launch-core 即可
-- 兩個都跑：ci.yml 本身、build script、proguard、manifest、
-  AVD 建立腳本、依賴/plugin 版本變更（改到 APK 或 gate 本身）
-- 不跑 gate：docs/CHANGELOG、版號 bump
-  （versionName/versionCode-only）、release.yml、Gradle
-  wrapper、gradle.properties（test + release-apk 已證明能建）
-- docs-only commit：跳過 CI
-- 安全網不變：每日排程全量、手動 dispatch
-  （`full_gates=true`）全量、打 tag 前 main 全量 gate 綠
-
-**打 tag 發布前，main 必須是全量 gate 綠的 commit。** gate 不准
-拿掉或改假通過；重試只准用在已證明的基礎設施 flake（例如模擬器
-launcher ANR），並在 DECISIONS 記錄。失敗只重跑失敗 job：
-`gh run rerun <id> --failed`。
+**打 tag 發布前，main 必須 test/lint/release-apk 綠。** 重試只准
+用在已證明的基礎設施 flake，並在 DECISIONS 記錄。失敗只重跑
+失敗 job：`gh run rerun <id> --failed`。
 
 快取：Gradle 只用 setup-gradle 內建快取，每 workflow 只留一個
-寫入者；SDK/AVD 用固定 key（改 API level/target 時 key 後綴 +1，
-否則會還原到不相容的 AVD）。每週 `cache-cleanup.yml` 清本 repo
-過期/重複 cache，SDK/AVD 基礎快取不因年齡刪。冷快取全量可達
-約 19 分鐘，暖快取全量約 9.5 分鐘，Release 約 3.5–4.5 分鐘。
+寫入者；SDK 用固定 key。每週 `cache-cleanup.yml` 清本 repo
+過期/重複 cache，SDK 基礎快取不因年齡刪。Release 約
+3.5–4.5 分鐘。
 
 ## 發布檢查清單
 
@@ -85,7 +68,7 @@ launcher ANR），並在 DECISIONS 記錄。失敗只重跑失敗 job：
 2. `CHANGELOG.md` 最上方加該版章節，寫完整（App 裡看的就是它）。
 3. 非平凡改動在 `docs/DECISIONS.md` 加一條。
 4. commit 往後疊，**不 squash、不刪舊 Release/tag/Actions**。
-5. 等 CI 全量綠（含 launch-core / launch-ui）。
+5. 等 CI 綠（test/lint + release-apk）。
 6. Release 說明要簡潔：CHANGELOG 該版段落就是 Release 說明
    本體，幾行白話講完更新了什麼；安裝段落由 workflow 模板
    自動帶（下載 arm64、直接覆蓋安裝、不用卸載、資料保留），

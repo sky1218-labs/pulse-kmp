@@ -692,3 +692,26 @@ NEAR_END 1 秒規則）也不問。自動跳轉模式同一 hook 直接 seek
 到已存位置（<5 秒也跳，同舊點歌續播），不暫停不跳框。
 Session restore 與刪目前曲目的接續曲不問（suppress，3 秒
 時效），維持原續播行為；不記錄模式下兩者也從頭。
+
+## (at) CI 刪除模擬器 gate，只保留必要驗證；性能量測保留（2026-12-30）
+
+sky 明示：手機模擬器相關全部刪掉、不需要跑那個；只需要跑必要
+的幾個、簡單驗證就好；手機觸控全部不用；CI/CD 裡那些都刪掉，
+只保留必要的。此指示覆蓋 (ah)/(ar) 的分級 gate 與「tag 前全量
+gate 綠」。刪除：ci.yml 的 changes/launch-core/launch-ui job、
+每日排程、full_gates 輸入、AVD 建立/快取步驟；ci/launch-core.sh、
+launch-ui.sh、launch-common.sh、avd-settle.sh、screenshots.sh 與
+screenshots workflow（既有截圖圖片保留）；cache-cleanup 不再
+保留 avd- 快取。保留：test（單元測試+lint）、release-apk、
+lockfiles（手動 dispatch）。舊 Actions 紀錄/Release/tag 不刪。
+背景：launch-core 的 jump-or-restart prompt 段落連續多輪無法在
+模擬器可靠驗證 5 秒窗（prompt 有觸發、逾時從頭有 log 證據，
+選跳轉未在模擬器證成，列待實機確認），反覆跑全量 emulator
+成本高於收益。
+
+sky 同日補充：benchmark/性能測試保留而且重要，要定義並量測
+到底多好；用 ADB 跑、不要 UI 觸控那套，可用 Android 官方
+test/benchmark（androidx.benchmark）。性能指標、CI 可跑的
+JVM 量測與 ADB 實機量測方式另記於 docs/PERFORMANCE.md；
+benchmark 模組不得進 release APK，門檻維持 APK size gate，
+benchmark 先 warn-only 記錄趨勢、不擋發布。
