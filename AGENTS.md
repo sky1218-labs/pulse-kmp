@@ -151,3 +151,16 @@ kotlin.test.
   tests (test layering, naming, Flow testing ideas), and
   `android-patterns` for ViewModel/state review checklists.
   Adapt the checklists; do not adopt the stack.
+- Pulse UI checklist skill (`pulse_ui`, distilled from
+  nextlevelbuilder/ui-ux-pro-max-skill, MIT) —
+  `~/workspace/custom-skills/pulse_ui/SKILL.md`
+  Consult before designing, building, or reviewing any screen or
+  component (settings, player, mini player, lists, dialogs, dark
+  mode): music-player UI rules, Compose notes, and the
+  pre-delivery checklist (contrast, 48dp touch targets, truncation,
+  motion). It is already re-bound to Pulse rules — PulseTokens,
+  PulseControls haptics, the neutral palette in
+  `docs/COLOR_PALETTE.md`, i18n parity, progress isolation — and
+  where it conflicts with this file or `docs/`, Pulse wins. Do not
+  import the upstream repo's other material (landing-page patterns,
+  vibrant/neon palettes, Hilt, font/icon libraries).
