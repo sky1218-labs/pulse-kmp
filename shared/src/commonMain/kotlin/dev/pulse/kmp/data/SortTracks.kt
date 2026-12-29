@@ -36,11 +36,12 @@ object SortTracks {
         return (a.length - i) - (b.length - j)
     }
 
-    private fun baseName(path: String): String = path.substringAfterLast('/').substringAfterLast('\\')
+    private fun baseName(track: Track): String =
+        track.fileName.ifBlank { track.path.substringAfterLast('/').substringAfterLast('\\') }
 
     fun sort(tracks: List<Track>, key: String, dir: String): List<Track> {
         val byTitle = Comparator<Track> { x, y ->
-            val c = naturalCompare(x.title, y.title)
+            val c = naturalCompare(x.displayTitle, y.displayTitle)
             if (c != 0) c else naturalCompare(x.artist, y.artist)
         }
         val primary: Comparator<Track> = when (key) {
@@ -64,7 +65,7 @@ object SortTracks {
                 if (c != 0) c else byTitle.compare(x, y)
             }
             "fileName" -> Comparator { x, y ->
-                val c = naturalCompare(baseName(x.path), baseName(y.path))
+                val c = naturalCompare(baseName(x), baseName(y))
                 if (c != 0) c else byTitle.compare(x, y)
             }
             else -> byTitle

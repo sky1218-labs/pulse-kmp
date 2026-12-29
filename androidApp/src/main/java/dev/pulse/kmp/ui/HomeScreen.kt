@@ -277,6 +277,8 @@ fun HomeScreen(
                     isCurrent = playback.first == tr.id,
                     isPlaying = playback.second && playback.first == tr.id,
                     menuLabel = vm.t("menu"),
+                    // Removal slides/fades instead of the list jumping (flash).
+                    modifier = Modifier.animateItem(),
                     onClick = { vm.playTrack(tr, visible); openPlayer() },
                     onMenu = { menuTrack = tr },
                 )

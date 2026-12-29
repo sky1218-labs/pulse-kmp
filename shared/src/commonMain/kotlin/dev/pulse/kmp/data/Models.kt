@@ -15,8 +15,27 @@ data class Track(
     val favorite: Boolean = false,
     /** MediaStore content URI captured at scan time; preferred over [path] — scoped storage can deny raw paths (docs/DECISIONS.md (i)). */
     val contentUri: String = "",
+    /** Current file name from MediaStore DISPLAY_NAME (additive field; blank in older library files). */
+    val fileName: String = "",
 ) {
-    val displayTitle: String get() = title.ifBlank { path.substringAfterLast('/') }
+    /**
+     * What the UI shows: the current file name, not the MediaStore TITLE.
+     * TITLE is an embedded tag (or a stale scan-derived value) and does not
+     * follow an external rename, so a renamed download kept showing its old
+     * name even after a rescan (docs/DECISIONS.md (ap)). The tag stays in
+     * [title] for search.
+     */
+    val displayTitle: String
+        get() = fileNameStem(fileName).ifBlank { fileNameStem(path) }.ifBlank { title }
+
+    companion object {
+        /** "a.b.mp3" -> "a.b"; a leading dot or no extension keeps the name. */
+        fun fileNameStem(nameOrPath: String): String {
+            val name = nameOrPath.substringAfterLast('/').substringAfterLast('\\')
+            val dot = name.lastIndexOf('.')
+            return if (dot > 0) name.substring(0, dot) else name
+        }
+    }
 
     val playableUri: String get() = contentUri.ifBlank { path }
 }

@@ -21,7 +21,7 @@ import kotlinx.serialization.json.Json
 
 class SharedLogicTest {
 
-    private fun tr(title: String, artist: String = "", album: String = "", durationMs: Long = 0L, addedAt: Long = 0L, path: String = "/m/x.mp3") =
+    private fun tr(title: String, artist: String = "", album: String = "", durationMs: Long = 0L, addedAt: Long = 0L, path: String = "/m/$title.mp3") =
         Track(id = title, path = path, title = title, artist = artist, album = album, durationMs = durationMs, addedAt = addedAt)
 
     @Test

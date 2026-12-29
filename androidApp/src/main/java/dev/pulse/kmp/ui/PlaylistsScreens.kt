@@ -562,6 +562,7 @@ fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit
                         isCurrent = playback.first == tr.id,
                         isPlaying = playback.second && playback.first == tr.id,
                         menuLabel = vm.t("menu"),
+                        modifier = Modifier.animateItem(),
                         onClick = { vm.playTrack(tr, tracks); openPlayer() },
                         onMenu = { menuTrack = tr },
                     )

@@ -35,6 +35,7 @@ object Scanner {
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
@@ -51,6 +52,7 @@ object Scanner {
                 val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
                 val pathCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
                 val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                val displayNameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
                 val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
                 val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
                 val durationCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
@@ -62,6 +64,13 @@ object Scanner {
                     val ext = path.substringAfterLast('.', "").lowercase()
                     if (ext !in AUDIO_EXTENSIONS) continue
                     val title = if (titleCol >= 0) cursor.getString(titleCol)?.trim().orEmpty() else ""
+                    // DISPLAY_NAME follows an external rename immediately;
+                    // TITLE (tag / stale scan value) does not (DECISIONS (ap)).
+                    val displayName = if (displayNameCol >= 0) {
+                        cursor.getString(displayNameCol)?.trim().orEmpty()
+                    } else {
+                        ""
+                    }
                     out += Track(
                         id = trackIdForPath(path),
                         path = path,
@@ -71,6 +80,7 @@ object Scanner {
                         durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L,
                         fileSizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L,
                         addedAt = now,
+                        fileName = displayName.ifBlank { File(path).name },
                         contentUri = if (idCol >= 0) {
                             android.content.ContentUris.withAppendedId(collection, cursor.getLong(idCol)).toString()
                         } else {

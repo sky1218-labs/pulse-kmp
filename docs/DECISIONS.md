@@ -588,3 +588,30 @@ GitHub release 下載在部分地區很慢或卡住。下載改為多來源依�
 一個，以 Range 從 .part 續傳，不重頭來。鏡像不可信：安裝前
 必須通過 GitHub API metadata 的 SHA-256（既有驗證），metadata
 本身永遠直連不走鏡像。最後一個來源不設速度門檻，慢也跑完。
+
+## (ap) 改名跟隨檔名、刪除不中斷播放（1.0.16）
+
+實機回報三件事：外部改名後 UI 仍顯示舊名（手動重掃也沒用）、刪檔時
+正在播的音樂會暫停、刪除時畫面閃一下。根源各一：(1) 顯示名來自
+MediaStore TITLE——內嵌 tag 或舊掃描衍生值，外部改名不會更新它，重掃
+只是把舊值再讀回來；(2) `syncQueue` 用 setMediaItems+seek+prepare
+重建整個佇列，刪任何一首（哪怕不是正在播的）都重啟播放器管線；
+(3) 刪除後 ContentObserver 觸發的自動掃描無條件 updateData 整份歌庫
+重組列表，加上自家刪除對話框先關、系統同意框後到，中間閃一幀裸列表。
+
+取捨與做法：顯示名改為目前檔名優先（Scanner 讀 DISPLAY_NAME 存入
+additive 的 `Track.fileName`，`displayTitle` 用檔名 stem，舊歌庫用
+path stem），TITLE 保留在 `title` 供搜尋。代價是內嵌標題與檔名不同
+的歌會顯示檔名——Pulse 的使用情境是下載長音檔以檔名管理，sky 明確
+期待改名即改顯示名，這個取捨成立。改名若換了 MediaStore row（新
+path/contentUri/id），ScanMerge 以大小+時長+副檔名+metadata 一致且
+兩邊都唯一時合併身份（保最愛/清單/位置），條件不夠寧可留重複列走
+手動清理，自動掃描永不刪除的決策 (ak) 不變。佇列同步改增量差異
+（shared `QueueDiff` 純邏輯+測試）：只 remove/insert/move/replace
+單項，不 seek 不 prepare；目前項 metadata-only replace（同 URI 換
+標題）Media3 保證無縫，URI 變了的目前項延後到下次 seek 到它才換，
+改名不中斷正在播的。刪目前曲目改跳下一首（末尾跳上一首）到其保存
+位置、保留播放/暫停狀態，不再整隊停止。掃描結果與現況相同就跳過
+updateData 與佇列同步；掃描中到來的強制重掃用 pending 旗標補跑
+（上限 3 次防 observer 回聲迴圈）。列表刪除加 animateItem，刪除
+對話框等系統同意框出現（或曲目已消失）才關。

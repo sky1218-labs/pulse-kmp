@@ -52,6 +52,7 @@ object ScanMerge {
         val existingById = canonicalExisting.associateBy { it.id }
 
         val claimedExistingIds = mutableSetOf<String>()
+        val foundPaths = found.map { MediaPaths.canonicalize(it.path) }.toSet()
         val foundByKey = LinkedHashMap<String, Track>()
         val usedIds = mutableSetOf<String>()
         for (fresh in found) {
@@ -62,6 +63,7 @@ object ScanMerge {
             val old = existingByPath[path]
                 ?: fresh.contentUri.takeIf { it.isNotBlank() }?.let { existingByContentUri[it] }
                 ?: existingById[fresh.id]
+                ?: renamedIdentity(fresh, canonicalExisting, claimedExistingIds, foundPaths, found)
             val previousKey = foundByKey.keys.firstOrNull { key ->
                 val prev = foundByKey[key]!!
                 prev.path == path ||
@@ -127,11 +129,60 @@ object ScanMerge {
         return candidate
     }
 
+    /**
+     * A rename can hand the file a brand-new MediaStore row (new path, new
+     * contentUri, new id); without this the add-only auto-scan keeps the old
+     * row as a duplicate under the old name (docs/DECISIONS.md (ap)). Match
+     * only an unambiguous identity: same size + duration + extension, the
+     * old path absent from this scan, exactly one candidate on each side,
+     * and metadata that agrees (same tag title, or both titles derived
+     * from their file names with the same artist/album). Anything weaker
+     * could fold two different songs into one and lose a favourite/position.
+     */
+    private fun renamedIdentity(
+        fresh: Track,
+        existing: List<Track>,
+        claimedIds: Set<String>,
+        foundPaths: Set<String>,
+        found: List<Track>,
+    ): Track? {
+        if (fresh.fileSizeBytes <= 0L || fresh.durationMs <= 0L) return null
+        fun sameFileShape(a: Track, b: Track): Boolean =
+            a.fileSizeBytes == b.fileSizeBytes && a.durationMs == b.durationMs &&
+                a.path.substringAfterLast('.', "").lowercase() ==
+                b.path.substringAfterLast('.', "").lowercase()
+        // Two fresh rows with the same shape: which one is the rename is
+        // unknowable, so merge neither.
+        if (found.count { sameFileShape(it, fresh) } != 1) return null
+        val candidates = existing.filter { old ->
+            old.id !in claimedIds && old.path !in foundPaths && sameFileShape(old, fresh) &&
+                metadataAgrees(old, fresh)
+        }
+        return candidates.singleOrNull()
+    }
+
+    private fun metadataAgrees(old: Track, fresh: Track): Boolean {
+        if (fresh.title.isNotBlank() && fresh.title.equals(old.title, ignoreCase = true)) return true
+        val bothDerived = old.title == Track.fileNameStem(old.fileName.ifBlank { old.path }) &&
+            fresh.title == Track.fileNameStem(fresh.fileName.ifBlank { fresh.path })
+        return bothDerived && old.artist == fresh.artist && old.album == fresh.album
+    }
+
     /** Keep known metadata when the fresher row has blanks (incl. contentUri). */
     private fun preferMetadata(previous: Track?, adopted: Track): Track {
         if (previous == null) return adopted
+        // A title that was just the old file name follows the rename;
+        // MediaStore TITLE itself does not (docs/DECISIONS.md (ap)).
+        val oldStem = Track.fileNameStem(previous.fileName.ifBlank { previous.path })
+        val newStem = Track.fileNameStem(adopted.fileName.ifBlank { adopted.path })
+        val title = when {
+            adopted.title.isBlank() -> previous.title
+            adopted.title == oldStem && newStem.isNotBlank() -> newStem
+            else -> adopted.title
+        }
         return adopted.copy(
-            title = adopted.title.ifBlank { previous.title },
+            title = title,
+            fileName = adopted.fileName.ifBlank { previous.fileName },
             artist = adopted.artist.ifBlank { previous.artist },
             album = adopted.album.ifBlank { previous.album },
             durationMs = if (adopted.durationMs > 0L) adopted.durationMs else previous.durationMs,

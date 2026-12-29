@@ -186,6 +186,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastPositionSaveAt = 0L
     private var lastAutoScanAt = 0L
 
+    /** A forced scan requested while one was running; honoured once it ends. */
+    private var pendingRescan = false
+    private var pendingRescanChain = 0
+
     /** Drives snapshot cadence: fast ticks only in foreground (DECISIONS (u)). */
     @Volatile private var uiForeground = true
 
@@ -927,12 +931,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try { positionStore.delete(trackId) } catch (t: Throwable) { /* best effort */ }
         }
         updateData { d -> ResumeLogic.removeFromLibrary(d, trackId, System.currentTimeMillis()) }
-        if (_queue.value.any { it.id == trackId }) {
-            val next = _queue.value.filter { it.id != trackId }
-            _queue.value = next
-            if (currentTrack?.id == trackId) PlaybackStore.stopPlayback()
-            else PlaybackStore.syncQueue(next.map { it.toQueueItem() })
+        val oldQueue = _queue.value
+        if (oldQueue.any { it.id == trackId }) {
+            handleQueueAfterRemoval(oldQueue, oldQueue.filter { it.id != trackId })
+        } else if (_selectedTrack.value?.id == trackId) {
+            _selectedTrack.value = null
         }
+    }
+
+    /**
+     * Queue after tracks left it (delete / cleanup / scan), docs/DECISIONS.md
+     * (ap): a non-current removal syncs incrementally and playback is never
+     * touched; removing the current track advances to its successor (or
+     * predecessor at the end) at that track's saved position, keeping the
+     * play/pause state, instead of stopping with an empty queue.
+     */
+    private fun handleQueueAfterRemoval(oldQueue: List<Track>, nextQueue: List<Track>) {
+        refreshSnapshot()
+        val currentId = _snapshot.value.currentId
+        val removedIds = oldQueue.map { it.id }.toSet() - nextQueue.map { it.id }.toSet()
+        _queue.value = nextQueue
+        if (currentId.isBlank() || currentId !in removedIds) {
+            PlaybackStore.syncQueue(nextQueue.map { it.toQueueItem() })
+            refreshSelectedTrack(nextQueue)
+            return
+        }
+        val oldIndex = oldQueue.indexOfFirst { it.id == currentId }
+        val successor = oldQueue.drop(oldIndex + 1).firstOrNull { it.id !in removedIds }
+            ?: oldQueue.take(oldIndex).lastOrNull { it.id !in removedIds }
+        if (successor == null) {
+            _selectedTrack.value = null
+            PlaybackStore.stopPlayback()
+            return
+        }
+        val freshSuccessor = nextQueue.first { it.id == successor.id }
+        _selectedTrack.value = freshSuccessor
+        val start = resumePositionMs(freshSuccessor)
+        armResumeGuard(freshSuccessor.id, start)
+        PlaybackStore.setQueue(
+            nextQueue.map { it.toQueueItem() },
+            nextQueue.indexOfFirst { it.id == freshSuccessor.id },
+            start,
+            autoplay = _snapshot.value.playing,
+        )
+    }
+
+    /** Selected track follows renames/metadata refreshes; gone means cleared. */
+    private fun refreshSelectedTrack(tracks: List<Track>) {
+        val selected = _selectedTrack.value ?: return
+        _selectedTrack.value = tracks.firstOrNull { it.id == selected.id }
     }
 
     /** Push settings into flows + player immediately (reset/clear must not wait for restart). */
@@ -1016,7 +1063,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Auto-scan (docs/DECISIONS.md (g)): single MediaStore query, throttled; [force] bypasses. */
     fun autoScan(force: Boolean = false) {
-        if (_scanState.value is ScanState.Scanning) return
+        if (_scanState.value is ScanState.Scanning) {
+            // A rename/delete during the scan must not be lost; run once more
+            // after this scan (bounded, so observer echoes cannot loop).
+            if (force) pendingRescan = true
+            return
+        }
         if (!hasAudioPermission()) return
         val nowMs = System.currentTimeMillis()
         if (!force && nowMs - lastAutoScanAt < AUTO_SCAN_THROTTLE_MS) return
@@ -1038,6 +1090,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (found.isEmpty() && _data.value.tracks.isNotEmpty()) {
                     // Empty result + non-empty library = failed query; never wipe library.
                     _scanState.value = ScanState.Done(_data.value.tracks.size)
+                    finishScan()
                     return@launch
                 }
                 val now = System.currentTimeMillis()
@@ -1064,33 +1117,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     merged
                 }
                 val live = finalMerged.tracks.map { it.id }.toSet()
-                updateData { d ->
-                    d.copy(
-                        tracks = finalMerged.tracks,
-                        playlists = finalMerged.playlists,
-                        positions = d.positions.filterKeys { it in live },
-                        deletedFolderPaths = finalMerged.deletedFolderPaths,
-                    )
-                }
                 val byId = finalMerged.tracks.associateBy { it.id }
-                val nextQueue = _queue.value.mapNotNull { queued -> byId[queued.id] }
-                val queueChanged = nextQueue.map { Triple(it.id, it.path, it.playableUri) } !=
-                    _queue.value.map { Triple(it.id, it.path, it.playableUri) }
-                val currentId = _snapshot.value.currentId
-                _queue.value = nextQueue
-                if (_selectedTrack.value != null && byId[_selectedTrack.value!!.id] == null) {
-                    _selectedTrack.value = null
+                val oldQueue = _queue.value
+                val nextQueue = oldQueue.mapNotNull { queued -> byId[queued.id] }
+                // Full queue-item compare: a title-only change (rename) must
+                // reach the player/notification too, not just path changes.
+                val queueChanged = nextQueue.map { it.toQueueItem() } !=
+                    oldQueue.map { it.toQueueItem() }
+                val libraryChanged = finalMerged.tracks != _data.value.tracks ||
+                    finalMerged.playlists != _data.value.playlists ||
+                    finalMerged.deletedFolderPaths != _data.value.deletedFolderPaths
+                if (libraryChanged) {
+                    updateData { d ->
+                        d.copy(
+                            tracks = finalMerged.tracks,
+                            playlists = finalMerged.playlists,
+                            positions = d.positions.filterKeys { it in live },
+                            deletedFolderPaths = finalMerged.deletedFolderPaths,
+                        )
+                    }
                 }
-                if (currentId.isNotBlank() && nextQueue.none { it.id == currentId }) {
-                    PlaybackStore.stopPlayback()
-                } else if (queueChanged && nextQueue.isNotEmpty()) {
-                    PlaybackStore.syncQueue(nextQueue.map { it.toQueueItem() })
+                // A no-op scan (e.g. the observer echo after a delete) must
+                // not recompose the list or touch the player: that was the
+                // visible flash after deleting (docs/DECISIONS.md (ap)).
+                if (queueChanged) {
+                    if (nextQueue.size < oldQueue.size) {
+                        handleQueueAfterRemoval(oldQueue, nextQueue)
+                    } else {
+                        _queue.value = nextQueue
+                        PlaybackStore.syncQueue(nextQueue.map { it.toQueueItem() })
+                        refreshSelectedTrack(nextQueue)
+                    }
+                } else {
+                    refreshSelectedTrack(finalMerged.tracks)
                 }
                 _scanState.value = ScanState.Done(finalMerged.tracks.size)
+                finishScan()
             } catch (t: Throwable) {
                 _scanState.value = ScanState.Failed(t.message ?: "scan failed")
+                finishScan()
             }
         }
+    }
+
+    /** Honour a scan requested mid-scan, at most a short bounded chain. */
+    private fun finishScan() {
+        if (!pendingRescan) {
+            pendingRescanChain = 0
+            return
+        }
+        pendingRescan = false
+        if (++pendingRescanChain > MAX_PENDING_RESCAN_CHAIN) {
+            pendingRescanChain = 0
+            return
+        }
+        autoScan(force = true)
     }
 
     /**
@@ -1153,14 +1234,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             launchWrite { ids.forEach { positionStore.delete(it) } }
-            if (_queue.value.any { it.id in ids }) {
-                val currentRemoved = currentTrack?.id?.let { it in ids } == true
-                val next = _queue.value.filterNot { it.id in ids }
-                _queue.value = next
-                if (currentRemoved) PlaybackStore.stopPlayback()
-                else if (next.isNotEmpty()) PlaybackStore.syncQueue(next.map { it.toQueueItem() })
+            val oldQueue = _queue.value
+            if (oldQueue.any { it.id in ids }) {
+                handleQueueAfterRemoval(oldQueue, oldQueue.filterNot { it.id in ids })
+            } else if (_selectedTrack.value?.id?.let { it in ids } == true) {
+                _selectedTrack.value = null
             }
-            if (_selectedTrack.value?.id?.let { it in ids } == true) _selectedTrack.value = null
             showToast(t("cleanupDone", present.size))
         }
     }
@@ -1386,6 +1465,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         /** MediaStore observer debounce before the forced rescan. */
         const val OBSERVER_DEBOUNCE_MS = 3_000L
+
+        /** Cap on chained pending rescans; observer echoes must not loop scans. */
+        const val MAX_PENDING_RESCAN_CHAIN = 3
     }
 
 }

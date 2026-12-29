@@ -27,22 +27,24 @@ data class QueueItemData(
     val durationMs: Long,
 )
 
-fun List<QueueItemData>.toMediaItems(): List<MediaItem> = map { item ->
-    val uri = dev.pulse.kmp.data.MediaPaths.mediaUri(item.uri)
-    MediaItem.Builder()
-        .setMediaId(item.id)
+fun QueueItemData.toMediaItem(): MediaItem {
+    val uri = dev.pulse.kmp.data.MediaPaths.mediaUri(uri)
+    return MediaItem.Builder()
+        .setMediaId(id)
         .setUri(uri)
         .setMediaMetadata(
             MediaMetadata.Builder()
-                .setTitle(item.title)
-                .setArtist(item.artist)
-                .setAlbumTitle(item.album)
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
                 // Artwork URI = audio URI; BitmapLoader extracts embedded picture.
                 .setArtworkUri(android.net.Uri.parse(uri))
                 .build()
         )
         .build()
 }
+
+fun List<QueueItemData>.toMediaItems(): List<MediaItem> = map { it.toMediaItem() }
 
 /** A point-in-time view of the player, read by the UI. */
 data class PlaybackSnapshot(
@@ -144,23 +146,82 @@ object PlaybackStore {
         withPlayer { applyQueueInternal(it, items, startIndex, startPositionMs, autoplay, preserve = false) }
     }
 
-    /** Replace the queue but keep the current item, position and play state. */
+    /**
+     * Sync the queue without disturbing playback (docs/DECISIONS.md (ap)):
+     * apply only the diff (remove/insert/move/replace single items), never
+     * setMediaItems + seek + prepare. Deleting or renaming a track that is
+     * not playing must not pause the current one or flash the UI. A
+     * metadata-only replace of the current item (same URI, new title) is
+     * seamless in Media3; a URI change on the current item is deferred
+     * until that item is next seeked to, so a rename never interrupts it.
+     */
     fun syncQueue(items: List<QueueItemData>) {
+        val old = fullQueue
         fullQueue = items
         if (collapsed) return // the restore path re-applies the full queue
-        withPlayer { p ->
-            val curId = p.currentMediaItem?.mediaId
-            val curPos = p.currentPosition
-            val curPlayWhenReady = p.playWhenReady
-            val mediaItems = items.toMediaItems()
-            p.setMediaItems(mediaItems)
-            val newIndex = if (curId != null) mediaItems.indexOfFirst { it.mediaId == curId } else -1
-            if (newIndex >= 0) {
-                p.seekTo(newIndex, curPos)
-                p.playWhenReady = curPlayWhenReady
+        if (old == items) return
+        if (player == null) {
+            // Service not bound yet: keep the pending queue in step so a
+            // delete/rename before bind is not replayed from stale items.
+            pendingQueue?.let { pending ->
+                val startId = pending.items.getOrNull(pending.startIndex)?.id
+                val newIndex = items.indexOfFirst { it.id == startId }
+                pendingQueue = when {
+                    items.isEmpty() -> null
+                    newIndex >= 0 -> pending.copy(items = items, startIndex = newIndex)
+                    else -> pending.copy(
+                        items = items,
+                        startIndex = pending.startIndex.coerceIn(0, items.size - 1),
+                        startPositionMs = 0L,
+                    )
+                }
             }
-            p.prepare()
-            applyRepeatAndShuffle(p)
+            return
+        }
+        withPlayer { p ->
+            val playerIds = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }
+            if (playerIds != old.map { it.id }) {
+                // Player does not hold the queue we think it does (resumption,
+                // pending queue): fall back to a preserving rebuild.
+                applyQueueInternal(p, items, 0, 0L, autoplay = false, preserve = true)
+                return@withPlayer
+            }
+            val currentIndex = p.currentMediaItemIndex
+            val wasEmpty = p.mediaItemCount == 0
+            val ops = dev.pulse.kmp.data.QueueDiff.diff(old, items) { it.id }
+            for (op in ops) {
+                when (op) {
+                    is dev.pulse.kmp.data.QueueDiff.Op.Remove -> p.removeMediaItem(op.index)
+                    is dev.pulse.kmp.data.QueueDiff.Op.Insert<*> ->
+                        p.addMediaItem(op.index, (op.item as QueueItemData).toMediaItem())
+                    is dev.pulse.kmp.data.QueueDiff.Op.Move -> p.moveMediaItem(op.fromIndex, op.toIndex)
+                    is dev.pulse.kmp.data.QueueDiff.Op.Replace<*> -> {
+                        val item = op.item as QueueItemData
+                        val playingThis = op.index == p.currentMediaItemIndex &&
+                            p.currentMediaItem?.mediaId == item.id
+                        val sameUri = old.firstOrNull { it.id == item.id }?.uri == item.uri
+                        if (!playingThis || sameUri) {
+                            p.replaceMediaItem(op.index, item.toMediaItem())
+                        }
+                    }
+                }
+            }
+            if (wasEmpty && items.isNotEmpty()) p.prepare()
+            if (currentIndex != p.currentMediaItemIndex) {
+                Log.i(TAG, "syncQueue ops=${ops.size} current $currentIndex->${p.currentMediaItemIndex}")
+            }
+        }
+    }
+
+    /** Refresh a stale player item (renamed file) before it becomes current. */
+    private fun refreshItemIfStale(p: ExoPlayer, index: Int) {
+        if (collapsed || index !in 0 until p.mediaItemCount) return
+        val want = fullQueue.getOrNull(index) ?: return
+        val have = p.getMediaItemAt(index)
+        if (have.mediaId != want.id) return
+        val wantUri = dev.pulse.kmp.data.MediaPaths.mediaUri(want.uri)
+        if (have.localConfiguration?.uri?.toString() != wantUri) {
+            p.replaceMediaItem(index, want.toMediaItem())
         }
     }
 
@@ -180,6 +241,7 @@ object PlaybackStore {
         if (autoplay) clearSleepHold()
         withPlayer { p ->
             if (index in 0 until p.mediaItemCount) {
+                refreshItemIfStale(p, index)
                 p.seekTo(index, positionMs)
                 p.prepare()
                 p.playWhenReady = autoplay
@@ -287,6 +349,7 @@ object PlaybackStore {
             p.currentTimeline.getPreviousWindowIndex(p.currentMediaItemIndex, repeat, shufflePref)
         }
         if (next == C.INDEX_UNSET || next !in 0 until count) return@withPlayer
+        refreshItemIfStale(p, next)
         p.seekTo(next, 0L)
         prepareIfIdle(p)
         p.playWhenReady = true

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.16 — renamed files show their new name, deleting no longer pauses playback (2026-12-29)
+
+- **Renaming a file outside Pulse now shows the new name.** The list,
+  player, mini player and notification follow the current file name
+  instead of the old embedded title, so renaming a download in your
+  file manager and rescanning (or just reopening Pulse) updates the
+  name everywhere. Favourites, playlists and saved positions stay
+  attached to the renamed file.
+- **Deleting a track no longer pauses the music.** Removing a track
+  that is not playing now leaves playback completely untouched.
+  Deleting the track that is playing moves to the next track at its
+  saved position instead of stopping.
+- **Deleting no longer flashes the screen.** The list animates the
+  removal, the delete dialog hands over to the system confirmation
+  without a gap, and the automatic rescan after a delete no longer
+  redraws the whole list when nothing changed.
+
 ## 1.0.15 — faster update downloads on slow networks (2026-12-28)
 
 - **Update downloads no longer crawl in slow regions.** The APK

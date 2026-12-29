@@ -427,12 +427,13 @@ fun TrackRow(
     isCurrent: Boolean,
     isPlaying: Boolean = false,
     menuLabel: String = "menu",
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onMenu: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(PulseTokens.TrackRowHeight)
             .pressScale(interaction, pressedScale = 0.99f)
@@ -1029,7 +1030,25 @@ fun TrackMenuHost(
     val data by vm.data.collectAsStateWithLifecycle()
     // 0 = menu, 1 = pick playlist, 2 = info, 3 = delete file.
     var page by remember { mutableStateOf(0) }
+    var deleting by remember { mutableStateOf(false) }
     val liveTrack = data.tracks.find { it.id == track.id } ?: track
+    val deleteConsent by vm.deleteConsent.collectAsStateWithLifecycle()
+    // Keep this dialog up until the system delete-consent dialog replaces
+    // it (or the track is gone): closing first flashed the bare list for a
+    // frame between the two dialogs (docs/DECISIONS.md (ap)).
+    LaunchedEffect(deleting, deleteConsent, data.tracks) {
+        if (deleting && (deleteConsent != null || data.tracks.none { it.id == track.id })) {
+            onDismiss()
+        }
+    }
+    // Direct-delete failure leaves the track in place: re-enable the button
+    // instead of leaving the dialog stuck in its deleting state.
+    LaunchedEffect(deleting) {
+        if (deleting) {
+            kotlinx.coroutines.delay(4_000L)
+            deleting = false
+        }
+    }
 
     AlertDialog(
         onDismissRequest = { haptics.tap(); if (page != 0) page = 0 else onDismiss() },
@@ -1112,9 +1131,9 @@ fun TrackMenuHost(
         },
         confirmButton = {
             if (page == 3) {
-                PulseTextButton(kind = HapticKind.REJECT, onClick = {
+                PulseTextButton(kind = HapticKind.REJECT, enabled = !deleting, onClick = {
+                    deleting = true
                     vm.requestDeleteFile(liveTrack)
-                    onDismiss()
                 }) { Text(vm.t("delete"), color = PulseTokens.Error) }
             } else {
                 PulseTextButton(onClick = { onDismiss() }) { Text(vm.t("close")) }

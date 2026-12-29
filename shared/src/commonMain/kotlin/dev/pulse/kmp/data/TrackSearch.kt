@@ -14,6 +14,7 @@ object TrackSearch {
             track.displayTitle,
             track.artist,
             track.album,
+            track.fileName,
             track.path.substringAfterLast('/'),
         ).map { ChineseFold.fold(it.lowercase()) }
         return keywords.all { kw -> fields.any { it.contains(kw) } }
