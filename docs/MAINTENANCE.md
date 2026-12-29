@@ -142,3 +142,9 @@ benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
 - 覆蓋升級後權限自動跳框、刪除檔案的系統同意框
 - 深色模式視覺、轉場與拖曳排序手感、40–50 小時長檔播放
 - 實機耗電與流暢度、更新對話框版面
+
+## 工具鏈更新檢查
+
+每版發布前查一次官方 stable（Kotlin、AGP、Gradle、Compose
+BOM、Media3）與 JetBrains KGP 相容表，只採用官方測試範圍
+內的組合，exact-pin，記錄 DECISIONS 與 docs/VERSIONS.md。

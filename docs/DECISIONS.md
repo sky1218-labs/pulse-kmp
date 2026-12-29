@@ -771,3 +771,18 @@ api.github.com），容器內驗證未跑成，數字不宣稱。prebuilds
 GB-month 且每次 devcontainer 變更重建；目前 provisioning
 約 2.5 分鐘、CI 全程約 111 秒，prebuild 省下的時間不足以
 抵儲存額度與維護，先不啟用，改以 CI 為主、Codespace 為輔。
+
+## (aw) 工具鏈升級組合：官方測試範圍內最新（2026-12-30）
+
+sky 指示全部升最新穩定版並搭配最佳組合。查證（2026-12-30）：
+Kotlin 2.5.0 stable；JetBrains 相容表 KGP 2.5.0 測試範圍
+Gradle 8.14–9.8.1、AGP 8.8.2–9.4.1；AGP 最新 9.5.3（需
+Gradle ≥9.6、max API 37）、Gradle 最新 9.9.4，兩者都在 KGP
+2.5.0 測試範圍外，不湊未測試組合。採用 Kotlin 2.5.0 +
+AGP 9.4.1 + Gradle 9.8.1 + Compose BOM 2026.12.00 +
+activity-compose 1.13.1 + core-ktx 1.20.0；Media3 1.11.1、
+coroutines 1.11.0、serialization 1.13.0、lifecycle 2.11.1
+已是最新 stable 不動。建置 JDK 維持 17（AGP 9.4 官方預設/
+測試線，21 LTS 無官方收益證據）、bytecode target 17 顧老
+機器、compile/target SDK 37（AGP 最高支援）、minSdk 24。
+每版發布前查一次官方 stable 與相容表。

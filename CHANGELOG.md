@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.19 — toolchain refresh (2026-12-30)
+
+- **Under-the-hood update.** Kotlin, the Android build tools and
+  Compose libraries move to the newest stable versions that are
+  officially tested together. No user-facing changes; install
+  over the old version and everything stays.
+
 ## 1.0.18 — faster and lighter on modest phones (2026-12-30)
 
 - **Smaller download.** Unused library code (including most of the
