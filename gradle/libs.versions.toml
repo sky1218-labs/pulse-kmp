@@ -17,8 +17,8 @@ compileSdk = "37"
 compileSdkMinor = "1"
 targetSdk = "37"
 minSdk = "24"
-versionName = "1.0.17"
-versionCode = "19"
+versionName = "1.0.18"
+versionCode = "20"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
