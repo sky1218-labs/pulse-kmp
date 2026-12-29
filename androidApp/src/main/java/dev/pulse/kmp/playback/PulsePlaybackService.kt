@@ -120,7 +120,11 @@ class PulsePlaybackService : MediaSessionService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // Pressing play while the jump-or-restart prompt is up is the
             // default answer: restart from the beginning (already at 0).
-            if (playWhenReady && PlaybackStore.pendingPrompt != null) {
+            if (playWhenReady && PlaybackStore.pendingPrompt != null &&
+                dev.pulse.kmp.data.ResumeLogic.playDismissesPrompt(
+                    PlaybackStore.promptRaisedAtMs, System.currentTimeMillis(),
+                )
+            ) {
                 PlaybackStore.dismissPromptAsRestart()
             }
             if (playWhenReady) PlaybackStore.pauseIfSleepHeld()

@@ -786,3 +786,15 @@ coroutines 1.11.0、serialization 1.13.0、lifecycle 2.11.1
 測試線，21 LTS 無官方收益證據）、bytecode target 17 顧老
 機器、compile/target SDK 37（AGP 最高支援）、minSdk 24。
 每版發布前查一次官方 stable 與相容表。
+
+## (ax) 詢問模式 prompt 被 autoplay 回聲誤殺；OFF 切換確認（2026-12-30）
+
+sky 實機回報：記錄並詢問從不跳框、紀錄消失。根源：切歌先
+set playWhenReady=true，transition hook 升起 prompt 並 pause，
+但 playWhenReady=true 事件隨後才送達 listener，被當成「使用者
+按播放＝預設從頭」dismissPromptAsRestart，dialog 來不及顯示，
+resume guard 又被清掉，近 0 進度覆寫已存位置。修法：
+ResumeLogic.playDismissesPrompt grace 1 秒，prompt 升起後
+1 秒內的 play 事件視為 landing 回聲不 dismiss；之後使用者
+按播放仍是預設從頭。切到 OFF 且有紀錄時跳確認：刪除清
+SQLite+記憶體紀錄，保留則紀錄留著不用；無紀錄不問。

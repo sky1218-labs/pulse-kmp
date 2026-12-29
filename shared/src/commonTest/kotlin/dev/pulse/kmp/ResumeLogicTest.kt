@@ -312,4 +312,14 @@ class ResumeLogicTest {
         )
         assertEquals(0L, ResumeLogic.resolveResume(45_000, 180_000, resumeEnabled = false))
     }
+
+    @Test
+    fun landingAutoplayEchoDoesNotDismissPrompt() {
+        // The skip's own playWhenReady=true echo arrives right after
+        // the prompt is raised; only a later deliberate play answers.
+        assertEquals(false, ResumeLogic.playDismissesPrompt(10_000, 10_000))
+        assertEquals(false, ResumeLogic.playDismissesPrompt(10_000, 10_999))
+        assertEquals(true, ResumeLogic.playDismissesPrompt(10_000, 11_001))
+        assertEquals(true, ResumeLogic.playDismissesPrompt(10_000, 14_000))
+    }
 }

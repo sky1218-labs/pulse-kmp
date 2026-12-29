@@ -133,6 +133,19 @@ object ResumeLogic {
     const val PROMPT_TIMEOUT_MS: Long = 5_000L
 
     /**
+     * A playWhenReady=true event landing within this window after the
+     * prompt was raised is the landing's own autoplay echo (the skip
+     * set playWhenReady before the transition hook paused), not the
+     * user answering by pressing play. Dismissing on it killed the
+     * prompt before the dialog could ever show and let near-zero
+     * progress overwrite the saved position (2026-12-30 field bug).
+     */
+    const val PROMPT_PLAY_GRACE_MS: Long = 1_000L
+
+    fun playDismissesPrompt(promptRaisedAtMs: Long, nowMs: Long): Boolean =
+        nowMs - promptRaisedAtMs > PROMPT_PLAY_GRACE_MS
+
+    /**
      * Landing on a track (tap, next/previous, auto-advance, external
      * skip) with a saved position worth asking about: the prompt target.
      * Default is always restart from the beginning — only an explicit

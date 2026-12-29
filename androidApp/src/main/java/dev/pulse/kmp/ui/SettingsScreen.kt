@@ -57,6 +57,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
     val s by vm.settings.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
     var confirmClearAll by remember { mutableStateOf(false) }
+    var confirmOffClear by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -154,7 +155,17 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
                 title = vm.t(titleKey),
                 desc = vm.t(descKey),
                 selected = positionMode == mode,
-                onSelect = { vm.updateSettings { it.copy(playbackPositionMode = stored) } },
+                onSelect = {
+                    // Switching to OFF with saved positions asks first:
+                    // delete them, or keep them unused (DECISIONS (ax)).
+                    if (mode == dev.pulse.kmp.data.ResumeLogic.PositionMode.OFF &&
+                        positionMode != mode && vm.hasSavedPositions()
+                    ) {
+                        confirmOffClear = true
+                    } else {
+                        vm.updateSettings { it.copy(playbackPositionMode = stored) }
+                    }
+                },
             )
         }
         SwitchRow(
@@ -297,6 +308,28 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
             text = { Text(vm.t("resetSettingsConfirm")) },
             confirmButton = { PulseTextButton(kind = HapticKind.CONFIRM, onClick = { vm.resetSettings(); confirmReset = false }) { Text(vm.t("confirm")) } },
             dismissButton = { PulseTextButton(onClick = { confirmReset = false }) { Text(vm.t("cancel")) } },
+        )
+    }
+    if (confirmOffClear) {
+        // Yes deletes saved positions; No keeps them (unused while OFF).
+        // Either way the mode switches to OFF; dismiss cancels the switch.
+        AlertDialog(
+            onDismissRequest = { haptics.tap(); confirmOffClear = false },
+            title = { Text(vm.t("playbackPositionOffClearTitle")) },
+            text = { Text(vm.t("playbackPositionOffClearBody")) },
+            confirmButton = {
+                PulseTextButton(kind = HapticKind.REJECT, onClick = {
+                    vm.clearSavedPositions()
+                    vm.updateSettings { it.copy(playbackPositionMode = "off") }
+                    confirmOffClear = false
+                }) { Text(vm.t("delete")) }
+            },
+            dismissButton = {
+                PulseTextButton(onClick = {
+                    vm.updateSettings { it.copy(playbackPositionMode = "off") }
+                    confirmOffClear = false
+                }) { Text(vm.t("keep")) }
+            },
         )
     }
     if (confirmClearAll) {

@@ -1003,6 +1003,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // library
 
+    /** Any saved resume positions exist (drives the OFF-mode confirm). */
+    fun hasSavedPositions(): Boolean = _data.value.positions.isNotEmpty()
+
+    /** Delete every saved resume position (OFF-mode confirm: yes). */
+    fun clearSavedPositions() {
+        _data.value = _data.value.copy(positions = emptyMap(), lastPositionMs = 0L)
+        PlaybackStore.updateSavedPositions(emptyMap())
+        launchWrite {
+            try {
+                positionStore.clearAll()
+            } catch (t: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "clear positions failed", t)
+            }
+        }
+    }
+
     fun updateSettings(transform: (Settings) -> Settings) {
         updateData { d -> d.copy(settings = transform(d.settings)) }
         val s = _data.value.settings

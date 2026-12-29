@@ -150,6 +150,10 @@ object PlaybackStore {
     @Volatile
     private var promptAutoplay: Boolean = false
 
+    @Volatile
+    var promptRaisedAtMs: Long = 0L
+        private set
+
     private var promptTimeout: Runnable? = null
 
     /**
@@ -205,6 +209,7 @@ object PlaybackStore {
                 dev.pulse.kmp.data.ResumeLogic.PROMPT_TIMEOUT_MS,
         )
         pendingPrompt = prompt
+        promptRaisedAtMs = System.currentTimeMillis()
         Log.i(TAG, "resume prompt id=$itemId saved=$target autoplay=$promptAutoplay")
         withPlayer { it.pause() }
         promptTimeout?.let { mainHandler.removeCallbacks(it) }

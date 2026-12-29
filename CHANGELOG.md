@@ -2,6 +2,11 @@
 
 ## 1.0.19 — toolchain refresh (2026-12-30)
 
+- **Fixed: "Remember and ask" never asked.** The prompt was being
+  dismissed by the track skip's own autoplay signal before it could
+  show, which also let the saved position be overwritten. It now
+  shows as intended. Switching to "Don't remember" also asks
+  whether to delete the positions saved so far.
 - **Under-the-hood update.** Kotlin, the Android build tools and
   Compose libraries move to the newest stable versions that are
   officially tested together. No user-facing changes; install
