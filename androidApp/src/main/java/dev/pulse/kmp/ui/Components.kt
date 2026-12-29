@@ -95,6 +95,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -121,9 +123,10 @@ import androidx.compose.ui.semantics.setProgress
 
 /** Bounded LRU artwork cache (docs/DECISIONS.md (d)): capped by bytes; Coil has no embedded-artwork fetcher, so extraction stays manual. */
 private const val MAX_ARTWORK_PX = 512
-private const val ARTWORK_CACHE_MAX_BYTES = 32 * 1024 * 1024
 
-private class ArtworkLruCache : LinkedHashMap<String, Bitmap?>(64, 0.75f, true) {
+private class ArtworkLruCache(
+    private val maxBytes: Int,
+) : LinkedHashMap<String, Bitmap?>(64, 0.75f, true) {
     private var bytes = 0
 
     @Synchronized
@@ -137,7 +140,7 @@ private class ArtworkLruCache : LinkedHashMap<String, Bitmap?>(64, 0.75f, true) 
         val it = entries.iterator()
         // Bound entry count too: null (no-artwork) entries cost no bytes
         // but must not accumulate without limit.
-        while ((bytes > ARTWORK_CACHE_MAX_BYTES || size > 256) && it.hasNext()) {
+        while ((bytes > maxBytes || size > 256) && it.hasNext()) {
             val entry = it.next()
             if (entry.key == key) continue
             entry.value?.let { b -> bytes -= b.byteCount }
@@ -149,7 +152,36 @@ private class ArtworkLruCache : LinkedHashMap<String, Bitmap?>(64, 0.75f, true) 
     fun contains(key: String): Boolean = containsKey(key)
 }
 
-private val artworkCache = ArtworkLruCache()
+// Cache budget scales with the device memory class: 32MB is a large
+// share of a low-RAM heap, so small-memory devices get 8/16MB.
+@Volatile
+private var artworkCacheInstance: ArtworkLruCache? = null
+
+private fun artworkCache(context: android.content.Context): ArtworkLruCache =
+    artworkCacheInstance ?: synchronized(ArtworkLruCache::class.java) {
+        artworkCacheInstance ?: run {
+            val memoryClassMb = try {
+                val am = context.applicationContext
+                    .getSystemService(android.content.Context.ACTIVITY_SERVICE)
+                    as? android.app.ActivityManager
+                am?.memoryClass ?: 256
+            } catch (t: Throwable) {
+                256
+            }
+            val maxBytes = when {
+                memoryClassMb <= 128 -> 8 * 1024 * 1024
+                memoryClassMb <= 256 -> 16 * 1024 * 1024
+                else -> 32 * 1024 * 1024
+            }
+            ArtworkLruCache(maxBytes).also { artworkCacheInstance = it }
+        }
+    }
+
+private fun artworkCachePeek(key: String): Bitmap? = artworkCacheInstance?.get(key)
+
+// Extraction (retriever + decode) is CPU/IO heavy; a fast scroll can
+// otherwise start dozens at once on a low-end phone.
+private val artworkExtractSemaphore = Semaphore(3)
 
 // ConcurrentHashMap rejects nulls, so "no ambient colour" uses a key set.
 private val ambientCache = ConcurrentHashMap<String, Color>()
@@ -164,7 +196,21 @@ private fun decodeArtwork(bytes: ByteArray, targetPx: Int = MAX_ARTWORK_PX): Bit
         sample *= 2
     }
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+    // Sampling alone lands in [target, 2*target); scale the long edge
+    // down to the target so cached bitmaps match the display bucket
+    // instead of holding up to 4x the pixels.
+    val longEdge = maxOf(decoded.width, decoded.height)
+    if (longEdge <= target) return decoded
+    val scale = target.toFloat() / longEdge.toFloat()
+    val scaled = Bitmap.createScaledBitmap(
+        decoded,
+        (decoded.width * scale).toInt().coerceAtLeast(1),
+        (decoded.height * scale).toInt().coerceAtLeast(1),
+        true,
+    )
+    if (scaled !== decoded) decoded.recycle()
+    return scaled
 }
 
 private val artworkInFlight = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
@@ -177,7 +223,8 @@ suspend fun artworkBitmap(context: android.content.Context, uri: String, targetP
         else -> MAX_ARTWORK_PX
     }
     val key = "$uri@$bucket"
-    if (artworkCache.contains(key)) return artworkCache.get(key)
+    val cache = artworkCache(context)
+    if (cache.contains(key)) return cache.get(key)
     val mine = CompletableDeferred<Bitmap?>()
     val existing = artworkInFlight.putIfAbsent(key, mine)
     if (existing != null) return existing.await()
@@ -186,30 +233,32 @@ suspend fun artworkBitmap(context: android.content.Context, uri: String, targetP
         // sharing this deferred must still get the result instead of a
         // poisoned null. Extraction is short and bounded.
         val result = withContext(kotlinx.coroutines.NonCancellable) {
-            withContext(Dispatchers.IO) {
-                try {
-                    val retriever = MediaMetadataRetriever()
+            artworkExtractSemaphore.withPermit {
+                withContext(Dispatchers.IO) {
                     try {
-                        if (uri.startsWith("content://")) {
-                            retriever.setDataSource(context, android.net.Uri.parse(uri))
-                        } else {
-                            retriever.setDataSource(uri)
+                        val retriever = MediaMetadataRetriever()
+                        try {
+                            if (uri.startsWith("content://")) {
+                                retriever.setDataSource(context, android.net.Uri.parse(uri))
+                            } else {
+                                retriever.setDataSource(uri)
+                            }
+                            // null picture = genuinely no artwork (cacheable);
+                            // an exception = transient failure (not cacheable).
+                            Result.success(retriever.embeddedPicture?.let { bytes -> decodeArtwork(bytes, bucket) })
+                        } finally {
+                            retriever.release()
                         }
-                        // null picture = genuinely no artwork (cacheable);
-                        // an exception = transient failure (not cacheable).
-                        Result.success(retriever.embeddedPicture?.let { bytes -> decodeArtwork(bytes, bucket) })
-                    } finally {
-                        retriever.release()
+                    } catch (t: Throwable) {
+                        Result.failure(t)
                     }
-                } catch (t: Throwable) {
-                    Result.failure(t)
                 }
             }
         }
         val bitmap = result.getOrNull()
         // Only cache definitive answers; a transient read failure must not
         // become a permanent negative entry.
-        if (result.isSuccess) artworkCache.putBounded(key, bitmap)
+        if (result.isSuccess) cache.putBounded(key, bitmap)
         mine.complete(bitmap)
         return bitmap
     } catch (t: Throwable) {
@@ -275,7 +324,7 @@ fun ArtworkImage(
         targetPx <= 320 -> 320
         else -> MAX_ARTWORK_PX
     }
-    val bitmap by produceState<Bitmap?>(initialValue = artworkCache.get("$path@$bucket"), path, bucket) {
+    val bitmap by produceState<Bitmap?>(initialValue = artworkCachePeek("$path@$bucket"), path, bucket) {
         value = artworkBitmap(context, path, bucket)
     }
     Box(
