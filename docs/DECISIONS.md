@@ -750,3 +750,24 @@ benchmark 先 warn-only 記錄趨勢、不擋發布。
   summary 與 artifact。冷啟動/benchmark 依 (at) 改 ADB 實機量測
   （docs/PERFORMANCE.md），warn-only 記錄趨勢、不擋發布；
   gfxinfo 不設 gate。
+
+## (av) 驗證工作流：Codespace 快速驗證、CI 確認、最終模擬器一次（2026-12-30）
+
+sky 常設流程：改程式直接在該專案自己的 Codespace（pulse-kmp
+devcontainer、stewlucite 個人額度、2-core）裡改與快速驗證
+（test/lint/build），沒問題才 push 跑 CI/CD 確認，Codespace
+用完立刻刪除（不是只 stop），不借其他專案容器、不留著計費。
+日常 CI 只跑 test/lint/release-apk（約 111 秒，改前全量模擬器
+約 384 秒）。模擬器只作發布前最終驗證：`final-verify.yml`
+workflow_dispatch 手動觸發（Pixel 6、API 34），安裝 release
+APK、啟動、播放測試音檔、查 media session/通知/logcat，
+打 tag 前跑一次，綠了才發布。
+
+實測（2026-12-30）：pulse-kmp Codespace 建立到 Available 約
+2.5 分鐘，總存活約 5.2 分鐘後刪除、列表確認消失；本次 agent
+無 Codespace shell 存取（gh 未授權、connector 憑證只限
+api.github.com），容器內驗證未跑成，數字不宣稱。prebuilds
+評估：公開 repo Actions 分鐘免費，但 prebuild 儲存扣
+GB-month 且每次 devcontainer 變更重建；目前 provisioning
+約 2.5 分鐘、CI 全程約 111 秒，prebuild 省下的時間不足以
+抵儲存額度與維護，先不啟用，改以 CI 為主、Codespace 為輔。

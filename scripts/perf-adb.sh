@@ -60,5 +60,7 @@ fi
 
 echo "== gfxinfo =="
 adb shell dumpsys gfxinfo "$PKG" 2>/dev/null | grep -E 'Total frames rendered|Janky frames|50th percentile|90th percentile|95th percentile|99th percentile' || echo "(no gfxinfo yet; use the app, then re-run)"
-echo "== meminfo =="
+echo "== meminfo (after cold start; re-run while playing / scrolling) =="
 adb shell dumpsys meminfo "$PKG" 2>/dev/null | grep -E 'TOTAL PSS|TOTAL RSS' | head -2 || echo "(no meminfo)"
+echo "== playback state =="
+adb shell dumpsys media_session 2>/dev/null | grep -E 'state=PlaybackState|position=' | head -4 || true

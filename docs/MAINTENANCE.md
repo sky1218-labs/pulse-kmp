@@ -50,8 +50,13 @@ sky 2026-12-30 常設規則（DECISIONS (at)）：CI/CD 不放模擬器/
 docs-only commit 跳過 CI。舊 Actions 紀錄/Release/tag 保留不刪。
 
 性能量測保留且重要，但不用 UI 自動化：APK size gate 與
-benchmark/ADB 實機量測見 DECISIONS (at) 後續條目與
-`docs/PERFORMANCE.md`（建立後）。
+benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
+
+驗證流程（sky 2026-12-30，DECISIONS (av)）：改程式在該專案
+自己的 Codespace（2-core、stewlucite 額度）快速驗證，沒問題
+才 push 跑 CI 確認，Codespace 用完立刻刪除。發布前手動跑
+一次 `final-verify.yml`（Pixel 6 模擬器，安裝/啟動/播放），
+綠了才打 tag；模擬器不掛 push/PR/排程。
 
 **打 tag 發布前，main 必須 test/lint/release-apk 綠。** 重試只准
 用在已證明的基礎設施 flake，並在 DECISIONS 記錄。失敗只重跑

@@ -14,7 +14,8 @@ number that was not measured on the named device/runner.
 | Search/sort index build + query + each sort key (3,000 tracks) | `PerfTimingTest.trackIndexBuildAndQuery3000` | CI JVM, PERF lines |
 | Cold start | `scripts/perf-adb.sh`: `am start -W` TotalTime, 10 samples, median | Real device via ADB |
 | Frame stats | `dumpsys gfxinfo dev.pulse.kmp framestats` summary | Real device via ADB |
-| Memory | `dumpsys meminfo dev.pulse.kmp` TOTAL PSS | Real device via ADB |
+| Memory | `dumpsys meminfo dev.pulse.kmp` TOTAL PSS at three stages: after cold start, while playing, while scrolling a large library | Real device via ADB (`scripts/perf-adb.sh` prints the first; re-run during playback/scroll) |
+| Playback start latency | Tap a track, measure to first sound: logcat timestamps from tap-side `persistOutgoing`/session state change to `dumpsys media_session` position advancing; repeat 5x, median. No UI automation in CI; manual ADB procedure | Real device, manual (not yet measured) |
 | library.json parse | startup parse cache (DECISIONS (au)); cold-start number covers it end-to-end | Real device via ADB |
 | Cover decode | bounded decode + Semaphore(3) (DECISIONS (au)); watch gfxinfo/meminfo while scrolling a large library | Real device, manual |
 | Position-save writes | unchanged-write skip (DECISIONS (au)); logcat `persistProgress` frequency while paused | Real device, manual |
@@ -60,3 +61,20 @@ Fill in per release; never copy numbers between devices/runners.
 | Date | Version | Source | Cold start median | arm64 APK | Notes |
 |---|---|---|---|---|---|
 | 2026-12-30 | 1.0.17 | GitHub Release asset | — (not measured) | 11,474,905 B | size baseline for 1.0.18 gate |
+| 2026-12-30 | 1.0.18 (pre-release) | CI release-apk PERF | — (not measured) | 2,505,071 B | proguard keep removal + resConfigs; final number at release |
+
+## Old-device friendliness (1.0.18)
+
+- Cover cache caps by `memoryClass`: 8MB (low-RAM/≤128MB class),
+  16MB (≤192MB), 32MB otherwise; decode long edge capped at the
+  display bucket (was up to 2x, 4x pixels); extraction concurrency
+  Semaphore(3) so scrolling cannot spawn unbounded decoders.
+- Paused/background ticks no longer rewrite state + fsync every
+  few seconds; queue ids are cached by list reference.
+- Screens collect narrow flows; progress ticks recompose only the
+  progress leaf, not whole screens or the mini-player pill.
+- Search/sort uses a precomputed index; scan merge is indexed
+  (linear instead of O(n^2) on large libraries).
+- APK shrank from 11.47MB to about 2.5MB (unused Compose/icons/
+  Media3 code no longer packaged), which also reduces install
+  time, storage and dex loading on old devices.
