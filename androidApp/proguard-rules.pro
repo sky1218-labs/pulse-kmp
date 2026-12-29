@@ -43,13 +43,13 @@
 # material-icons-extended.
 
 # ---------------------------------------------------------------------------
-# Media3 / ExoPlayer: Media3 ships consumer rules; keep the session
-# service and player classes that the framework instantiates by name.
+# Media3 / ExoPlayer ships consumer rules for its internals; the
+# framework instantiates only the manifest components by name, so
+# keep just those constructors instead of all of media3/playback.
 # ---------------------------------------------------------------------------
--keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
--keep class dev.pulse.kmp.playback.PulsePlaybackService { *; }
--keep class dev.pulse.kmp.playback.** { *; }
+-keep class dev.pulse.kmp.playback.PulsePlaybackService { <init>(); }
+-keep class dev.pulse.kmp.playback.SleepTimerAlarmReceiver { <init>(); }
 # Guava ListenableFuture (MediaController.Builder.buildAsync) — Media3
 # consumer rules cover most of this; keep the future types intact.
 -dontwarn com.google.common.**
