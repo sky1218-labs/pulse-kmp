@@ -33,12 +33,9 @@
 -keep class kotlin.Metadata { *; }
 -dontwarn kotlinx.coroutines.**
 
-# ---------------------------------------------------------------------------
-# Jetpack Compose: keep composable entry points and the runtime's
-# reflection-adjacent pieces. Compose ships its own consumer rules; these
-# cover app-side classes referenced from layouts/manifests.
-# ---------------------------------------------------------------------------
--keep class androidx.compose.** { *; }
+# Jetpack Compose ships its own consumer rules and every composable
+# here is a direct call (no layout/manifest reflection), so no blanket
+# keep: R8 must be able to shrink unused Compose/icon classes.
 -dontwarn androidx.compose.**
 
 # Material icons: icon classes are referenced as static properties from
