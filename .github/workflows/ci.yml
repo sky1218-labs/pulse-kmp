@@ -199,6 +199,48 @@ jobs:
             -Ppulse.keyPassword=ci-test-pass --stacktrace
           ls -la androidApp/build/outputs/apk/release/
 
+      # APK size gate + PERF summary: fail when the arm64 release APK
+      # grows past the committed baseline by more than max(2%, 200KB).
+      # Update ci/apk-size-baseline.txt at each release (arm64 asset
+      # size of the published release).
+      - name: APK size gate and PERF summary
+        run: |
+          ARM64="$(ls androidApp/build/outputs/apk/release/*arm64-v8a*.apk | head -1)"
+          SIZE="$(stat -c%s "$ARM64")"
+          BASELINE="$(tr -d ' \n' < ci/apk-size-baseline.txt)"
+          LIMIT=$(( BASELINE + (BASELINE * 2 / 100 > 204800 ? BASELINE * 2 / 100 : 204800) ))
+          {
+            echo "PERF APK_ARM64_BYTES=$SIZE"
+            echo "PERF APK_BASELINE_BYTES=$BASELINE"
+            echo "PERF APK_LIMIT_BYTES=$LIMIT"
+            for apk in androidApp/build/outputs/apk/release/*.apk; do
+              echo "PERF APK $(basename "$apk") $(stat -c%s "$apk")"
+            done
+          } | tee perf-apk.txt
+          {
+            echo "## PERF APK size"
+            echo ""
+            echo "| | bytes |"
+            echo "|---|---|"
+            echo "| arm64 release APK | $SIZE |"
+            echo "| baseline | $BASELINE |"
+            echo "| limit (+max(2%, 200KB)) | $LIMIT |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SIZE" -gt "$LIMIT" ]; then
+            echo "::error::arm64 APK $SIZE bytes exceeds size gate limit $LIMIT (baseline $BASELINE)"
+            exit 1
+          fi
+          echo "APK size gate OK: $SIZE <= $LIMIT"
+
+      - name: Upload PERF summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-apk
+          retention-days: 14
+          path: perf-apk.txt
+          if-no-files-found: ignore
+
       - name: Upload release APK for launch jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
