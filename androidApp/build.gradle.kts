@@ -53,6 +53,10 @@ android {
         versionCode = libs.versions.versionCode.get().toInt()
         versionName = libs.versions.versionName.get()
 
+        // App strings live in shared Kotlin (three locales); this only
+        // drops other-locale resource variants from library AARs.
+        resourceConfigurations.addAll(listOf("en", "zh-rTW", "zh-rCN"))
+
         // The app keeps its own Media3 player, so the legacy
         // "extractNativeLibs" behaviour is not needed.
         vectorDrawables.useSupportLibrary = true
