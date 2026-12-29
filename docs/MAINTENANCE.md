@@ -84,6 +84,9 @@ benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
    `dev.pulse.kmp`、版號、`POST_NOTIFICATIONS`、Media3 service
    action、簽名憑證與上一版相同。
 9. 回報：下載連結、APK 體積差額、驗證證據、待實機確認清單。
+10. 收尾清理：Actions 過期/重複 cache 只留現行暖快取、
+    Codespace 刪除確認、VM/repo 暫存與舊 artifact 清掉，
+    回報釋放數字（sky 2026-12-30 常設）。
 
 簽名只經 Gradle 屬性/CI secrets 注入，**密碼與金鑰值絕不寫入
 文件、程式碼、log 或報告**。同套件名 + 同簽名才能覆蓋升級保留

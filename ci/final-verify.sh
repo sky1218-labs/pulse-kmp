@@ -28,10 +28,21 @@ sleep 5
 adb shell pidof dev.pulse.kmp || { echo "APP PROCESS NOT RUNNING"; adb logcat -d | tail -n 100; exit 1; }
 echo "LAUNCH OK process alive"
 
+# Dismiss emulator system ANR dialogs (Pixel Launcher) if present:
+# they overlay the app and hide the track row from UI dumps.
+dismiss_anr() {
+  if grep -q "isn't responding" window_dump.xml 2>/dev/null; then
+    echo "dismissing ANR dialog"
+    adb shell am force-stop com.google.android.apps.nexuslauncher || true
+    sleep 2
+  fi
+}
+
 # Tap the test track row when it appears in the library.
 TAP=""
 for i in $(seq 1 15); do
   timeout 20 adb exec-out uiautomator dump /dev/tty 2>/dev/null | sed -n '/<?xml/,$p' > window_dump.xml || true
+  dismiss_anr
   TAP="$(python3 - <<'PYEOF'
 import re
 try:
