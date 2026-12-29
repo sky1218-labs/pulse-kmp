@@ -66,9 +66,12 @@ adb exec-out screencap -p > screenshots/player.png || true
 
 echo "== media session =="
 adb shell dumpsys media_session | grep -E 'dev.pulse.kmp|state=PlaybackState|position=' | head -10
-POS1="$(adb shell dumpsys media_session | grep -o 'position=[0-9]*' | grep -o '[0-9]*' | sort -n | tail -1)"
+playing_pos() {
+  adb shell dumpsys media_session | grep 'state=PLAYING' | grep -o 'position=[0-9]*' | head -1 | grep -o '[0-9]*'
+}
+POS1="$(playing_pos)"
 sleep 3
-POS2="$(adb shell dumpsys media_session | grep -o 'position=[0-9]*' | grep -o '[0-9]*' | sort -n | tail -1)"
+POS2="$(playing_pos)"
 echo "position samples: $POS1 -> $POS2"
 echo "== notification =="
 adb shell dumpsys notification --noredact | grep -c 'dev.pulse.kmp' || true
