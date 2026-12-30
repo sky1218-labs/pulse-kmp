@@ -352,7 +352,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
                 viewModel.updateSettings { it.copy(playbackPositionMode = "off") }
                 isOffClearConfirmationVisible = false
             },
-            onDismissRequest = { isOffClearConfirmationVisible = false },
+            onOutsideDismiss = { isOffClearConfirmationVisible = false },
         )
     }
     if (isClearAllConfirmationVisible) {
@@ -585,11 +585,11 @@ private fun SettingsConfirmDialog(
     dismissLabel: String = viewModel.translate("cancel"),
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    onDismissRequest: () -> Unit = onDismiss,
+    onOutsideDismiss: () -> Unit = onDismiss,
 ) {
     val haptics = rememberPulseHaptics()
     AlertDialog(
-        onDismissRequest = { haptics.tap(); onDismissRequest() },
+        onDismissRequest = { haptics.tap(); onOutsideDismiss() },
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
