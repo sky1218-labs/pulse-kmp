@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.20 — smoother resume prompt, longer to answer (2026-12-30)
+
+- **The "jump or restart" prompt is smoother.** Its countdown no
+  longer redraws the whole dialog, and the mini player's glass blur
+  pauses while the prompt is up, so the dialog animates cleanly.
+- **More time to answer.** The prompt now waits 10 seconds instead
+  of 5 before defaulting to restart from the beginning.
+
 ## 1.0.19 — toolchain refresh (2026-12-30)
 
 - **Fixed: "Remember and ask" never asked.** The prompt was being
