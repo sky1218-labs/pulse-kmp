@@ -132,11 +132,12 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
         Text(
             vm.t("playbackPosition"),
             style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2),
         )
         val positionMode = dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
             s.playbackPositionMode, s.resumePlaybackOnTrackTap,
         )
+        Column(verticalArrangement = Arrangement.spacedBy(PulseTokens.Space2)) {
         for ((mode, stored, titleKey, descKey) in listOf(
             ModeOption(
                 dev.pulse.kmp.data.ResumeLogic.PositionMode.OFF, "off",
@@ -167,6 +168,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
                     }
                 },
             )
+        }
         }
         SwitchRow(
             title = vm.t("autoResume"),
@@ -436,7 +438,7 @@ private fun ModeRow(title: String, desc: String, selected: Boolean, onSelect: ()
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .padding(horizontal = PulseTokens.Space2)
             .clip(RoundedCornerShape(PulseTokens.Radius2))
             .background(if (selected) pulsePalette.interactive else Color.Transparent)
             .border(
@@ -454,7 +456,7 @@ private fun ModeRow(title: String, desc: String, selected: Boolean, onSelect: ()
                 indication = null,
                 role = Role.RadioButton,
             ) { onSelect() }
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = PulseTokens.Space3, vertical = PulseTokens.Space4),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -463,7 +465,12 @@ private fun ModeRow(title: String, desc: String, selected: Boolean, onSelect: ()
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             )
-            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = PulseTokens.Space1),
+            )
         }
         if (selected) {
             Spacer(Modifier.width(PulseTokens.Space2))

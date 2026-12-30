@@ -814,3 +814,13 @@ resume prompt 顯示期間暫停 MiniPlayer blur（glass fill 保可讀，
 PROMPT_TIMEOUT_MS=10_000，三語設定說明與 unit test 同步。
 邏輯不變：預設/dismiss/timeout 仍從頭，跳轉鈕才 seek。
 
+## (az) 跳轉為詢問彈窗主按鈕；設定選項框內文字密度（2026-12-30）
+
+sky 實機回報：跳轉才是重點，應是藍框強調的主按鈕，從頭
+開始是次要；設定三選項不是間隔問題，是框內說明文字太多、
+標題與說明擠在一起。修法：彈窗 confirmButton 改 PulseButton
+跳轉（filled primary），dismissButton 改 PulseOutlinedButton
+從頭開始並保留倒數秒數標籤，timeout/dismiss 預設從頭邏輯
+不變；三選項說明三語精簡為一行、框內上下 padding 10dp 改
+Space4、標題與說明間加 Space1、選項間距 Space2。視覺值全
+PulseTokens，無新文案 key。

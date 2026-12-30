@@ -490,8 +490,9 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
  * Jump-or-restart prompt (DECISIONS (as)): shown over any screen when a
  * track with a saved position becomes current. Default, dismiss and
  * the 10-second timeout all restart from the beginning; only the jump
- * button seeks to the saved position. The countdown is visible as a
- * progress bar plus seconds on the default button.
+ * button seeks to the saved position. Jump is the filled primary
+ * action; restart is secondary and carries the countdown seconds
+ * (the timeout default), shown with the progress bar.
  */
 @Composable
 private fun ResumePromptDialog(vm: AppViewModel) {
@@ -528,13 +529,13 @@ private fun ResumePromptDialog(vm: AppViewModel) {
             }
         },
         confirmButton = {
-            PulseButton(onClick = { vm.answerResumePrompt(jump = false) }) {
-                ResumePromptRestartLabel(vm, remainingMs)
+            PulseButton(onClick = { vm.answerResumePrompt(jump = true) }) {
+                Text(vm.t("resumePromptJump", savedText))
             }
         },
         dismissButton = {
-            PulseTextButton(onClick = { vm.answerResumePrompt(jump = true) }) {
-                Text(vm.t("resumePromptJump", savedText))
+            PulseOutlinedButton(onClick = { vm.answerResumePrompt(jump = false) }) {
+                ResumePromptRestartLabel(vm, remainingMs)
             }
         },
     )
