@@ -36,4 +36,35 @@ object PlaybackErrorLogic {
         IO_NO_PERMISSION, IO_READ_POSITION_OUT_OF_RANGE -> Action.SKIP
         else -> Action.STAY
     }
+
+    /** Verified state of the file behind a FILE_NOT_FOUND error. */
+    enum class FileState { EXISTS, GONE, UNKNOWN }
+
+    enum class MissingFileAction {
+        /** Verifiably gone under a mounted volume: remove the row. */
+        REMOVE_AND_ADVANCE,
+
+        /** Cannot prove it gone (unmounted/unknown): skip, keep the row. */
+        SKIP,
+
+        /** File exists but its MediaStore URI is dead: clear the URI
+         *  and play by path instead of deleting a live track. */
+        REPAIR_URI_AND_RETRY,
+    }
+
+    /**
+     * A FILE_NOT_FOUND from the player is not proof the file is gone:
+     * the content URI can be dead while the file sits on disk, and an
+     * unmounted SD card makes every track on it "missing". Only a
+     * verified-gone file under a mounted volume may delete the row —
+     * the same guard the rescan reconciliation uses (DECISIONS (bb)).
+     */
+    fun missingFileAction(state: FileState, underMountedRoot: Boolean): MissingFileAction =
+        when (state) {
+            FileState.EXISTS -> MissingFileAction.REPAIR_URI_AND_RETRY
+            FileState.UNKNOWN -> MissingFileAction.SKIP
+            FileState.GONE ->
+                if (underMountedRoot) MissingFileAction.REMOVE_AND_ADVANCE
+                else MissingFileAction.SKIP
+        }
 }

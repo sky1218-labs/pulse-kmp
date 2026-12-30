@@ -33,7 +33,21 @@ object ScanMerge {
             if (path.isEmpty()) continue
             val byPath = seenPaths[path]
             when {
-                byPath != null -> if (old.id != byPath.id) idRemap[old.id] = byPath.id
+                byPath != null -> {
+                    if (old.id != byPath.id) idRemap[old.id] = byPath.id
+                    // Folding a duplicate must not lose its favourite
+                    // or earlier addedAt (same rule as load normalize).
+                    val folded = byPath.copy(
+                        favorite = byPath.favorite || old.favorite,
+                        addedAt = listOf(byPath.addedAt, old.addedAt)
+                            .filter { it > 0L }.minOrNull() ?: 0L,
+                    )
+                    if (folded != byPath) {
+                        seenPaths[path] = folded
+                        val index = canonicalExisting.indexOfFirst { it.id == byPath.id }
+                        if (index >= 0) canonicalExisting[index] = folded
+                    }
+                }
                 old.id in seenIds -> {
                     // Same id, different path: keep both, rename the later row.
                     val renamed = old.copy(id = uniqueId(old.id, path, seenIds), path = path)

@@ -70,7 +70,17 @@ object SortTracks {
             }
             else -> byTitle
         }
-        val sorted = tracks.sortedWith(primary)
-        return if (dir == "desc") sorted.reversed() else sorted
+        // Total order: path/id tie-breakers make equal-key rows sort
+        // deterministically instead of depending on input order, and
+        // desc reverses the comparator (not the finished list) so
+        // ties flip with the direction instead of staying put.
+        val total = Comparator<Track> { x, y ->
+            val c = primary.compare(x, y)
+            if (c != 0) c else {
+                val p = naturalCompare(x.path, y.path)
+                if (p != 0) p else x.id.compareTo(y.id)
+            }
+        }
+        return tracks.sortedWith(if (dir == "desc") total.reversed() else total)
     }
 }

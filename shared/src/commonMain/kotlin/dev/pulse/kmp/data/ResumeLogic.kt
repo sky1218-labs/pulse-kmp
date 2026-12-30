@@ -262,6 +262,31 @@ object ResumeLogic {
         return saved.coerceAtLeast(0L)
     }
 
+    /**
+     * Playback-resumption start position (notification/headset after
+     * process death): the per-track saved position wins over the
+     * session file's lastPositionMs (stale after a background listen),
+     * and a near-end position counts as finished and restarts.
+     */
+    fun resumptionPositionMs(
+        savedPositionMs: Long?,
+        sessionPositionMs: Long,
+        durationMs: Long,
+        records: Boolean,
+    ): Long = resolveResume(
+        restorePositionMs(savedPositionMs, sessionPositionMs, records),
+        durationMs,
+        resumeEnabled = records,
+    )
+
+    /**
+     * Position to keep under a canonical id when a duplicate row folds
+     * into it: the larger of the two, or null when neither exists.
+     * Used to move SQLite rows before orphan cleanup deletes them.
+     */
+    fun remapPositionValue(duplicateMs: Long?, canonicalMs: Long?): Long? =
+        listOfNotNull(duplicateMs, canonicalMs).filter { it > 0L }.maxOrNull()
+
     fun sessionRestoreNeedsQueue(
         playerBound: Boolean,
         snapshotCurrentId: String,

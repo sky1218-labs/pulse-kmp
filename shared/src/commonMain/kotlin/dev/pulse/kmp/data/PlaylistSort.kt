@@ -23,7 +23,12 @@ object PlaylistSort {
                 if (c != 0) c else SortTracks.naturalCompare(x.name, y.name)
             }
         }
-        val sorted = playlists.sortedWith(primary)
-        return if (dir == "desc") sorted.reversed() else sorted
+        // Total order (id tie-breaker) + comparator reversal for desc,
+        // same rule as SortTracks: equal-key rows are deterministic.
+        val total = Comparator<Playlist> { x, y ->
+            val c = primary.compare(x, y)
+            if (c != 0) c else x.id.compareTo(y.id)
+        }
+        return playlists.sortedWith(if (dir == "desc") total.reversed() else total)
     }
 }

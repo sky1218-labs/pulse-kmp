@@ -92,8 +92,16 @@ class TrackIndex(tracks: List<Track>) {
                 }
                 else -> byTitle
             }
-            val sorted = entries.sortedWith(primary)
-            if (sortDir == "desc") sorted.reversed() else sorted
+            // Mirror SortTracks exactly: path/id tie-breakers, desc
+            // reverses the comparator instead of the finished list.
+            val total = Comparator<Entry> { x, y ->
+                val c = primary.compare(x, y)
+                if (c != 0) c else {
+                    val p = SortTracks.naturalCompare(x.track.path, y.track.path)
+                    if (p != 0) p else x.track.id.compareTo(y.track.id)
+                }
+            }
+            entries.sortedWith(if (sortDir == "desc") total.reversed() else total)
         }
 
     private companion object {
