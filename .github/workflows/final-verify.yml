@@ -77,3 +77,139 @@ jobs:
           retention-days: 14
           path: screenshots/*.png
           if-no-files-found: ignore
+
+  # iOS counterpart of the Android job above: shared tests on the
+  # iOS simulator plus install/launch/screenshot evidence. Manual
+  # dispatch only, same as Android (DECISIONS (at)/(av)).
+  ios-simulator:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Kotlin 2.5.0 pairs with Xcode 27 (docs/VERSIONS.md); the
+      # xcode-27 image carries 27.0/27.1/27.2 with 27.1 as default.
+      # Pin explicitly so an image update cannot silently move the
+      # toolchain: prefer 27.0 (compatibility-table version), fall
+      # back to 27.1 with a warning, fail on anything else.
+      - name: Select Xcode
+        run: |
+          if [ -d /Applications/Xcode_27.0.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.0.app
+          elif [ -d /Applications/Xcode_27.1.app ]; then
+            echo "::warning::Xcode 27.0 not on image; using 27.1"
+            sudo xcode-select -s /Applications/Xcode_27.1.app
+          else
+            echo "::error::No Xcode 27.0/27.1 on this runner image"
+            ls /Applications | grep -i xcode || true
+            exit 1
+          fi
+          xcodebuild -version
+          xcodebuild -version | head -1 | grep -q "^Xcode 27\." || {
+            echo "::error::Selected Xcode is not 27.x"; exit 1; }
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0
+        with:
+          distribution: temurin
+          java-version: "17.0.21"
+
+      # Cache read-only: ci.yml ios-build is the macOS Gradle-home
+      # writer; this job only consumes it.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+
+      # Kotlin/Native toolchain (~2 GB): setup-gradle does not cache
+      # ~/.konan. Exact key bound to the version catalog; no
+      # restore-keys, stale toolchains must not accumulate.
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: konan-xcode27-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+
+      # False-green guards: the task must not be SKIPPED and the
+      # JUnit XML must show tests actually ran with no failures.
+      - name: Run shared tests on iOS simulator
+        run: |
+          set -o pipefail
+          ./gradlew :shared:iosSimulatorArm64Test --stacktrace 2>&1 | tee ios-test.log
+          if grep -q "iosSimulatorArm64Test SKIPPED" ios-test.log; then
+            echo "::error::iosSimulatorArm64Test was SKIPPED (false green)"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          files = glob.glob("shared/build/test-results/iosSimulatorArm64Test/*.xml")
+          total = failures = errors = 0
+          for f in files:
+              root = ET.parse(f).getroot()
+              total += int(root.get("tests", 0))
+              failures += int(root.get("failures", 0))
+              errors += int(root.get("errors", 0))
+          print(f"iOS tests ran: {total} (failures={failures}, errors={errors})")
+          if total == 0:
+              sys.exit("::error::No iOS tests ran (empty JUnit XML)")
+          if failures or errors:
+              sys.exit("::error::iOS tests failed")
+          PY
+
+      - name: Build iOS app for simulator (unsigned)
+        run: |
+          PROJECT="$(find iosApp -maxdepth 2 -name '*.xcodeproj' | head -1)"
+          if [ -z "$PROJECT" ]; then
+            echo "::error::No .xcodeproj under iosApp/"; exit 1
+          fi
+          SCHEME="$(xcodebuild -list -json -project "$PROJECT" | python3 -c '
+          import json, sys
+          schemes = json.load(sys.stdin)["project"]["schemes"]
+          print("iosApp" if "iosApp" in schemes else schemes[0])')"
+          echo "Project: $PROJECT  Scheme: $SCHEME"
+          xcodebuild build -project "$PROJECT" -scheme "$SCHEME" \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
+          ls -d build/DerivedData/Build/Products/Debug-iphonesimulator/*.app
+
+      # Dynamic device selection (never hardcode a device name:
+      # image updates rename devices), explicit UDID everywhere,
+      # bootstatus -b as the readiness gate.
+      - name: Install, launch and screenshot on iOS simulator
+        run: |
+          APP="$(ls -d build/DerivedData/Build/Products/Debug-iphonesimulator/*.app | head -1)"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          echo "App: $APP  Bundle: $BUNDLE_ID"
+          UDID="$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          candidates = [
+              (runtime, device["udid"])
+              for runtime, entries in devices.items()
+              for device in entries
+              if device.get("isAvailable") and device["name"].startswith("iPhone")
+          ]
+          if not candidates:
+              sys.exit("no available iPhone simulator")
+          print(sorted(candidates)[-1][1])')"
+          echo "Simulator: $UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID"
+          sleep 5
+          mkdir -p screenshots
+          xcrun simctl io "$UDID" screenshot screenshots/ios-launch.png
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          ls -la screenshots/
+
+      - name: Upload iOS evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: final-verify-ios-evidence
+          retention-days: 14
+          path: |
+            screenshots/*.png
+            shared/build/reports/tests/iosSimulatorArm64Test/
+          if-no-files-found: ignore

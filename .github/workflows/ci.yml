@@ -260,6 +260,98 @@ jobs:
             androidApp/build/outputs/mapping/release/seeds.txt
           if-no-files-found: ignore
 
+  # iOS compile verification (DECISIONS (at) still holds: no
+  # simulator is booted per push; install/launch/test on a
+  # simulator lives in final-verify.yml). Link is where iOS-only
+  # failures surface (missing ios variants, expect/actual,
+  # cinterop) — on Linux these tasks are SKIPPED and the build
+  # stays green, so they must run on macOS and the log is asserted
+  # free of SKIPPED link tasks.
+  ios-build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Kotlin 2.5.0 pairs with Xcode 27 (docs/VERSIONS.md); the
+      # xcode-27 image carries 27.0/27.1/27.2 with 27.1 as default.
+      # Pin explicitly so an image update cannot silently move the
+      # toolchain: prefer 27.0 (compatibility-table version), fall
+      # back to 27.1 with a warning, fail on anything else.
+      - name: Select Xcode
+        run: |
+          if [ -d /Applications/Xcode_27.0.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.0.app
+          elif [ -d /Applications/Xcode_27.1.app ]; then
+            echo "::warning::Xcode 27.0 not on image; using 27.1"
+            sudo xcode-select -s /Applications/Xcode_27.1.app
+          else
+            echo "::error::No Xcode 27.0/27.1 on this runner image"
+            ls /Applications | grep -i xcode || true
+            exit 1
+          fi
+          xcodebuild -version
+          xcodebuild -version | head -1 | grep -q "^Xcode 27\." || {
+            echo "::error::Selected Xcode is not 27.x"; exit 1; }
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0
+        with:
+          distribution: temurin
+          java-version: "17.0.21"
+
+      # macOS Gradle-home cache is separate from Linux; this job is
+      # the macOS-side writer (final-verify iOS job is read-only).
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      # Kotlin/Native toolchain (~2 GB): setup-gradle does not cache
+      # ~/.konan. Exact key bound to the version catalog; no
+      # restore-keys, stale toolchains must not accumulate.
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: konan-xcode27-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Link iOS frameworks
+        run: |
+          set -o pipefail
+          ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 \
+            :shared:linkDebugFrameworkIosArm64 --stacktrace 2>&1 | tee ios-link.log
+          if grep -E "linkDebugFrameworkIos(Simulator)?Arm64.*SKIPPED" ios-link.log; then
+            echo "::error::iOS link task was SKIPPED (false green)"
+            exit 1
+          fi
+          for target in iosSimulatorArm64 iosArm64; do
+            ls -d "shared/build/bin/$target/debugFramework/"*.framework
+          done
+
+      - name: Build iOS app for simulator (unsigned)
+        run: |
+          PROJECT="$(find iosApp -maxdepth 2 -name '*.xcodeproj' | head -1)"
+          if [ -z "$PROJECT" ]; then
+            echo "::error::No .xcodeproj under iosApp/"; exit 1
+          fi
+          SCHEME="$(xcodebuild -list -json -project "$PROJECT" | python3 -c '
+          import json, sys
+          schemes = json.load(sys.stdin)["project"]["schemes"]
+          print("iosApp" if "iosApp" in schemes else schemes[0])')"
+          echo "Project: $PROJECT  Scheme: $SCHEME"
+          xcodebuild build -project "$PROJECT" -scheme "$SCHEME" \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
+          ls -d build/DerivedData/Build/Products/Debug-iphonesimulator/*.app
+
+      - name: Upload simulator app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-app
+          retention-days: 7
+          path: build/DerivedData/Build/Products/Debug-iphonesimulator/*.app
+          if-no-files-found: error
+
   lockfiles:
     # Regenerates Gradle lockfiles so they can be committed back.
     # Run manually (workflow_dispatch) after version bumps.

@@ -20,6 +20,8 @@ shared/       KMP 共用邏輯：模型、排序、搜尋、掃描合併、續�
               版本比較、Markdown 解析、觸覺政策、i18n。jvmTest 測試。
 androidApp/   Compose UI + Media3 播放、MediaStore 掃描、
               library.json、SQLite 播放位置。Token 在 ui/PulseTokens.kt。
+iosApp/       iOS 薄 Swift host（進行中，DECISIONS (be)）：SwiftUI 入口
+              包 ComposeUIViewController，UI 與邏輯在 shared。
 .github/      ci.yml、release.yml、cache-cleanup.yml。
 ```
 
@@ -58,6 +60,13 @@ benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
 一次 `final-verify.yml`（Pixel 6 模擬器，安裝/啟動/播放），
 綠了才打 tag；模擬器不掛 push/PR/排程。
 
+iOS（進行中，DECISIONS (be)，骨架未落地驗證）：per-push macOS
+`xcode-27` job 只跑 framework link + xcodebuild 未簽名模擬器
+建置，不開模擬器（守 (at)）；final-verify 加 iOS 模擬器 job
+（iosSimulatorArm64Test + simctl 安裝/啟動/截圖）。假綠防線：
+斷言 log 無 SKIPPED、JUnit XML 測試數 > 0。CMP UI 測試 API 仍
+Experimental，先不進 CI。
+
 **打 tag 發布前，main 必須 test/lint/release-apk 綠。** 重試只准
 用在已證明的基礎設施 flake，並在 DECISIONS 記錄。失敗只重跑
 失敗 job：`gh run rerun <id> --failed`。
@@ -70,16 +79,26 @@ benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
 ## 發布檢查清單
 
 1. `gradle/libs.versions.toml` 改 versionName，versionCode +1。
+   iOS 同步（草案，骨架落地後生效）：`iosApp` 的
+   MARKETING_VERSION = versionName、CURRENT_PROJECT_VERSION =
+   versionCode，兩邊不一致不打 tag。
 2. `CHANGELOG.md` 最上方加該版章節，寫完整（App 裡看的就是它）。
 3. 非平凡改動在 `docs/DECISIONS.md` 加一條。
 4. commit 往後疊，**不 squash、不刪舊 Release/tag/Actions**。
-5. 等 CI 綠（test/lint + release-apk）。
+5. 等 CI 綠（test/lint + release-apk；iOS 骨架落地後含 macOS
+   ios-build）。發布前手動 final-verify：Android Pixel 6 +
+   iOS 模擬器（測試/安裝/啟動/截圖）兩邊綠才打 tag。
 6. Release 說明要簡潔：CHANGELOG 該版段落就是 Release 說明
    本體，幾行白話講完更新了什麼；安裝段落由 workflow 模板
    自動帶（下載 arm64、直接覆蓋安裝、不用卸載、資料保留），
    不要再寫卸載指示或一堆技術細節。
 7. 打 tag `vX.Y.Z` 推送，release workflow 自動建簽名 APK
    （arm64-v8a / armeabi-v7a / universal）+ AAB 並發 Release。
+   iOS（草案）：Release 附 `pulse-ios-unsigned.ipa`，說明必須
+   明說未簽名、不能直接安裝（需 AltStore/Sideloadly 自簽，
+   免費帳號 7 天到期）；simulator `.app` 只當 CI artifact，
+   不進 Release。TestFlight/App Store 待 sky 決定是否開
+   Apple Developer 帳號（US$99/年，DECISIONS (be)）。
 8. 發布後核對：資產齊全、SHA-256 與 GitHub digest 一致、套件名
    `dev.pulse.kmp`、版號、`POST_NOTIFICATIONS`、Media3 service
    action、簽名憑證與上一版相同。
@@ -147,6 +166,9 @@ benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
 - 實機耗電與流暢度、更新對話框版面
 - 1.0.24：SD 未掛載清理不刪、URI 死檔案在改路徑播放、buffering/來電中暫停、深色對比與空狀態版面、睡眠/跳轉對話框小螢幕捲動
 - 1.0.25：全專案整理後功能與 1.0.24 一致（播放/曲庫/UI 無變化）
+- iOS（骨架落地後）：背景播放/鎖屏控制/耳機按鍵、來電中斷續播、
+  拔耳機暫停、Files 資料夾授權與撤銷、iCloud 未下載點播、震動
+  手感、MiniPlayer blur frame time——模擬器驗不了，不宣稱已驗
 
 ## 工具鏈更新檢查
 

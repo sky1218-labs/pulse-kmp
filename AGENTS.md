@@ -128,12 +128,47 @@ Structure:
 - All visual values come from `PulseTokens.kt`. No raw hex or arbitrary
   spacing in components.
 
+## iOS rules (in progress, DECISIONS (be))
+
+iOS support is being built (Compose Multiplatform shared UI + thin
+Swift host + native platform layer); until the skeleton lands and
+macOS CI is green, do not claim iOS works.
+
+- **commonMain first:** new UI/logic goes in `shared/commonMain`
+  unless it is inherently platform-specific. Platform behavior sits
+  behind a common interface (playback port, file access, haptics,
+  artwork decode); `expect`/`actual` only for small functions and
+  composable wrappers. No Android/Java imports in commonMain, and
+  no JVM-only APIs (reflection-based `viewModel()` without an
+  initializer does not compile on Native).
+- **iOS verifies only on macOS CI** (`xcode-27` runner): a Linux
+  machine cannot link or test iOS targets, and Apple tasks there
+  report SKIPPED while the build stays green. Assert no SKIPPED
+  and JUnit test count > 0. Per-push CI builds but never boots a
+  simulator (DECISIONS (at)); simulator tests/launch live in
+  final-verify. Background playback, lock-screen controls, Files
+  authorization and haptics are real-device-pending, never
+  "verified" from a simulator run.
+- **Data red lines extend to iOS:** `library.json` additive-only
+  schema, SQLite positions authoritative, serialized names never
+  renamed — same rules, same files. A non-authoritative source
+  (revoked folder bookmark, iCloud not downloaded) never deletes
+  library rows, mirroring the Android scan guards (DECISIONS
+  (bb)/(bc)).
+- **No in-app self-update on iOS** (App Store Guideline 2.5.2);
+  the Android updater never ports. Release iOS assets are unsigned
+  and must say so. Signing/TestFlight waits on the user's Apple
+  Developer decision; never commit signing material.
+- Version sync: `iosApp` MARKETING_VERSION/CURRENT_PROJECT_VERSION
+  move with `versionName`/`versionCode` in the same change.
+
 ## Agent quick start
 
 - Repo map: `shared/` = common logic (models, sorting, search,
   scan merge, resume/sleep/version logic, Markdown, i18n strings);
   `androidApp/` = Compose UI (`ui/`), Media3 playback
-  (`playback/`), MediaStore scan + persistence (`data/`).
+  (`playback/`), MediaStore scan + persistence (`data/`);
+  `iosApp/` = thin Swift host (iOS in progress, DECISIONS (be)).
   Entry points: `MainActivity.kt`, `ui/PulseApp.kt`,
   `ui/AppViewModel.kt`, `playback/PlaybackStore.kt`.
 - Work on `main` only. No branches, no force-push, no squash.
