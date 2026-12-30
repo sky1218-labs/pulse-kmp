@@ -361,6 +361,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             PlaybackStore.onToggleFavoriteRequest = { id -> toggleFavorite(id) }
             // File deleted under the player: drop the dead row, advance queue.
             PlaybackStore.onTrackFileMissing = { id -> removeTrackFromLibrary(id) }
+            // File exists but its MediaStore URI died: keep the row,
+            // clear the URI so playback uses the path, and rescan so
+            // a fresh row (if the indexer recreates one) is adopted.
+            PlaybackStore.onTrackUriDead = { id ->
+                updateData { d ->
+                    d.copy(tracks = d.tracks.map {
+                        if (it.id == id) it.copy(contentUri = "") else it
+                    })
+                }
+                _queue.value = _queue.value.map {
+                    if (it.id == id) it.copy(contentUri = "") else it
+                }
+                autoScan(force = true)
+            }
+            // External same-track seek: move the resume guard to the
+            // chosen target, even backwards, so saves are not blocked
+            // by a guard armed for the pre-seek position.
+            PlaybackStore.onExternalSeek = { trackId, targetMs ->
+                if (targetMs > 0L) {
+                    guardTrackId = trackId
+                    guardPositionMs = targetMs
+                }
+            }
             PlaybackStore.favoriteStateProvider = { id ->
                 _data.value.tracks.find { it.id == id }?.favorite == true
             }
@@ -548,6 +571,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.onExplicitSeek = null
         PlaybackStore.onToggleFavoriteRequest = null
         PlaybackStore.onTrackFileMissing = null
+        PlaybackStore.onTrackUriDead = null
+        PlaybackStore.onExternalSeek = null
         PlaybackStore.favoriteStateProvider = null
         observerHandler.removeCallbacks(observerScan)
         try {
@@ -799,8 +824,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ids = list.map { it.id }
         // Already-loaded track: keep playing; never seek to 0 on tap.
         if (track.id == _snapshot.value.currentId && PlaybackStore.queueReadyForSeek(ids)) {
-            if (!_snapshot.value.playing) {
-                _snapshot.value = _snapshot.value.copy(playing = true)
+            if (!_snapshot.value.playWhenReady) {
+                _snapshot.value = _snapshot.value.copy(playing = true, playWhenReady = true)
                 PlaybackStore.playFromUser()
             }
             return
@@ -839,8 +864,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun togglePlay() {
-        val playing = _snapshot.value.playing
-        _snapshot.value = _snapshot.value.copy(playing = !playing)
+        // Play intent, not isPlaying: while buffering or focus-ducked
+        // isPlaying is false but the user means pause.
+        val playing = _snapshot.value.playWhenReady
+        _snapshot.value = _snapshot.value.copy(playing = !playing, playWhenReady = !playing)
         if (playing) {
             PlaybackStore.pause()
             // Pause must survive process kill: save now. A real position
@@ -1381,8 +1408,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     PlaybackStore.updateSavedPositions(_data.value.positions)
                     // SQLite orphans go too, including rows for tracks
                     // deleted before this version ever pruned them.
+                    // Remapped duplicate positions move to the
+                    // canonical id first, or the orphan cleanup would
+                    // delete the only copy.
+                    val remap = finalMerged.idRemap
                     launchWrite {
                         try {
+                            for ((duplicateId, canonicalId) in remap) {
+                                val kept = ResumeLogic.remapPositionValue(
+                                    positionStore.get(duplicateId),
+                                    positionStore.get(canonicalId),
+                                )
+                                if (kept != null) positionStore.upsert(canonicalId, kept)
+                            }
                             positionStore.deleteOrphans(live)
                         } catch (t: Throwable) {
                             android.util.Log.e("PulseAppViewModel", "position orphan cleanup failed", t)
@@ -1511,13 +1549,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * longer counts as alive). Unknown stays.
      */
     fun cleanupMissing() {
+        // Same guards as the rescan: without audio permission or with
+        // a volume unmounted, "gone" proves nothing and deleting
+        // would wipe rows for files that are still there.
+        if (!hasAudioPermission()) return
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             val tracks = _data.value.tracks
             val missingIds = withContext(Dispatchers.IO) {
-                tracks
-                    .filter { Scanner.reachability(ctx, it) == Scanner.Reachability.GONE }
-                    .map { it.id }.toSet()
+                if (!hasAudioPermission()) {
+                    emptySet()
+                } else {
+                    val gone = tracks
+                        .filter { Scanner.reachability(ctx, it) == Scanner.Reachability.GONE }
+                        .map { it.id }.toSet()
+                    dev.pulse.kmp.data.LibraryNormalize.deletableMissing(
+                        tracks, gone, Scanner.mountedRoots(ctx),
+                    )
+                }
             }
             val present = _data.value.tracks.filter { it.id in missingIds }
             if (present.isEmpty()) {

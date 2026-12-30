@@ -14,6 +14,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -68,6 +69,31 @@ object Updater {
 
     fun resolveRedirect(current: String, location: String): String =
         URL(URL(current), location).toString()
+
+    /** A redirect must never downgrade https to http. */
+    fun redirectAllowed(current: String, next: String): Boolean =
+        !(current.startsWith("https://", ignoreCase = true) &&
+            next.startsWith("http://", ignoreCase = true))
+
+    /** More bytes than the release metadata promised: the source is lying. */
+    fun downloadExceeded(totalBytes: Long, downloadedBytes: Long): Boolean =
+        totalBytes > 0L && downloadedBytes > totalBytes
+
+    /**
+     * An already-downloaded APK is only reused when it matches the
+     * release metadata: exact size when known, SHA-256 when present.
+     * A truncated or swapped file must re-download, not install.
+     */
+    fun existingTargetValid(
+        fileSizeBytes: Long,
+        expectedSizeBytes: Long,
+        sha256Matches: Boolean?,
+    ): Boolean {
+        if (fileSizeBytes <= 0L) return false
+        if (expectedSizeBytes > 0L && fileSizeBytes != expectedSizeBytes) return false
+        if (sha256Matches == false) return false
+        return true
+    }
 
     fun parseRelease(body: String): Pair<String, List<ReleaseAsset>>? {
         return try {
@@ -178,7 +204,11 @@ object Updater {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (location.isNullOrBlank()) throw IllegalStateException("redirect without location")
-                current = resolveRedirect(current, location)
+                val next = resolveRedirect(current, location)
+                if (!redirectAllowed(current, next)) {
+                    throw IllegalStateException("redirect downgrades https to http")
+                }
+                current = next
             } else {
                 return conn
             }
@@ -194,8 +224,19 @@ object Updater {
             val target = updateFile(context, info.version)
             val partial = File(target.parentFile, target.name + ".part")
             try {
-                if (target.exists() && target.length() > 0L && looksLikeApk(target)) return@withContext target
                 val total = info.asset.sizeBytes
+                if (target.exists() && looksLikeApk(target)) {
+                    val expectedSha = info.asset.sha256
+                    val shaMatches = if (expectedSha.isNullOrBlank()) {
+                        null
+                    } else {
+                        sha256Hex(target) == expectedSha.lowercase()
+                    }
+                    if (existingTargetValid(target.length(), total, shaMatches)) {
+                        return@withContext target
+                    }
+                    target.delete()
+                }
                 if (total > 0 && partial.length() > total) partial.delete()
                 // Try each source in turn, resuming from the partial
                 // file via Range. A source that crawls (<256 KB in its
@@ -222,10 +263,20 @@ object Updater {
                                 java.io.FileOutputStream(partial, append).use { output ->
                                     val buffer = ByteArray(64 * 1024)
                                     while (true) {
+                                        // Blocking reads ignore coroutine
+                                        // cancellation; check per chunk so
+                                        // Cancel actually stops the download.
+                                        kotlinx.coroutines.currentCoroutineContext()
+                                            .ensureActive()
                                         val read = input.read(buffer)
                                         if (read < 0) break
                                         output.write(buffer, 0, read)
                                         downloaded += read
+                                        if (downloadExceeded(total, downloaded)) {
+                                            throw IllegalStateException(
+                                                "download larger than release metadata",
+                                            )
+                                        }
                                         if (total > 0) {
                                             onProgress(((downloaded * 100) / total).toInt().coerceIn(0, 100))
                                         }
@@ -244,6 +295,7 @@ object Updater {
                         }
                     } catch (t: Throwable) {
                         if (t is kotlinx.coroutines.CancellationException) throw t
+                        if (downloadExceeded(total, partial.length())) partial.delete()
                         // Fall through to the next source, keeping the partial.
                     }
                     complete = if (total > 0) {

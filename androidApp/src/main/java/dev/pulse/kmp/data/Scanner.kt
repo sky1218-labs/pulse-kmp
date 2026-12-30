@@ -80,19 +80,43 @@ object Scanner {
      * FileNotFound is definitive; anything else is [Reachability.UNKNOWN]
      * and must not be treated as gone.
      */
+    /**
+     * Pure file-state decision, split out for tests. Returns null when
+     * the content URI still has to be tried. A zero-byte file is
+     * UNKNOWN, never GONE: it exists (a download still writing, a
+     * placeholder), so deleting its library row would lose the
+     * favourite/position for a file that may become playable.
+     */
+    fun reachabilityForFile(
+        isFile: Boolean,
+        length: Long,
+        exists: Boolean,
+        hasContentUri: Boolean,
+    ): Reachability? = when {
+        isFile && length > 0L -> Reachability.REACHABLE
+        isFile -> Reachability.UNKNOWN
+        !exists && !hasContentUri -> Reachability.GONE
+        exists && !hasContentUri -> Reachability.UNKNOWN
+        else -> null
+    }
+
+    /** Pure URI-state decision: a zero-size descriptor is UNKNOWN, as above. */
+    fun reachabilityForUriSize(statSize: Long?): Reachability = when {
+        statSize == null -> Reachability.UNKNOWN
+        statSize == 0L -> Reachability.UNKNOWN
+        else -> Reachability.REACHABLE
+    }
+
     fun reachability(context: Context, track: Track): Reachability {
         val file = File(track.path)
         try {
-            if (file.isFile && file.length() > 0L) return Reachability.REACHABLE
-            if (file.isFile) return Reachability.GONE // zero-byte: unplayable
+            reachabilityForFile(
+                file.isFile, file.length(), file.exists(), track.contentUri.isNotBlank(),
+            )?.let { return it }
         } catch (t: SecurityException) {
             // Fall through to the content URI.
         }
-        if (track.contentUri.isBlank()) {
-            // No URI to try: a missing path is gone, an existing-but-
-            // unreadable one was handled above.
-            return if (file.exists()) Reachability.UNKNOWN else Reachability.GONE
-        }
+        if (track.contentUri.isBlank()) return Reachability.UNKNOWN
         return uriState(context, track.contentUri)
     }
 
@@ -102,17 +126,9 @@ object Scanner {
         return try {
             val descriptor = context.contentResolver
                 .openFileDescriptor(Uri.parse(contentUri), "r")
-            when {
-                descriptor == null -> Reachability.UNKNOWN
-                descriptor.statSize == 0L -> {
-                    descriptor.close()
-                    Reachability.GONE
-                }
-                else -> {
-                    descriptor.close()
-                    Reachability.REACHABLE
-                }
-            }
+            val state = reachabilityForUriSize(descriptor?.statSize)
+            descriptor?.close()
+            state
         } catch (t: FileNotFoundException) {
             Reachability.GONE
         } catch (t: Throwable) {
@@ -181,6 +197,7 @@ object Scanner {
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATE_ADDED,
         )
         try {
             val cursor = context.contentResolver.query(
@@ -199,6 +216,7 @@ object Scanner {
                 val albumCol = it.getColumnIndex(MediaStore.Audio.Media.ALBUM)
                 val durationCol = it.getColumnIndex(MediaStore.Audio.Media.DURATION)
                 val sizeCol = it.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                val dateAddedCol = it.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
                 if (pathCol < 0) return ScanResult.Failure("MediaStore cursor has no DATA column")
                 while (it.moveToNext()) {
                     val raw = it.getString(pathCol) ?: continue
@@ -216,11 +234,23 @@ object Scanner {
                         id = trackIdForPath(path),
                         path = path,
                         title = title.ifBlank { File(path).nameWithoutExtension },
-                        artist = if (artistCol >= 0) it.getString(artistCol)?.trim().orEmpty() else "",
-                        album = if (albumCol >= 0) it.getString(albumCol)?.trim().orEmpty() else "",
+                        artist = LibraryNormalize.normalizeMetadata(
+                            if (artistCol >= 0) it.getString(artistCol)?.trim().orEmpty() else "",
+                        ),
+                        album = LibraryNormalize.normalizeMetadata(
+                            if (albumCol >= 0) it.getString(albumCol)?.trim().orEmpty() else "",
+                        ),
                         durationMs = if (durationCol >= 0) it.getLong(durationCol) else 0L,
                         fileSizeBytes = if (sizeCol >= 0) it.getLong(sizeCol) else 0L,
-                        addedAt = now,
+                        // DATE_ADDED (seconds) is when the file joined
+                        // the device library; stamping scan time made
+                        // every rescan look like a fresh import and
+                        // "recently added" meaningless. No value: now.
+                        addedAt = if (dateAddedCol >= 0 && it.getLong(dateAddedCol) > 0L) {
+                            it.getLong(dateAddedCol) * 1000L
+                        } else {
+                            now
+                        },
                         fileName = displayName.ifBlank { File(path).name },
                         contentUri = if (idCol >= 0) {
                             android.content.ContentUris.withAppendedId(collection, it.getLong(idCol)).toString()

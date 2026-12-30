@@ -49,6 +49,8 @@ fun List<QueueItemData>.toMediaItems(): List<MediaItem> = map { it.toMediaItem()
 /** A point-in-time view of the player, read by the UI. */
 data class PlaybackSnapshot(
     val playing: Boolean = false,
+    /** Play intent: true while buffering / focus-ducked, where [playing] is false. Toggle and play/pause icons follow this; [playing] stays for animation. */
+    val playWhenReady: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val currentId: String = "",
@@ -184,6 +186,11 @@ object PlaybackStore {
      * playback paused to wait for the answer.
      */
     fun onTrackLanded(itemId: String): Boolean {
+        // A prompt for a track we have already left (external skip,
+        // queue rebuild) must not linger over the new track or fire
+        // its timeout seek against it.
+        val stale = pendingPrompt
+        if (stale != null && stale.trackId != itemId) clearPendingPrompt()
         if (consumeSuppressPrompt()) return false
         val item = fullQueue.firstOrNull { it.id == itemId } ?: return false
         val landing = dev.pulse.kmp.data.ResumeLogic.landing(
@@ -267,8 +274,14 @@ object PlaybackStore {
     /** User pressed play / seeked while a prompt was up: restart wins. */
     fun dismissPromptAsRestart() {
         val prompt = pendingPrompt ?: return
-        pendingPrompt = null
         onPromptRestart?.invoke(prompt.trackId)
+        clearPendingPrompt()
+    }
+
+    /** Drop the prompt without answering it (stale track, teardown). */
+    fun clearPendingPrompt() {
+        if (pendingPrompt == null) return
+        pendingPrompt = null
         promptTimeout?.let { mainHandler.removeCallbacks(it) }
         promptTimeout = null
         onPromptChanged?.invoke(null)
@@ -551,6 +564,13 @@ object PlaybackStore {
     }
 
     fun seekBy(deltaMs: Long) {
+        // Same rule as seekTo: seeking while the jump-or-restart
+        // prompt is up answers it (restart), so the seek target is
+        // the user's chosen position — without this, a notification
+        // seek during the prompt persisted a target computed from
+        // the paused-at-zero landing over the saved position while
+        // the prompt timeout could still seek back to 0.
+        dismissPromptAsRestart()
         val snap = snapshot()
         val target = (snap.positionMs + deltaMs).coerceAtLeast(0L)
         if (snap.currentId.isNotBlank()) onExplicitSeek?.invoke(snap.currentId, target)
@@ -598,6 +618,7 @@ object PlaybackStore {
     var onSleepStateCleared: (() -> Unit)? = null
 
     fun stopPlayback() {
+        clearPendingPrompt()
         setSleepTimer(0L, 0)
         stopAtTrackEnd = false
         clearSleepHold()
@@ -613,6 +634,7 @@ object PlaybackStore {
 
     /** Service destroyed: a rebuilt service must resume from persisted state, not a stale queue. */
     fun onServiceDestroyed() {
+        clearPendingPrompt()
         fullQueue = emptyList()
         pendingQueue = null
         collapsed = false
@@ -696,7 +718,7 @@ object PlaybackStore {
         preserve: Boolean,
     ) {
         val mediaItems = items.toMediaItems()
-        Log.i(TAG, "applyQueue n=${mediaItems.size} idx=$startIndex autoplay=$autoplay preserve=$preserve first=${items.firstOrNull()?.uri}")
+        Log.i(TAG, "applyQueue n=${mediaItems.size} idx=$startIndex autoplay=$autoplay preserve=$preserve firstId=${items.firstOrNull()?.id}")
         if (mediaItems.isEmpty()) {
             p.stop()
             p.clearMediaItems()
@@ -784,6 +806,62 @@ object PlaybackStore {
      * then skips by itself and the next rescan deletes the row.
      */
     @Volatile var onTrackFileMissing: ((String) -> Unit)? = null
+
+    /**
+     * Current track's content URI is dead but the file exists: the UI
+     * clears the stored URI (path playback from now on) and rescans.
+     * The player itself is repaired in [repairCurrentUri] either way.
+     */
+    @Volatile var onTrackUriDead: ((String) -> Unit)? = null
+
+    /**
+     * External same-track seek (notification/lock-screen scrub): the
+     * UI re-arms its resume guard to the new target so progress
+     * reports below the old guard cannot block saving the new place.
+     */
+    @Volatile var onExternalSeek: ((trackId: String, targetMs: Long) -> Unit)? = null
+
+    /**
+     * End-of-track sleep fired: the collapsed track ended, so the
+     * mode is over. Clear the flag and restore the full queue paused
+     * at the ended position instead of leaving a one-item queue and
+     * a stale "stop at track end" mirror behind.
+     */
+    fun onStopAtTrackEndEnded() {
+        if (!stopAtTrackEnd) return
+        stopAtTrackEnd = false
+        val wasCollapsed = collapsed
+        collapsed = false
+        withPlayer { p ->
+            p.repeatMode = repeatModeConstant()
+            if (wasCollapsed && fullQueue.isNotEmpty()) {
+                applyQueueInternal(p, fullQueue, 0, 0L, autoplay = false, preserve = true)
+            }
+            p.playWhenReady = false
+        }
+        notifyChanged()
+    }
+
+    /**
+     * Replace the current item's dead content URI with its file path
+     * and retry at the same position, keeping play intent.
+     */
+    fun repairCurrentUri(trackId: String, path: String) {
+        fullQueue = fullQueue.map { if (it.id == trackId) it.copy(uri = path) else it }
+        withPlayer { p ->
+            val index = p.currentMediaItemIndex
+            val item = fullQueue.getOrNull(index) ?: return@withPlayer
+            if (item.id != trackId || index !in 0 until p.mediaItemCount) return@withPlayer
+            val position = p.currentPosition.coerceAtLeast(0L)
+            val playWhenReady = p.playWhenReady
+            p.replaceMediaItem(index, item.toMediaItem())
+            p.seekTo(index, position)
+            p.prepare()
+            p.playWhenReady = playWhenReady
+            enforceSpeedOn(p)
+        }
+        notifyChanged()
+    }
 
     /** Play intent, including buffering/error states where isPlaying is false. */
     fun playWhenReady(): Boolean = player?.playWhenReady == true
@@ -978,6 +1056,7 @@ object PlaybackStore {
             val item = pending?.items?.getOrNull(pending.startIndex)
             return if (item != null) {
                 PlaybackSnapshot(
+                    playWhenReady = pending.autoplay,
                     currentId = item.id,
                     positionMs = pending.startPositionMs.coerceAtLeast(0L),
                     durationMs = item.durationMs,
@@ -1008,6 +1087,7 @@ object PlaybackStore {
         return PlaybackSnapshot(
             playerBound = true,
             playing = p.isPlaying,
+            playWhenReady = p.playWhenReady,
             positionMs = p.currentPosition.coerceAtLeast(0L),
             durationMs = if (duration == C.TIME_UNSET) 0L else duration.coerceAtLeast(0L),
             currentId = p.currentMediaItem?.mediaId ?: "",
@@ -1044,7 +1124,7 @@ object PlaybackStore {
 
     const val SLEEP_TIMER_ACTION = "dev.pulse.kmp.SLEEP_TIMER_FIRE"
     private const val SLEEP_ALARM_REQUEST = 7331
-    private const val SLEEP_HOLD_MS = 30 * 60 * 1000L
+    private const val SLEEP_HOLD_MS = 120_000L
 
     @Volatile
     private var appContext: Context? = null
@@ -1273,8 +1353,13 @@ object PlaybackStore {
     }
 
     private fun fireSleepTimer() {
-        sleepHold = true
-        sleepHoldUntilMs = System.currentTimeMillis() + SLEEP_HOLD_MS
+        // Hold only guards against an immediate auto-restart of
+        // playback the timer actually stopped. If nothing was playing
+        // (paused, buffering intent off), setting the hold would
+        // swallow the user's next explicit play for no reason.
+        val wasPlaying = snapshot().let { it.playing || it.playWhenReady }
+        sleepHold = wasPlaying
+        sleepHoldUntilMs = if (wasPlaying) System.currentTimeMillis() + SLEEP_HOLD_MS else 0L
         updateSleepAlarmAfterClear()
         cancelSleepRunnables()
         val base = sleepFadeBaseVolume

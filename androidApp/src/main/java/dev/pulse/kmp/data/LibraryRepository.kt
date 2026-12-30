@@ -32,7 +32,10 @@ class LibraryRepository(private val dir: File) {
                 return data
             }
         }
+        // Normalize on load: duplicate ids in a corrupt/hand-edited
+        // file crash keyed lists before any rescan can fold them.
         val loaded = loadLocked(file, LibraryData.serializer())
+            ?.let { LibraryNormalize.normalize(it) }
         if (loaded != null) {
             stampOf(file)?.let { cachedLibrary = Triple(file.absolutePath, it, loaded) }
         }
@@ -48,11 +51,12 @@ class LibraryRepository(private val dir: File) {
             // legacy import source only and are always written empty, so a
             // deleted/rewound SQLite position can never resurrect from JSON.
             val stored = data.copy(positions = emptyMap())
-            if (writeAtomicallyLocked(
-                    file,
-                    json.encodeToString(LibraryData.serializer(), stored),
-                )
-            ) {
+            val text = json.encodeToString(LibraryData.serializer(), stored)
+            if (writeAtomicallyLocked(file, text)) {
+                // Last-known-good copy: if the main file is later
+                // corrupted, load restores this instead of starting
+                // from an empty library.
+                writeAtomicallyLocked(lastGoodFile(file), text)
                 stampOf(file)?.let { cachedLibrary = Triple(file.absolutePath, it, stored) }
             }
         }
@@ -143,10 +147,13 @@ class LibraryRepository(private val dir: File) {
         } catch (t: Throwable) {
             backupCorruptLocked(target, text)
         }
-        val backups = dir.listFiles()
+        // Prefer the last-known-good copy written on every successful
+        // save; corrupt-file backups are the older fallback.
+        val backups = (listOf(lastGoodFile(target)) + (dir.listFiles()
             ?.filter { it.name.startsWith(target.name + ".corrupt-") && it.name.endsWith(".bak") }
             ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
+            ?: emptyList()))
+            .filter { it.exists() }
         for (backup in backups) {
             try {
                 val backupText = backup.readText()
@@ -164,22 +171,34 @@ class LibraryRepository(private val dir: File) {
         return null
     }
 
+    private fun lastGoodFile(target: File): File = File(dir, target.name + ".lastgood.bak")
+
     private fun backupCorruptLocked(target: File, text: String) {
         try {
             // Same corrupt bytes seen again (e.g. every track change): one backup is enough.
+            // Compare byte length, not char length: multibyte text made
+            // the length pre-check always miss and backups pile up.
+            val byteLength = text.toByteArray(Charsets.UTF_8).size.toLong()
             val alreadyBackedUp = dir.listFiles()
                 ?.any {
                     it.name.startsWith(target.name + ".corrupt-") && it.name.endsWith(".bak") &&
-                        it.length() == text.length.toLong() &&
+                        it.length() == byteLength &&
                         try {
                             it.readText() == text
                         } catch (t: Throwable) {
                             false
                         }
                 } == true
-            if (alreadyBackedUp) return
-            val stamp = System.currentTimeMillis()
-            File(dir, target.name + ".corrupt-" + stamp + ".bak").writeText(text)
+            if (!alreadyBackedUp) {
+                val stamp = System.currentTimeMillis()
+                File(dir, target.name + ".corrupt-" + stamp + ".bak").writeText(text)
+            }
+            // Keep only the newest two corrupt backups.
+            dir.listFiles()
+                ?.filter { it.name.startsWith(target.name + ".corrupt-") && it.name.endsWith(".bak") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(2)
+                ?.forEach { it.delete() }
         } catch (t: Throwable) {
             // Backup is best-effort; startup must go on.
         }

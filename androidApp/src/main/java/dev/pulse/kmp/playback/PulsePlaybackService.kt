@@ -52,6 +52,79 @@ class PulsePlaybackService : MediaSessionService() {
         PlaybackStore.notifyChanged()
     }
 
+    /**
+     * FILE_NOT_FOUND is not proof of deletion: a dead content URI or
+     * an unmounted SD card produces the same error. Verify the file
+     * (off the main thread) before removing its library row — the
+     * same guard as rescan reconciliation (DECISIONS (bb)).
+     */
+    private fun verifyMissingThenAct(p: ExoPlayer, currentId: String) {
+        if (currentId.isBlank() || consecutiveErrorSkips >= MAX_ERROR_SKIPS) {
+            skipAfterError(p)
+            return
+        }
+        consecutiveErrorSkips++
+        val playWhenReady = p.playWhenReady
+        Thread {
+            val decision = try {
+                val track = dev.pulse.kmp.data.LibraryRepository(filesDir).load()
+                    .tracks.firstOrNull { it.id == currentId }
+                if (track == null) {
+                    // Row already gone from the library: just move on.
+                    dev.pulse.kmp.data.PlaybackErrorLogic.MissingFileAction.SKIP to null
+                } else {
+                    val state = when (
+                        dev.pulse.kmp.data.Scanner.reachability(this, track)
+                    ) {
+                        dev.pulse.kmp.data.Scanner.Reachability.REACHABLE ->
+                            dev.pulse.kmp.data.PlaybackErrorLogic.FileState.EXISTS
+                        dev.pulse.kmp.data.Scanner.Reachability.GONE ->
+                            dev.pulse.kmp.data.PlaybackErrorLogic.FileState.GONE
+                        dev.pulse.kmp.data.Scanner.Reachability.UNKNOWN ->
+                            dev.pulse.kmp.data.PlaybackErrorLogic.FileState.UNKNOWN
+                    }
+                    val mounted = dev.pulse.kmp.data.Scanner.mountedRoots(this)
+                        .any { dev.pulse.kmp.data.MediaPaths.isUnder(track.path, it) }
+                    dev.pulse.kmp.data.PlaybackErrorLogic.missingFileAction(state, mounted) to track
+                }
+            } catch (t: Throwable) {
+                android.util.Log.e("PulsePlaybackService", "missing-file verify failed", t)
+                dev.pulse.kmp.data.PlaybackErrorLogic.MissingFileAction.SKIP to null
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val player = exoPlayer ?: return@post
+                // The queue may have moved on while verifying.
+                if (player.currentMediaItem?.mediaId != currentId) return@post
+                when (decision.first) {
+                    dev.pulse.kmp.data.PlaybackErrorLogic.MissingFileAction.REMOVE_AND_ADVANCE -> {
+                        val handler = PlaybackStore.onTrackFileMissing
+                        if (handler != null) handler(currentId) else skipAfterError(player)
+                    }
+                    dev.pulse.kmp.data.PlaybackErrorLogic.MissingFileAction.REPAIR_URI_AND_RETRY -> {
+                        val track = decision.second
+                        if (track != null) {
+                            PlaybackStore.repairCurrentUri(currentId, track.path)
+                            PlaybackStore.onTrackUriDead?.invoke(currentId)
+                        } else {
+                            skipAfterError(player)
+                        }
+                    }
+                    dev.pulse.kmp.data.PlaybackErrorLogic.MissingFileAction.SKIP -> {
+                        // Keep the row; advance with the original intent.
+                        if (player.hasNextMediaItem()) {
+                            player.seekToNextMediaItem()
+                            player.prepare()
+                            player.playWhenReady = playWhenReady
+                        } else {
+                            player.pause()
+                        }
+                        PlaybackStore.notifyChanged()
+                    }
+                }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
     // Notification custom commands (MediaButtonPreferences + onConnectAsync + onCustomCommand).
     private val toggleFavoriteCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
     private val seekBackCommand = SessionCommand(ACTION_SEEK_BACK, Bundle.EMPTY)
@@ -122,6 +195,17 @@ class PulsePlaybackService : MediaSessionService() {
         ) {
             val ended = reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
             val switched = oldPosition.mediaItemIndex != newPosition.mediaItemIndex
+            if (!switched && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                // External same-track seek: re-arm the UI resume guard
+                // to the chosen target (our own seeks already did).
+                val seekId = newPosition.mediaItem?.mediaId
+                if (!seekId.isNullOrBlank() && newPosition.positionMs > 0L) {
+                    PlaybackStore.onExternalSeek?.invoke(
+                        seekId, newPosition.positionMs.coerceAtLeast(0L),
+                    )
+                }
+                return
+            }
             if (!switched && !ended) return
             val oldId = oldPosition.mediaItem?.mediaId ?: return
             // PositionInfo carries no duration; the queue knows it.
@@ -176,6 +260,11 @@ class PulsePlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             android.util.Log.i("PulsePlaybackService", "playbackState=$playbackState")
             if (playbackState == Player.STATE_READY) consecutiveErrorSkips = 0
+            if (playbackState == Player.STATE_ENDED) {
+                // End-of-track sleep is spent once the track ends:
+                // clear the flag and restore the full queue.
+                PlaybackStore.onStopAtTrackEndEnded()
+            }
             PlaybackStore.notifyChanged()
         }
 
@@ -191,17 +280,8 @@ class PulsePlaybackService : MediaSessionService() {
                 dev.pulse.kmp.data.PlaybackErrorLogic.Action.STAY -> Unit
                 dev.pulse.kmp.data.PlaybackErrorLogic.Action.SKIP ->
                     skipAfterError(p)
-                dev.pulse.kmp.data.PlaybackErrorLogic.Action.REMOVE_AND_ADVANCE -> {
-                    val handler = PlaybackStore.onTrackFileMissing
-                    if (handler != null && currentId.isNotBlank() &&
-                        consecutiveErrorSkips < MAX_ERROR_SKIPS
-                    ) {
-                        consecutiveErrorSkips++
-                        handler(currentId)
-                    } else {
-                        skipAfterError(p)
-                    }
-                }
+                dev.pulse.kmp.data.PlaybackErrorLogic.Action.REMOVE_AND_ADVANCE ->
+                    verifyMissingThenAct(p, currentId)
             }
         }
     }
@@ -370,11 +450,26 @@ class PulsePlaybackService : MediaSessionService() {
                         val foundIndex = items.indexOfFirst { it.id == currentId }
                         startIndex = foundIndex.coerceAtLeast(0)
                         // Current track gone from queue: never apply its position to track one.
-                        startPositionMs = if (foundIndex >= 0 &&
-                            dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
-                                data.settings.playbackPositionMode, data.settings.resumePlaybackOnTrackTap,
-                            ).records) {
-                            state?.lastPositionMs ?: data.lastPositionMs
+                        // The per-track SQLite position (kept fresh by the
+                        // service-side periodic save) wins over the session
+                        // file's lastPositionMs, which goes stale during a
+                        // long background listen; near-end restarts.
+                        startPositionMs = if (foundIndex >= 0) {
+                            val saved = try {
+                                dev.pulse.kmp.data.PositionStore.getInstance(this@PulsePlaybackService)
+                                    .get(currentId)
+                            } catch (t: Throwable) {
+                                null
+                            }
+                            dev.pulse.kmp.data.ResumeLogic.resumptionPositionMs(
+                                savedPositionMs = saved,
+                                sessionPositionMs = state?.lastPositionMs ?: data.lastPositionMs,
+                                durationMs = items[foundIndex].durationMs,
+                                records = dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
+                                    data.settings.playbackPositionMode,
+                                    data.settings.resumePlaybackOnTrackTap,
+                                ).records,
+                            )
                         } else {
                             0L
                         }
