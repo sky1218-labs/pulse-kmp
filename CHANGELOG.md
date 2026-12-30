@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.22 — long-file jump landing check (2026-12-30)
+
+- **Checked long-file jump accuracy.** Saved positions, the time
+  shown and the jump target are exact to the millisecond even on
+  a 17-hour file, and this release adds tests proving it plus
+  diagnostics for files whose own seek table is imprecise (some
+  long MP3s), so any remaining landing offset can be pinpointed.
+
 ## 1.0.21 — clearer resume prompt and settings (2026-12-30)
 
 - **Jump is now the main button.** In the "jump or restart" prompt,
