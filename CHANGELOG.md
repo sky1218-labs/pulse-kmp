@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.0.24 — audit fixes: safer cleanup, steadier resume (2026-12-30)
+
+- **Cleanup can no longer wipe tracks on an unmounted SD card.**
+  Manual cleanup now uses the same guards as rescanning: no audio
+  permission or an unmounted volume means nothing is deleted, and a
+  zero-byte file (still downloading) is kept instead of removed.
+- **Playing a track whose file moved no longer deletes it.** When
+  playback hits a missing-file error, Pulse verifies the file first:
+  if it still exists, playback switches to the file path and keeps
+  the track, favourite and saved position.
+- **Resume position is fresher and harder to lose.** Restarting
+  playback from the notification after the app was killed now uses
+  the latest saved position, a seek during the jump-or-restart
+  prompt no longer overwrites it, and a corrupted library file
+  restores from the last known-good copy.
+- **Pause works while buffering.** The play/pause button follows
+  your intent, so pausing during buffering or a phone call works.
+- **Sorting and "recently added" are steadier.** Equal titles sort
+  deterministically, and added dates come from the device library
+  instead of the last scan time.
+- **Small UI fixes.** Better text contrast in dark mode, empty
+  playlists/search/favorites explain themselves, sleep and
+  jump-to-time dialogs scroll on short screens, larger touch
+  targets, and the update download can really be cancelled and
+  verifies the file before installing.
+
 ## 1.0.23 — deleted files leave the library (2026-12-30)
 
 - **Fixed: songs deleted outside Pulse stayed in the list and failed

@@ -109,6 +109,8 @@ benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
 | bundleRelease 失敗 | ABI splits + 資源壓縮與 bundle 衝突 | release.yml 先 `-Ppulse.noSplits=true` 建 AAB，再 clean 建 split APK，順序不要改 |
 | 搜尋混入不相關歌曲 | 整串 contains、不比對 displayTitle | shared `TrackSearch`：空白分詞、每詞都要命中（AND） |
 | 刪檔後 UI 還留死曲目、點播失敗 | 重掃 add-only 永不刪 + cleanup 以 MediaStore row 存在判活，stale row 清不掉 | 重掃權威對帳（掛載 volume 內掃不到且檔案驗證已刪才刪，連帶清 playlist/位置/佇列引用）；存在性以檔案/contentUri 可開為準，row 在不算活（DECISIONS (bb)） |
+| 清理失效檔案把 SD 卡曲目全清 | cleanupMissing 只看 GONE，無權限/掛載檢查；SD 未掛載全判 GONE | 與重掃同守衛：無權限不跑、只清掛載根內 GONE，ScannerScreen 無權限禁用按鈕（DECISIONS (bc)） |
+| 播放 FILE_NOT_FOUND 誤刪活曲目 | contentUri 死但檔案在、或 SD 未掛載，都回同錯誤碼直接刪列 | 刪前驗證 reachability+掛載：檔案在→清 URI 改路徑播放+重掃；未掛載/未知→只跳過（DECISIONS (bc)） |
 | launch gate 找不到 APK | artifact 多加檔案改變共同祖先目錄，APK 變子路徑 | mapping 用獨立 artifact，不要混進 APK artifact |
 
 ## 依賴升級
@@ -143,6 +145,7 @@ benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
 - 覆蓋升級後權限自動跳框、刪除檔案的系統同意框
 - 深色模式視覺、轉場與拖曳排序手感、40–50 小時長檔播放
 - 實機耗電與流暢度、更新對話框版面
+- 1.0.24：SD 未掛載清理不刪、URI 死檔案在改路徑播放、buffering/來電中暫停、深色對比與空狀態版面、睡眠/跳轉對話框小螢幕捲動
 
 ## 工具鏈更新檢查
 

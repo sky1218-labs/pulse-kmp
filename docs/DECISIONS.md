@@ -904,3 +904,60 @@ add-only（successfulFolders 傳空），自動/ContentObserver/手動重掃
   不會被刪。迴歸測試：外部刪除→重掃→列與引用消失、全部刪光
   清空、未掛載 volume 保留、失敗掃描不刪、孤兒修剪與 remap、
   selection/副檔名/volume 根推導、錯誤碼與 Media3 常數對齊。
+
+## (bc) 1.0.24 全面審查修復：刪除守衛補齊、位置權威一致、UI 對比（2026-12-30）
+
+4 路唯讀審查 112 個假設逐項複核後修復。原則不變：sky 定案
+（位置三段選擇、刪曲不中斷、重掃全量對帳不誤刪守衛、震動全
+覆蓋、中性色票）不動，只補守衛缺口與正確性。
+
+- 刪除守衛補齊三處繞道：cleanupMissing 原只看 GONE（SD 未掛載
+  按清理全清），改與重掃同守衛（權限＋只清掛載根內 GONE，
+  ScannerScreen 無權限禁用）；播放 FILE_NOT_FOUND 原直接刪列，
+  改刪前驗證 reachability＋掛載（檔案在但 URI 死→清 URI 改
+  路徑播放＋觸發重掃；未掛載/未知→只跳過；驗證走背景執行緒，
+  連續錯誤上限 10 不變）；零位元組檔由 GONE 改 UNKNOWN 保留
+  （下載中/佔位檔不刪列）。
+- 位置權威一致：resumption 改讀 PositionStore per-track 位置經
+  restorePositionMs＋resolveResume（near-end 歸零），不再只用
+  session lastPositionMs；seekBy 比照 seekTo 先 dismiss prompt
+  （通知 seek 不再毀掉已存位置）；舊 prompt 在落地不同曲目/
+  stop/服務銷毀時清除；idRemap 位置在 deleteOrphans 前先
+  upsert 到 canonical id；外部同曲 seek 把 resume guard re-arm
+  到新 target；sleepHold 縮至 120 秒且到期時非播放中不設。
+- stopAtTrackEnd 在 collapsed 曲目 ended 時自清 flag 並恢復
+  完整佇列（暫停在結束位置），mirror 隨 snapshot 更新；timed
+  sleep 語意不變。snapshot 新增 playWhenReady，toggle 與播放
+  圖示以 intent 判斷（buffering/來電 ducking 可暫停），isPlaying
+  只留動畫（等化器/封面縮放）。
+- 資料正規化：load 時 track/playlist id 去重折疊（收藏 OR、
+  較早 addedAt、引用 remap、playlist trackIds distinct），防
+  keyed list 撞鍵閃退；同 id 不同路徑比照 ScanMerge 改名保留。
+  `<unknown>` 藝人/專輯正規化為空字串（掃描與 load 皆然，顯示
+  走既有 unknown 文案，搜尋 haystack 不再含假藝人名）。
+  library.json 損壞備份改 byte 長度去重、只留最新 2 份；save
+  成功寫 last-known-good，損壞優先還原它。
+- 排序全序化：comparator 末端 path/id tie-breaker、desc 反轉
+  comparator 不整表 reversed（SortTracks/PlaylistSort/TrackIndex
+  三處一致，desc 仍為 asc 精確反序）；Scanner 投影 DATE_ADDED
+  作 addedAt（秒→毫秒，無值 fallback now；既有列 addedAt 不變，
+  新檔與「最近加入」才有意義）。
+- Updater 完整性：下載迴圈 ensureActive 支援取消、寫入超過
+  metadata total 立即中止並刪 partial、既有 target 回傳前驗
+  size/SHA、redirect 禁 https→http 降級；mirror 流程不變。
+  API 24/25 通知設定列改開 app details。applyQueue log 不再
+  印原始 URI。
+- UI 小步（風格不變、值來自 PulseTokens）：accent 當文字改
+  accentLight（深色 4.11:1→5.91:1）、danger 改 colorScheme
+  .error、淺色 textHint #767676→#6A6A6A（interactive 底
+  3.91:1→4.66:1，COLOR_PALETTE 同步）；Sleep/TimeJump 對話框
+  改可捲 surface、ScannerScreen 可捲＋MiniPlayer clearance；
+  空狀態補齊（歌單詳情/歌單搜尋/Home 最愛/掃描中載入）、
+  playlistsCount 三語字串取代 regex hack、副標不重複標題；
+  Home/Playlists imePadding、歌單格 FAB clearance token、封面
+  ⋮ 半透明圓底；PulseControls 按鈕 heightIn MinTouchTarget、
+  WheelPicker itemHeight 48；Toast liveRegion＋border＋
+  widthIn(max)；音量滑桿取消回滾、% 固定寬。
+- 未修（列待議）：大效能重構、media session controller 限制、
+  資料夾歌單語意、墓碑移除/清空、IS_MUSIC 放寬、深色三段
+  選擇、平板雙欄。

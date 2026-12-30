@@ -79,7 +79,8 @@ invents its own colours.
 | border | `#EAEAEA` | hairline borders (Geist light-gray-200) | decorative |
 | text | `#000000` | primary text (Geist uses `#171717`, 17.93:1; black kept for max contrast) | **21.00:1** |
 | textSecondary | `#6A6A6A` | secondary text | **5.41:1** |
-| textMuted / textHint | `#767676` | muted labels, placeholders (was `#A7A7A7`, 2.41:1 → **4.54:1**) | **4.54:1** |
+| textMuted | `#767676` | muted labels (was `#A7A7A7`, 2.41:1 → **4.54:1**) | **4.54:1** |
+| textHint | `#6A6A6A` | placeholders on interactive `#EEEEEE` (was `#767676`, 3.91:1 there → **4.66:1**; 5.41:1 on white) | **5.41:1** |
 | textFaint | `#A7A7A7` | disabled only (WCAG-exempt) | 2.41:1 |
 | accent / progressFill | `#0070F3` | filled segment, primary actions | **4.55:1** |
 | error | `#EE0000` | errors/destructive | **4.53:1** |
@@ -98,6 +99,13 @@ invents its own colours.
   report 2026-12-03). `PulseSwitch` also draws a visible border.
 - Everything else (charcoal ladder, `#0070F3`, white-filled dark
   sliders) already matched Geist/M3/HIG and is unchanged.
+
+Accent as *text* always uses `accentLight` (`#3291FF` dark,
+5.91:1 on bg; `#0070F3` light, 4.55:1): plain `accent` text on dark
+is only 4.11:1 and fails AA. Accent stays for fills, borders,
+checked tracks and icons (UI components, ≥3:1). Destructive text
+uses the theme `error` role (`#FF6166` dark / `#EE0000` light),
+never a hard-coded red.
 
 ## Application
 
