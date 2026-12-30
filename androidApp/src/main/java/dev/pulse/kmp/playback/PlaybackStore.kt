@@ -189,6 +189,24 @@ object PlaybackStore {
         if (landing.action == dev.pulse.kmp.data.ResumeLogic.LandingAction.RESTART) return false
         val target = landing.targetMs
         val p = player ?: return false
+        // Long-file seek diagnosis: the extractor's own duration can
+        // disagree with the scanned (MediaStore) duration when an MP3
+        // has no Xing/VBRI seek header — Media3 then guesses from the
+        // first frame's bitrate, so a VBR file's seek map (and total
+        // time) can be far off even though the saved position, display
+        // and seek target arithmetic are exact Long milliseconds.
+        // Log both so a field report can tell which case it is.
+        val playerDurationMs = if (p.duration == C.TIME_UNSET) 0L else p.duration
+        if (playerDurationMs > 0L && item.durationMs > 0L) {
+            val ratio = playerDurationMs.toDouble() / item.durationMs.toDouble()
+            if (ratio < 0.98 || ratio > 1.02) {
+                Log.w(
+                    TAG,
+                    "duration mismatch id=$itemId playerDur=$playerDurationMs " +
+                        "knownDur=${item.durationMs} ratio=$ratio target=$target",
+                )
+            }
+        }
         // Only a fresh landing near 0 asks/jumps; a metadata replace or
         // queue rebuild that keeps the current position must not interrupt.
         if (p.currentPosition > dev.pulse.kmp.data.ResumeLogic.NEAR_END_MS) return false

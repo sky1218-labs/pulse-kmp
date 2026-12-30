@@ -314,6 +314,35 @@ class ResumeLogicTest {
     }
 
     @Test
+    fun seventeenHourTrackPositionsAreExact() {
+        // 17h = 61,200,000ms: save/read/landing arithmetic is Long
+        // milliseconds end to end, no ratio or Float anywhere.
+        val duration = 17L * 3600 * 1000
+        val saved = 12L * 3600 * 1000 + 34L * 60 * 1000 + 56_000L
+        assertEquals(61_200_000L, duration)
+        assertEquals(saved, ResumeLogic.resolveResume(saved, duration, resumeEnabled = true))
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.JUMP, saved),
+            ResumeLogic.landing(saved, duration, ResumeLogic.PositionMode.AUTO),
+        )
+        assertEquals(
+            ResumeLogic.Landing(ResumeLogic.LandingAction.PROMPT, saved),
+            ResumeLogic.landing(saved, duration, ResumeLogic.PositionMode.ASK),
+        )
+        assertEquals(saved, ResumeLogic.promptTarget(saved, duration, rememberEnabled = true))
+        assertEquals(
+            ResumeLogic.OutgoingAction.SAVE,
+            ResumeLogic.outgoingAction(saved, duration, ended = false),
+        )
+        assertFalse(ResumeLogic.shouldClearOnSave(saved, duration, ended = false))
+        // Near the end of a 17h file still counts as finished.
+        assertEquals(0L, ResumeLogic.resolveResume(duration - 500, duration, resumeEnabled = true))
+        // Guard at long-file scale: below-target reports block, reaching it satisfies.
+        assertTrue(ResumeLogic.guardBlocksSave("t", saved, "t", saved - 1, ended = false))
+        assertTrue(ResumeLogic.guardSatisfied(saved, saved))
+    }
+
+    @Test
     fun landingAutoplayEchoDoesNotDismissPrompt() {
         // The skip's own playWhenReady=true echo arrives right after
         // the prompt is raised; only a later deliberate play answers.

@@ -93,6 +93,11 @@ class SharedLogicTest {
         assertEquals("01:30", TimeSeek.format(90_000L))
         assertEquals("01:02:03", TimeSeek.format(3_723_000L))
         assertEquals("00:00", TimeSeek.format(0L))
+        // 17h file (field report): display/seek round-trip is exact.
+        assertEquals(61_200_000L, TimeSeek.parse("17:00:00"))
+        assertEquals("17:00:00", TimeSeek.format(61_200_000L))
+        assertEquals("12:34:56", TimeSeek.format(45_296_000L))
+        assertEquals(45_296_000L, TimeSeek.parse(TimeSeek.format(45_296_000L)))
         // Ultra-long (40-50h): must not overflow/wrap at 24h.
         val fiftyHoursMs = 180_000_000L
         assertEquals(fiftyHoursMs, TimeSeek.fromHms(50, 0, 0))

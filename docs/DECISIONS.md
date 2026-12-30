@@ -824,3 +824,25 @@ sky 實機回報：跳轉才是重點，應是藍框強調的主按鈕，從頭
 不變；三選項說明三語精簡為一行、框內上下 padding 10dp 改
 Space4、標題與說明間加 Space1、選項間距 Space2。視覺值全
 PulseTokens，無新文案 key。
+
+## (ba) 長音檔跳轉落點偏差調查（2026-12-30）
+
+sky 實機回報：17 小時音檔跳轉到記錄位置後，內容好像不是
+之前播到的地方。查證結論：Pulse 側算術正確——位置存 SQLite
+Long 毫秒（track id 為路徑雜湊）、顯示 formatDuration 用 Long
+運算輸出 h:mm:ss、跳轉 seekTo(savedMs) 原值、SeekParameters
+.EXACT 已開（(l)）、週期存檔 5 秒節流＋暫停/切歌強制存檔，
+最壞遺失約 5 秒。17 小時存/讀/landing/format 已加 unit test
+覆蓋（61,200,000ms 精確往返）。
+
+偏差來源是 MP3 extractor 的 seek map（Media3 1.11.1 原始碼
+核對）：有 Xing 時用 100 點 TOC 內插，17 小時每段 10.2 分鐘，
+段內 VBR 變化可造成分鐘級落點偏差；無 Xing/VBRI 的 VBR 用
+首幀 bitrate 猜 CBR，總時長與落點可差更多。FLAG_ENABLE_
+INDEX_SEEKING 只在 seeker 不可 seek 時 fallback（computeSeeker
+核對），對這兩種情況無效，不開。已知時長比例校正（以
+MediaStore 時長拉伸 seek map）只涵蓋無 Xing 情況且 MediaStore
+時長本身也可能是估計，風險大於收益，先不做；改在 landing
+時 log player 時長 vs MediaStore 時長（差 >2% 警告），實機
+重現時可分辨是哪一種。待 sky 回報檔案格式、播放頁總時長與
+列表總時長是否一致、偏差約多大，再決定校正或自建索引。
