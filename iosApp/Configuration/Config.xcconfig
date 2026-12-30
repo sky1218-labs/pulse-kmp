@@ -1,5 +1,0 @@
-// Fill TEAM_ID only when an Apple Developer account exists;
-// empty keeps unsigned simulator builds working.
-TEAM_ID=
-BUNDLE_ID=dev.pulse.kmp
-APP_NAME=Pulse

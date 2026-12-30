@@ -4,8 +4,6 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.android.kotlin.multiplatform.library)
-    alias(libs.plugins.compose.multiplatform)
-    alias(libs.plugins.kotlin.compose)
 }
 
 // Exact-pinned versions + lockfile: regenerate via the CI
@@ -38,23 +36,16 @@ kotlin {
     // (jvmTest) without an emulator.
     jvm()
 
-    // iOS: static Shared framework consumed by iosApp (DECISIONS (be)).
-    // No iosX64: Compose Multiplatform ships no Intel-simulator artifact.
-    listOf(iosArm64(), iosSimulatorArm64()).forEach { iosTarget ->
-        iosTarget.binaries.framework {
-            baseName = "Shared"
-            isStatic = true
-        }
-    }
+    // iOS targets are declared for KMP structure only. No iOS app is built,
+    // linked or shipped; the iOS actuals are placeholders.
+    iosX64()
+    iosArm64()
+    iosSimulatorArm64()
 
     sourceSets {
         commonMain.dependencies {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
-            implementation(compose.runtime)
-            implementation(compose.foundation)
-            implementation(compose.material3)
-            implementation(compose.ui)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

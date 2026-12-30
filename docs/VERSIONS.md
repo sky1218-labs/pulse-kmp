@@ -46,11 +46,9 @@ Maven Central).
   table) use framework SQLite via `SQLiteOpenHelper` (zero added
   dependencies — docs/DECISIONS.md (m)/(p)). SQLDelight 2.4.1 was
   evaluated and rejected for a single table on APK-size grounds.
-- **Compose Multiplatform UI** — superseded by DECISIONS (be)
-  (2026-12-31): iOS support is in progress via CMP shared UI. The
-  old "iOS targets are structure only, no CMP" stance no longer
-  applies; see "iOS target (in progress)" below. Until the skeleton
-  lands and CI verifies it, the shipped app is still Android-only.
+- **Compose Multiplatform UI** — UI is Jetpack Compose (Android). The
+  `shared` module holds logic only (commonMain). iOS targets are
+  declared for structure; no iOS app is built or shipped.
 - **Navigation library / Coil** — the app uses its own back-stack state
   (6 screens) and a small MediaMetadataRetriever artwork cache; adding
   libraries here would be surface area without benefit.
@@ -58,26 +56,6 @@ Maven Central).
   feature evaluated (Haze `HazeInput.Backdrop` native window blur on
   Android 17+) is **not** enabled; the stable `HazeInput.Sources`
   path is used instead.
-
-## iOS target (in progress, not yet landed)
-
-Decided in DECISIONS (be); the skeleton is being built and none of
-this is verified in CI yet. Do not treat these as adopted versions
-until they are exact-pinned in the version catalog and the macOS CI
-build is green.
-
-| Component | Target | Notes |
-|---|---|---|
-| Compose Multiplatform | 1.13.0 | Stable (2026-12-01), aligns with Kotlin 2.5.0 / Compose 1.13; CMP material3 1.13.0 is based on Material3 1.5.0 |
-| iOS deployment target | 16.0 | Project floor; CMP 1.13 itself supports iOS 14+ |
-| Xcode | 27.x (`xcode-27` runner) | Kotlin 2.5.0 compatibility table lists Xcode 27.0; `macos-latest`/`macos-26` ship Xcode 26.6 and must not be used |
-| iOS targets | iosArm64 + iosSimulatorArm64 | iosX64 removed (CMP ships no iosX64 artifact); static `Shared` framework |
-| Haze / reorderable | 2.1.0 / 3.1.0 (unchanged) | Both support iOS; reorderable was built against CMP 1.7 and needs a CI compile check against CMP 1.13 |
-| material-icons-extended | removed from commonMain | CMP build is frozen at 1.7.3/deprecated; the 34 icons in use become owned ImageVectors |
-
-Swift export (Beta on Kotlin 2.5.0, needs iOS 18+) and SKIE (no
-Kotlin 2.5.0 support) are deliberately not used; the ObjC framework
-entry point is enough for a CMP shared UI.
 
 ## CI actions (SHA-pinned)
 
