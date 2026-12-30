@@ -24,6 +24,57 @@ from `PulseTokens.kt`; colors from COLOR_PALETTE.
   CI has no emulator/UI-touch jobs (DECISIONS (at)); list
   device-pending items explicitly for real-device confirmation.
 
+## Code style (naming & comments, unified 2026-12-31)
+
+Write as if one author wrote the whole codebase (DECISIONS (bd)).
+New and touched code follows these rules; do not reintroduce the
+old abbreviations.
+
+Naming:
+- Full words, no private abbreviations: `viewModel` not `vm`,
+  `translate()` not `t()`, `directory`/`preferences`/`snapshot`
+  not `dir`/`prefs`/`snap`, `MarkdownBlock` not `MdBlock`.
+  Domain-standard short forms stay: `id`, `uri`, `ms` in unit
+  suffixes, `TimeSeek.fromHms/toHms`.
+- Booleans read as predicates: `isPlaying`, `hasEnded`,
+  `canInstall`, `shouldShowDirectionButtons`, `recordsPositions`.
+- Quantities carry their unit: `nowMs`, `positionMs`,
+  `lengthBytes`, `durationMs`, `savedPositionMs`.
+- Callbacks are `onX`: `onNavigateToScanner`, `onOpenPlayer`,
+  `onRequestPermission`, `onOutsideDismiss`. Navigation callbacks
+  say where they go (`onNavigateTo*`/`onNavigateBack`).
+- Functions say what they do, including the condition:
+  `resolveIfEnabled`, `requestMediaScan`, `kindForToggleState`,
+  `update*Preference`. A `var isX` plus `fun setIsX` clashes on
+  the JVM setter signature — name the setter `setX` instead
+  (e.g. `isStopAtTrackEndEnabled` / `setStopAtTrackEnd`).
+- American spelling (`favorite`, `color`). Test functions are
+  camelCase behavior descriptions; test files are named for what
+  they guard, never for the fix round that created them.
+- Never rename serialized names: `library.json` fields
+  (`addedAt`, `librarySortDir`, ...), string keys, preference
+  keys, SQLite table/column names, Manifest class names. Their
+  values are data, not code style.
+- Batch renames must not touch string literals or translations;
+  verify string contents are unchanged before pushing.
+
+Comments:
+- English, necessary only (see Standing principles). A comment
+  earns its place by explaining why: a pitfall, a decision, a
+  non-obvious invariant. 1-3 lines; cite history as
+  `DECISIONS (xx)` instead of retelling it.
+- No restating the code, no version markers, no TODO without an
+  owner and a reason. KDoc only for non-obvious public API.
+
+Structure:
+- No magic numbers: name constants next to their use, visual
+  values in `PulseTokens.kt`, colors from COLOR_PALETTE.
+- Deduplicate before adding: shared dialogs, empty states,
+  formatters and fixtures live in one place. Dead code is
+  deleted only after a repo-wide grep proves zero callers.
+- Imports alphabetical; no fully-qualified names inline.
+  4-space indent, trailing commas, no whole-file reformats.
+
 ## Release & history rules (2026-12-04)
 
 - Commits stack forward with history kept. **Never squash** to a
