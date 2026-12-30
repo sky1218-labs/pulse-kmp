@@ -165,7 +165,7 @@ private fun AnnotatedString.Builder.appendInlines(
                     inline.url,
                     TextLinkStyles(
                         style = SpanStyle(
-                            color = PulseTokens.Accent,
+                            color = palette.accentLight,
                             textDecoration = TextDecoration.Underline,
                         ),
                     ),

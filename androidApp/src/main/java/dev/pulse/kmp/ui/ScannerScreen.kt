@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
@@ -34,7 +36,7 @@ fun ScannerScreen(
     val tracks by vm.tracks.collectAsStateWithLifecycle()
     val scanState by vm.scanState.collectAsStateWithLifecycle()
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             PulseIconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
             Column {
@@ -59,7 +61,7 @@ fun ScannerScreen(
                     CircularProgressIndicator(color = pulsePalette.textSecondary, trackColor = pulsePalette.sliderTrack)
                     Text("  ${vm.t("scanning")}")
                 }
-                is ScanState.Done -> Text(vm.t("scanDone", st.total), color = MaterialTheme.colorScheme.primary)
+                is ScanState.Done -> Text(vm.t("scanDone", st.total), color = pulsePalette.accentLight)
                 is ScanState.Failed -> Text(st.message, color = MaterialTheme.colorScheme.error)
                 ScanState.Idle -> {}
             }
@@ -74,6 +76,9 @@ fun ScannerScreen(
             }
             PulseOutlinedButton(
                 onClick = { vm.cleanupMissing() },
+                // Without audio permission "gone" proves nothing;
+                // cleanup would be a no-op guard-wise, so disable it.
+                enabled = hasAudioPermission && scanState !is ScanState.Scanning,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(vm.t("cleanupMissing")) }
 
@@ -83,6 +88,7 @@ fun ScannerScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(PulseTokens.MiniPlayerClearance))
         }
     }
 }

@@ -84,13 +84,10 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
     }
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PulseIconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
-                Column {
-                    Text(vm.t("playlist"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text(vm.t("playlist"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text(vm.t("playlist"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             }
             PulseTextField(
                 value = query,
@@ -103,7 +100,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
             )
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    vm.t("songsCount", playlists.size).replace(Regex("[0-9]+"), playlists.size.toString()),
+                    vm.t("playlistsCount", playlists.size),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -127,7 +124,7 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                     start = PulseTokens.Space4,
                     end = PulseTokens.Space4,
                     top = PulseTokens.Space2,
-                    bottom = PulseTokens.MiniPlayerClearance,
+                    bottom = PulseTokens.FabClearance,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space3),
                 verticalArrangement = Arrangement.spacedBy(PulseTokens.Space4),
@@ -170,6 +167,21 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+                if (playlists.isNotEmpty() && visible.isEmpty()) {
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = PulseTokens.Space4),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(vm.t("noResults"), style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                vm.t("noResultsFor", query.trim()),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 if (playlists.isEmpty()) {
@@ -221,7 +233,13 @@ fun PlaylistsScreen(vm: AppViewModel, goBack: () -> Unit, openPlaylist: (String)
                                     }
                                 }
                                 Box(Modifier.align(Alignment.TopEnd)) {
-                                    PulseIconButton(onClick = { menu = p }) {
+                                    PulseIconButton(
+                                        onClick = { menu = p },
+                                        modifier = Modifier
+                                            .padding(PulseTokens.Space1)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(pulsePalette.bg.copy(alpha = 0.55f)),
+                                    ) {
                                         Icon(Icons.Filled.MoreVert, contentDescription = vm.t("menu"), tint = pulsePalette.text)
                                     }
                                     DropdownMenu(
@@ -387,6 +405,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val playback by vm.currentPlaying.collectAsStateWithLifecycle()
+    val isPlayingNow by vm.isPlayingNow.collectAsStateWithLifecycle()
     val playlist = playlists.find { it.id == playlistId }
     if (playlist == null) {
         LaunchedBack(goBack)
@@ -435,6 +454,22 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
                 }
             }
         }
+        if (tracks.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Filled.QueueMusic,
+                        contentDescription = null,
+                        tint = pulsePalette.textMuted,
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Spacer(Modifier.height(PulseTokens.Space3))
+                    Text(vm.t("playlistDetailEmpty"), style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(PulseTokens.Space2))
+                    Text(vm.t("playlistDetailEmptyHint"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             state = lazyListState,
@@ -467,7 +502,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
                             TrackRow(
                                 track = tr,
                                 isCurrent = playback.first == tr.id,
-                                isPlaying = playback.second && playback.first == tr.id,
+                                isPlaying = isPlayingNow && playback.first == tr.id,
                                 menuLabel = vm.t("menu"),
                                 onClick = { vm.playTrack(tr, localTracks); openPlayer() },
                                 onMenu = { menuTrack = tr },
@@ -485,6 +520,7 @@ fun PlaylistDetailScreen(vm: AppViewModel, playlistId: String, goBack: () -> Uni
                     }
                 }
             }
+        }
         }
         menuTrack?.let { tr ->
             androidx.compose.runtime.key(tr.id) { TrackMenuHost(vm = vm, track = tr, playlistId = playlist.id, onDismiss = { menuTrack = null }) }
@@ -523,6 +559,7 @@ fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit
     val haptics = rememberPulseHaptics()
     val allTracks by vm.tracks.collectAsStateWithLifecycle()
     val playback by vm.currentPlaying.collectAsStateWithLifecycle()
+    val isPlayingNow by vm.isPlayingNow.collectAsStateWithLifecycle()
     val tracks = remember(allTracks) { dev.pulse.kmp.data.Favorites.favoriteTracks(allTracks) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
 
@@ -564,7 +601,7 @@ fun FavoritesScreen(vm: AppViewModel, goBack: () -> Unit, openPlayer: () -> Unit
                     TrackRow(
                         track = tr,
                         isCurrent = playback.first == tr.id,
-                        isPlaying = playback.second && playback.first == tr.id,
+                        isPlaying = isPlayingNow && playback.first == tr.id,
                         menuLabel = vm.t("menu"),
                         modifier = Modifier.animateItem(),
                         onClick = { vm.playTrack(tr, tracks); openPlayer() },

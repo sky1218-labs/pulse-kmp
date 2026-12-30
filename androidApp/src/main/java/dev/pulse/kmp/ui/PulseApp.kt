@@ -31,6 +31,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -255,11 +260,16 @@ fun PulseApp(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = PulseTokens.MiniPlayerClearance)
+                            .widthIn(max = 320.dp)
                             .clip(RoundedCornerShape(PulseTokens.RadiusPill))
                             .background(pulsePalette.elevated)
-                            .padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2),
+                            .border(1.dp, pulsePalette.border, RoundedCornerShape(PulseTokens.RadiusPill))
+                            .padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2)
+                            // Screen readers announce the toast.
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.bodyMedium,
                         color = pulsePalette.text,
+                        textAlign = TextAlign.Center,
                     )
                 }
                 UpdateFlowDialog(vm)

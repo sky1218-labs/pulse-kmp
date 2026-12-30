@@ -81,7 +81,7 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
                     Text(
                         label,
                         fontWeight = if (s.locale == code) FontWeight.Bold else FontWeight.Normal,
-                        color = if (s.locale == code) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        color = if (s.locale == code) pulsePalette.accentLight else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -346,8 +346,17 @@ fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) 
 }
 
 private fun openNotificationSettings(context: android.content.Context) {
-    val intent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+    // ACTION_APP_NOTIFICATION_SETTINGS exists only on API 26+; older
+    // devices go to the app-details page, where the same toggles live.
+    val intent = if (android.os.Build.VERSION.SDK_INT >= 26) {
+        android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+    } else {
+        android.content.Intent(
+            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.parse("package:" + context.packageName),
+        )
+    }
     try { context.startActivity(intent) } catch (t: Throwable) { /* no settings app: ignore */ }
 }
 

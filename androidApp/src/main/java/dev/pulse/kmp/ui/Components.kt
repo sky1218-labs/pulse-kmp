@@ -497,7 +497,7 @@ fun TrackRow(
                 track.displayTitle,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isCurrent) PulseTokens.Accent else pulsePalette.text,
+                color = if (isCurrent) pulsePalette.accentLight else pulsePalette.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -527,7 +527,7 @@ fun WheelPicker(
     label: String,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    itemHeight: Dp = 44.dp,
+    itemHeight: Dp = PulseTokens.MinTouchTarget,
 ) {
     val palette = pulsePalette
     val haptics = rememberPulseHaptics()
@@ -980,7 +980,7 @@ fun PulseSortDialog(
                         if (selected) {
                             Text(
                                 if (ascending) "↑" else "↓",
-                                color = PulseTokens.Accent,
+                                color = palette.accentLight,
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                             Spacer(Modifier.width(PulseTokens.Space2))
@@ -1046,13 +1046,13 @@ fun MenuItem(icon: ImageVector, label: String, danger: Boolean = false, onClick:
         Icon(
             icon,
             contentDescription = null,
-            tint = if (danger) PulseTokens.Error else palette.textSecondary,
+            tint = if (danger) MaterialTheme.colorScheme.error else palette.textSecondary,
         )
         Spacer(Modifier.width(PulseTokens.Space4))
         Text(
             label,
             style = MaterialTheme.typography.bodyLarge,
-            color = if (danger) PulseTokens.Error else palette.text,
+            color = if (danger) MaterialTheme.colorScheme.error else palette.text,
         )
     }
 }
@@ -1184,7 +1184,7 @@ fun TrackMenuHost(
                 PulseTextButton(kind = HapticKind.REJECT, enabled = !deleting, onClick = {
                     deleting = true
                     vm.requestDeleteFile(liveTrack)
-                }) { Text(vm.t("delete"), color = PulseTokens.Error) }
+                }) { Text(vm.t("delete"), color = MaterialTheme.colorScheme.error) }
             } else {
                 PulseTextButton(onClick = { onDismiss() }) { Text(vm.t("close")) }
             }
@@ -1265,7 +1265,7 @@ fun PulseSpeedChips(
                     label(preset),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isSelected) PulseTokens.Accent else palette.text,
+                    color = if (isSelected) palette.accentLight else palette.text,
                     maxLines = 1,
                     softWrap = false,
                 )

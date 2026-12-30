@@ -54,6 +54,8 @@ object PulseTokens {
     val MiniPlayerMargin = 8.dp
     /** Bottom scroll padding so list content clears the floating MiniPlayer. */
     val MiniPlayerClearance = 88.dp
+    /** Bottom scroll padding clearing MiniPlayer + the playlists FAB above it. */
+    val FabClearance = 168.dp
     val PlayButtonSize = 72.dp
     val MinTouchTarget = 48.dp
 
@@ -138,7 +140,7 @@ object PulseTokens {
         text = Color(0xFF000000),
         textSecondary = Color(0xFF6A6A6A),
         textMuted = Color(0xFF767676),
-        textHint = Color(0xFF767676),
+        textHint = Color(0xFF6A6A6A), // 4.66:1 on interactive #EEEEEE (#767676 was 3.91:1)
         textFaint = Color(0xFFA7A7A7),
         divider = Color(0x14000000), // rgba(0,0,0,0.08)
         rowHover = Color(0x0D000000), // rgba(0,0,0,0.05)

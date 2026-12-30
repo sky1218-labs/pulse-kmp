@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,6 +70,8 @@ fun HomeScreen(
     // Only current/playing: position ticks must not recompose the list.
     val playback by vm.currentPlaying.collectAsStateWithLifecycle()
     val updateHint by vm.updateHint.collectAsStateWithLifecycle()
+    val scanState by vm.scanState.collectAsStateWithLifecycle()
+    val isPlayingNow by vm.isPlayingNow.collectAsStateWithLifecycle()
 
     var query by rememberSaveable { mutableStateOf("") }
     var favOnly by rememberSaveable { mutableStateOf(false) }
@@ -103,7 +106,8 @@ fun HomeScreen(
     // back up brings it back. Only the slim count/sort row sticks
     // (docs/DECISIONS.md (ae)).
     LazyColumn(
-        Modifier.fillMaxSize(),
+        // Keyboard must not cover the last rows while searching.
+        Modifier.fillMaxSize().imePadding(),
         contentPadding = PaddingValues(bottom = PulseTokens.MiniPlayerClearance),
     ) {
         item(key = "header-title") {
@@ -250,6 +254,19 @@ fun HomeScreen(
         }
 
         when {
+            tracks.isEmpty() && scanState is ScanState.Scanning -> item(key = "scanning-library") {
+                // First scan in flight: loading, not an empty library.
+                Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            color = pulsePalette.textSecondary,
+                            trackColor = pulsePalette.sliderTrack,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Text(vm.t("scanning"), style = MaterialTheme.typography.titleLarge)
+                    }
+                }
+            }
             tracks.isEmpty() -> item(key = "empty-library") {
                 Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -264,12 +281,21 @@ fun HomeScreen(
             visible.isEmpty() -> item(key = "no-results") {
                 Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(vm.t("noResults"), style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            if (query.isBlank()) vm.t("tryOtherKeywords") else vm.t("noResultsFor", query.trim()),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (favOnly && query.isBlank()) {
+                            Text(vm.t("favoritesEmpty"), style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                vm.t("favoritesEmptyHint"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text(vm.t("noResults"), style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                if (query.isBlank()) vm.t("tryOtherKeywords") else vm.t("noResultsFor", query.trim()),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -277,7 +303,7 @@ fun HomeScreen(
                 TrackRow(
                     track = tr,
                     isCurrent = playback.first == tr.id,
-                    isPlaying = playback.second && playback.first == tr.id,
+                    isPlaying = isPlayingNow && playback.first == tr.id,
                     menuLabel = vm.t("menu"),
                     // Removal slides/fades instead of the list jumping (flash).
                     modifier = Modifier.animateItem(),

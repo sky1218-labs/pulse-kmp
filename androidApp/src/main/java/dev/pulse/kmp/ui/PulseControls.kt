@@ -4,6 +4,7 @@ import androidx.compose.foundation.Indication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -92,7 +93,7 @@ fun PulseButton(
     val haptics = rememberPulseHaptics()
     Button(
         onClick = { haptics.perform(kind); onClick() },
-        modifier = modifier,
+        modifier = modifier.heightIn(min = PulseTokens.MinTouchTarget),
         enabled = enabled,
         colors = colors,
         contentPadding = contentPadding,
@@ -111,7 +112,7 @@ fun PulseOutlinedButton(
     val haptics = rememberPulseHaptics()
     OutlinedButton(
         onClick = { haptics.perform(kind); onClick() },
-        modifier = modifier,
+        modifier = modifier.heightIn(min = PulseTokens.MinTouchTarget),
         enabled = enabled,
         content = content,
     )
@@ -128,7 +129,7 @@ fun PulseTextButton(
     val haptics = rememberPulseHaptics()
     TextButton(
         onClick = { haptics.perform(kind); onClick() },
-        modifier = modifier,
+        modifier = modifier.heightIn(min = PulseTokens.MinTouchTarget),
         enabled = enabled,
         content = content,
     )
@@ -145,7 +146,7 @@ fun PulseIconButton(
     val haptics = rememberPulseHaptics()
     IconButton(
         onClick = { haptics.perform(kind); onClick() },
-        modifier = modifier,
+        modifier = modifier.heightIn(min = PulseTokens.MinTouchTarget),
         enabled = enabled,
         content = content,
     )

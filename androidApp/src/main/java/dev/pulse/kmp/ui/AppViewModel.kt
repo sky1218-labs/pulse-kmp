@@ -121,15 +121,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _snapshot = MutableStateFlow(PlaybackSnapshot())
     val snapshot: StateFlow<PlaybackSnapshot> = _snapshot.asStateFlow()
 
-    /** Current track + playing only, seeded so lists highlight on frame one
-     *  without reading StateFlow.value inside composition. */
+    /** Current track + play intent, seeded so lists highlight on frame one
+     *  without reading StateFlow.value inside composition. Intent
+     *  (playWhenReady), not isPlaying: buffering/focus-ducked playback
+     *  must still show the pause icon. */
     val currentPlaying: StateFlow<Pair<String, Boolean>> = _snapshot
-        .map { it.currentId to it.playing }
+        .map { it.currentId to it.playWhenReady }
         .distinctUntilChanged()
         .stateIn(
             viewModelScope, SharingStarted.Eagerly,
-            _snapshot.value.let { it.currentId to it.playing },
+            _snapshot.value.let { it.currentId to it.playWhenReady },
         )
+
+    /** Actually audible right now; drives equalizer/artwork animation only. */
+    val isPlayingNow: StateFlow<Boolean> = _snapshot
+        .map { it.playing }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _snapshot.value.playing)
 
     /** MiniPlayer progress fraction only, so position ticks recompose
      *  the progress bar leaf instead of the whole pill (with blur). */

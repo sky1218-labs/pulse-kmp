@@ -79,10 +79,15 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
     // playing/current/ended so position ticks don't recompose the screen.
     val playback by remember {
         vm.snapshot
-            .map { Triple(it.playing, it.currentId, it.ended) }
+            .map { Triple(it.playWhenReady, it.currentId, it.ended) }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = Triple(false, "", false))
-    val snapshot = PlaybackSnapshot(playing = playback.first, currentId = playback.second)
+    val snapshot = PlaybackSnapshot(
+        playing = playback.first,
+        playWhenReady = playback.first,
+        currentId = playback.second,
+    )
+    val isPlayingNow by vm.isPlayingNow.collectAsStateWithLifecycle()
     val volume by vm.volume.collectAsStateWithLifecycle()
     val speed by vm.speed.collectAsStateWithLifecycle()
     val sleepDeadline by vm.sleepDeadline.collectAsStateWithLifecycle()
@@ -139,7 +144,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val artworkDp = minOf(maxWidth * 0.72f, 280.dp, maxHeight * 0.36f)
             val artScale by animateFloatAsState(
-                targetValue = if (snapshot.playing) 1f else 0.98f,
+                targetValue = if (isPlayingNow) 1f else 0.98f,
                 animationSpec = tween(350, easing = PulseTokens.EaseOut),
                 label = "artScale",
             )
@@ -160,12 +165,12 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             vm,
                             sleepDeadline,
                             MaterialTheme.typography.labelLarge,
-                            PulseTokens.Accent,
+                            palette.accentLight,
                         )
                     } else if (sleepEndOfTrack) {
                         Text(
                             vm.t("sleepEndOfTrack"),
-                            color = PulseTokens.Accent,
+                            color = palette.accentLight,
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -419,6 +424,8 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             value = volume,
                             onValueChange = { vm.setVolume(it) },
                             onValueChangeFinished = { vm.commitVolume() },
+                            // Cancelled drag rolls back to the committed volume.
+                            onValueChangeCancelled = { vm.setVolume(settings.defaultVolume) },
                             valueRange = 0f..1f,
                             contentDescription = vm.t("volume"),
                             modifier = Modifier.weight(1f).padding(horizontal = PulseTokens.Space2),
@@ -427,6 +434,10 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             "${(volume * 100).toInt()}%",
                             style = MaterialTheme.typography.labelLarge.tabular,
                             color = palette.textSecondary,
+                            textAlign = TextAlign.End,
+                            // Fixed width: the slider must not jitter
+                            // as the percent gains/loses a digit.
+                            modifier = Modifier.width(44.dp),
                         )
                     }
                 }
@@ -643,12 +654,11 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
     val canStart = if (isCustom) customMs > 0L else selectedPreset != null
 
     Dialog(onDismissRequest = { haptics.tap(); onClose() }) {
+        // Scrollable surface: custom-time wheels must not push the
+        // buttons off a short/landscape screen.
+        PulseDialogSurface {
         Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(PulseTokens.RadiusDialog))
-                .background(palette.elevated)
-                .padding(PulseTokens.Space5),
+            Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
@@ -668,12 +678,12 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                     vm,
                     sleepDeadline,
                     MaterialTheme.typography.bodySmall,
-                    PulseTokens.Accent,
+                    palette.accentLight,
                 )
                 sleepEndOfTrack -> Text(
                     vm.t("sleepEndOfTrack"),
                     style = MaterialTheme.typography.bodySmall,
-                    color = PulseTokens.Accent,
+                    color = palette.accentLight,
                     textAlign = TextAlign.Center,
                 )
                 else -> Text(
@@ -720,13 +730,13 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                                     value,
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (selected) PulseTokens.Accent else palette.text,
+                                    color = if (selected) palette.accentLight else palette.text,
                                 )
                             }
                             Text(
                                 unit,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) PulseTokens.Accent else palette.textSecondary,
+                                color = if (selected) palette.accentLight else palette.textSecondary,
                             )
                         }
                     }
@@ -755,7 +765,7 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                     if (isCustom) TimeSeek.format(customMs) else vm.t("customTime"),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = if (isCustom) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isCustom) PulseTokens.Accent else palette.textSecondary,
+                    color = if (isCustom) palette.accentLight else palette.textSecondary,
                 )
             }
             if (isCustom) {
@@ -768,11 +778,11 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                         .padding(PulseTokens.Space3),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    WheelPicker(customH, 23, vm.t("hourLabel"), { customH = it }, Modifier.weight(1f), itemHeight = 36.dp)
+                    WheelPicker(customH, 23, vm.t("hourLabel"), { customH = it }, Modifier.weight(1f))
                     Text(":", style = MaterialTheme.typography.titleLarge, color = palette.textMuted)
-                    WheelPicker(customM, 59, vm.t("minuteLabel"), { customM = it }, Modifier.weight(1f), itemHeight = 36.dp)
+                    WheelPicker(customM, 59, vm.t("minuteLabel"), { customM = it }, Modifier.weight(1f))
                     Text(":", style = MaterialTheme.typography.titleLarge, color = palette.textMuted)
-                    WheelPicker(customS, 59, vm.t("secondLabel"), { customS = it }, Modifier.weight(1f), itemHeight = 36.dp)
+                    WheelPicker(customS, 59, vm.t("secondLabel"), { customS = it }, Modifier.weight(1f))
                 }
             }
             Spacer(Modifier.height(PulseTokens.Space5))
@@ -803,6 +813,7 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                 ) { Text(if (active) vm.t("update") else vm.t("start")) }
             }
         }
+        }
     }
 }
 
@@ -822,13 +833,8 @@ private fun TimeJumpDialog(vm: AppViewModel, onClose: () -> Unit) {
     val maxHours = (durationMs / 3_600_000L).toInt().coerceAtLeast(0)
 
     Dialog(onDismissRequest = { haptics.tap(); onClose() }) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(PulseTokens.RadiusDialog))
-                .background(palette.elevated)
-                .padding(PulseTokens.Space5),
-        ) {
+        PulseDialogSurface {
+        Column(Modifier.fillMaxWidth()) {
             Text(vm.t("jumpToTime"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = palette.text)
             Spacer(Modifier.height(PulseTokens.Space1))
             Text(
@@ -875,6 +881,7 @@ private fun TimeJumpDialog(vm: AppViewModel, onClose: () -> Unit) {
                     enabled = valid,
                 ) { Text(vm.t("jump")) }
             }
+        }
         }
     }
 }
