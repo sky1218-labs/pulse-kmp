@@ -987,7 +987,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startSleepTimed(durationMs: Long) {
         val settings = _data.value.settings
         val deadlineMs = System.currentTimeMillis() + durationMs
-        PlaybackStore.setStopAtTrackEndEnabled(false)
+        PlaybackStore.setStopAtTrackEnd(false)
         _sleepEndOfTrack.value = false
         PlaybackStore.setSleepTimer(deadlineMs, if (settings.sleepTimerFadeOutEnabled) settings.sleepTimerFadeOutSeconds else 0)
         _sleepDeadline.value = deadlineMs
@@ -996,7 +996,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startSleepEndOfTrack() {
         PlaybackStore.setSleepTimer(0L, 0)
         _sleepDeadline.value = 0L
-        PlaybackStore.setStopAtTrackEndEnabled(true)
+        PlaybackStore.setStopAtTrackEnd(true)
         _sleepEndOfTrack.value = true
     }
 
@@ -1004,7 +1004,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.setSleepTimer(0L, 0)
         _sleepDeadline.value = 0L
         if (_sleepEndOfTrack.value) {
-            PlaybackStore.setStopAtTrackEndEnabled(false)
+            PlaybackStore.setStopAtTrackEnd(false)
             _sleepEndOfTrack.value = false
         }
         PlaybackStore.setVolume(_volume.value)

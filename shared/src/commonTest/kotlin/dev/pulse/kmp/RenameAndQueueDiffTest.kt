@@ -181,7 +181,7 @@ class RenameAndQueueDiffTest {
         )
         assertEquals(3000, merged.tracks.size)
         assertEquals(3000, merged.tracks.map { it.id }.toSet().size)
-        val renamedTrack = merged.tracks.first { it.path.endsWith("renamedTrack.mp3") }
+        val renamedTrack = merged.tracks.first { it.path.endsWith("renamed0.mp3") }
         assertEquals("t0", renamedTrack.id)
         assertTrue(renamedTrack.favorite)
         val folderPlaylists = merged.playlists.filter { it.folderPath.isNotBlank() }

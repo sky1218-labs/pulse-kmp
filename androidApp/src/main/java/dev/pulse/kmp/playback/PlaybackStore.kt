@@ -948,7 +948,7 @@ object PlaybackStore {
         }
     }
 
-    fun setStopAtTrackEndEnabled(isEnabled: Boolean) {
+    fun setStopAtTrackEnd(isEnabled: Boolean) {
         isStopAtTrackEndEnabled = isEnabled
         withPlayer { player ->
             if (isEnabled) {
