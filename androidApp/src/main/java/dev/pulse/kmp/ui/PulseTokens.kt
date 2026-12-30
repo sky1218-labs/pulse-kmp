@@ -4,10 +4,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-/**
- * Pulse design tokens — single source of truth for every visual value.
- * Raw hex / arbitrary spacing live here and nowhere else. Never Spotify green; see docs/COLOR_PALETTE.md.
- */
+/** Single source of truth for every visual value; see docs/COLOR_PALETTE.md. */
 object PulseTokens {
 
     val Space1 = 4.dp
@@ -23,10 +20,10 @@ object PulseTokens {
     val Radius3 = 16.dp
     val Radius4 = 24.dp
     val RadiusPill = 999.dp
-    val RadiusArt = Radius2 // 12dp artwork corners
-    val RadiusMini = 20.dp // MiniPlayer floating pill
-    val RadiusDialog = 20.dp // centred dialogs
-    val RadiusSheet = 24.dp // bottom sheets
+    val RadiusArt = Radius2
+    val RadiusMini = 20.dp
+    val RadiusDialog = 20.dp
+    val RadiusSheet = 24.dp
 
     const val MotionFastMs = 150
     const val MotionMediumMs = 280
@@ -47,7 +44,7 @@ object PulseTokens {
 
     val TrackRowHeight = 64.dp
     val TrackArtSize = 48.dp
-    val TrackArtRadius = Radius1 // 8dp in rows
+    val TrackArtRadius = Radius1
     val RecentArtSize = 88.dp
     val MiniPlayerHeight = 64.dp
     val MiniPlayerArtSize = 48.dp
@@ -58,8 +55,18 @@ object PulseTokens {
     val FabClearance = 168.dp
     val PlayButtonSize = 72.dp
     val MinTouchTarget = 48.dp
+    val EqualizerHeight = 16.dp
+    val EqualizerBarWidth = 3.dp
+    val DialogMaxHeight = 560.dp
+    val DialogListMaxHeight = 420.dp
+    val SortDialogListMaxHeight = 360.dp
+    val ToastMaxWidth = 320.dp
+    val MiniPlayerBlurRadius = 20.dp
+    val MiniPlayerProgressHeight = 2.dp
+    val InfoLabelWidth = 72.dp
+    const val RippleAlpha = 0.08f
 
-    // Thin slider (docs/DECISIONS.md (q)+(r)): thin at rest, grows while scrubbing; touch area stays MinTouchTarget tall.
+    // Thin slider (DECISIONS (q)+(r)): grows while scrubbing; touch area stays MinTouchTarget tall.
     val SeekTrackHeight = 3.dp
     val SeekTrackHeightActive = 5.dp
     val SeekThumbSize = 10.dp
@@ -111,8 +118,8 @@ object PulseTokens {
         textMuted = Color(0xFFA7A7A7),
         textHint = Color(0xFF8F8F8F),
         textFaint = Color(0xFF5A5A5A),
-        divider = Color(0x14FFFFFF), // rgba(255,255,255,0.08)
-        rowHover = Color(0x14FFFFFF), // rgba(255,255,255,0.08)
+        divider = Color(0x14FFFFFF),
+        rowHover = Color(0x14FFFFFF),
         accentLight = Color(0xFF3291FF),
         progressTrack = Color(0xFF333333),
         progressFill = Color(0xFFFFFFFF),
@@ -126,8 +133,8 @@ object PulseTokens {
         switchOff = Color(0xFF3A3A3A),
         switchThumbOn = Color(0xFFFFFFFF),
         switchThumbOff = Color(0xFFD6D6D6),
-        glassBg = Color(0xB8181818), // rgba(24,24,24,0.72)
-        glassBorder = Color(0x14FFFFFF), // rgba(255,255,255,0.08)
+        glassBg = Color(0xB8181818),
+        glassBorder = Color(0x14FFFFFF),
         glassFallback = Color(0xFF1E1E1E),
     )
 
@@ -142,8 +149,8 @@ object PulseTokens {
         textMuted = Color(0xFF767676),
         textHint = Color(0xFF6A6A6A), // 4.66:1 on interactive #EEEEEE (#767676 was 3.91:1)
         textFaint = Color(0xFFA7A7A7),
-        divider = Color(0x14000000), // rgba(0,0,0,0.08)
-        rowHover = Color(0x0D000000), // rgba(0,0,0,0.05)
+        divider = Color(0x14000000),
+        rowHover = Color(0x0D000000),
         accentLight = Color(0xFF0070F3),
         progressTrack = Color(0xFFEAEAEA),
         progressFill = Color(0xFF0070F3),
@@ -157,8 +164,8 @@ object PulseTokens {
         switchOff = Color(0xFFE4E4E7),
         switchThumbOn = Color(0xFFFFFFFF),
         switchThumbOff = Color(0xFF71717A),
-        glassBg = Color(0xC7FFFFFF), // rgba(255,255,255,0.78)
-        glassBorder = Color(0x0F000000), // rgba(0,0,0,0.06)
+        glassBg = Color(0xC7FFFFFF),
+        glassBorder = Color(0x0F000000),
         glassFallback = Color(0xFFF2F2F2),
     )
 }

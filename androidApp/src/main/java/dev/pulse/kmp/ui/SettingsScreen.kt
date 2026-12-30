@@ -1,21 +1,31 @@
 package dev.pulse.kmp.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -31,355 +41,367 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.pulse.kmp.MainActivity
+import dev.pulse.kmp.PermissionPolicy
+import dev.pulse.kmp.data.ResumeLogic
+import dev.pulse.kmp.playback.PlaybackStore
+import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(vm: AppViewModel, goBack: () -> Unit, goScanner: () -> Unit) {
+fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNavigateToScanner: () -> Unit) {
     val haptics = rememberPulseHaptics()
-    val s by vm.settings.collectAsStateWithLifecycle()
-    var confirmReset by remember { mutableStateOf(false) }
-    var confirmClearAll by remember { mutableStateOf(false) }
-    var confirmOffClear by remember { mutableStateOf(false) }
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    var isResetConfirmationVisible by remember { mutableStateOf(false) }
+    var isClearAllConfirmationVisible by remember { mutableStateOf(false) }
+    var isOffClearConfirmationVisible by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PulseIconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
-            Text(vm.t("settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().padding(PulseTokens.Space2), verticalAlignment = Alignment.CenterVertically) {
+            PulseIconButton(onClick = { onNavigateBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = viewModel.translate("back")) }
+            Text(viewModel.translate("settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
 
-        SectionTitle(vm.t("appearance"))
-        val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+        SettingsSectionTitle(viewModel.translate("appearance"))
+        val isSystemDarkTheme = isSystemInDarkTheme()
         SwitchRow(
-            title = vm.t("darkMode"),
-            desc = vm.t("darkModeDesc"),
-            on = s.darkMode ?: systemDark,
-            onToggle = { vm.updateSettings { it.copy(darkMode = !(s.darkMode ?: systemDark)) } },
+            title = viewModel.translate("darkMode"),
+            description = viewModel.translate("darkModeDesc"),
+            isChecked = settings.darkMode ?: isSystemDarkTheme,
+            onToggle = { viewModel.updateSettings { it.copy(darkMode = !(settings.darkMode ?: isSystemDarkTheme)) } },
         )
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(horizontal = PulseTokens.Space4), horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space2)) {
             for ((code, label) in listOf("zh-TW" to "繁體中文", "zh-CN" to "简体中文", "en" to "English")) {
                 PulseTextButton(
-                    onClick = { vm.updateSettings { it.copy(locale = code) } },
+                    onClick = { viewModel.updateSettings { it.copy(locale = code) } },
                 ) {
                     Text(
                         label,
-                        fontWeight = if (s.locale == code) FontWeight.Bold else FontWeight.Normal,
-                        color = if (s.locale == code) pulsePalette.accentLight else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (settings.locale == code) FontWeight.Bold else FontWeight.Normal,
+                        color = if (settings.locale == code) pulsePalette.accentLight else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
         }
 
-        SectionTitle(vm.t("playback"))
-        SettingSlider(
-            title = vm.t("defaultVolume"),
-            value = s.defaultVolume,
+        SettingsSectionTitle(viewModel.translate("playback"))
+        SettingsSlider(
+            title = viewModel.translate("defaultVolume"),
+            value = settings.defaultVolume,
             range = 0f..1f,
             format = { "${(it * 100).toInt()}%" },
-            onCommit = { v -> vm.setVolume(v); vm.commitVolume() },
+            onCommit = { v -> viewModel.setVolume(v); viewModel.commitVolume() },
         )
         Text(
-            vm.t("defaultSpeed"),
+            viewModel.translate("defaultSpeed"),
             style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = PulseTokens.Space4, vertical = 6.dp),
         )
         PulseSpeedChips(
             presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f),
-            selected = s.defaultPlaybackSpeed,
-            label = { trimSpeedLabel(it) },
+            selected = settings.defaultPlaybackSpeed,
+            label = { formatSpeedLabel(it) },
             onSelect = { preset ->
-                vm.setSpeed(preset)
-                vm.commitSpeed()
+                viewModel.setSpeed(preset)
+                viewModel.commitSpeed()
             },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PulseTokens.Space4),
         )
         SwitchRow(
-            title = vm.t("shuffle"),
-            desc = "",
-            on = s.shuffleEnabled,
-            onToggle = { vm.toggleShuffle() },
+            title = viewModel.translate("shuffle"),
+            description = "",
+            isChecked = settings.shuffleEnabled,
+            onToggle = { viewModel.toggleShuffle() },
         )
         ActionRow(
             icon = Icons.Filled.Repeat,
-            title = vm.t("repeatMode"),
-            desc = when (s.repeatMode) {
-                "one" -> vm.t("repeatOne")
-                "off" -> vm.t("repeatOff")
-                else -> vm.t("repeatAll")
+            title = viewModel.translate("repeatMode"),
+            description = when (settings.repeatMode) {
+                "one" -> viewModel.translate("repeatOne")
+                "off" -> viewModel.translate("repeatOff")
+                else -> viewModel.translate("repeatAll")
             },
-            onClick = { vm.cycleRepeat() },
+            onClick = { viewModel.cycleRepeat() },
         )
-        // Playback position: one three-way choice instead of two
-        // overlapping switches (DECISIONS (as)). Default is auto —
-        // the behaviour before this setting existed.
+        // One three-way choice, not overlapping switches (DECISIONS (as)); default is auto.
         Text(
-            vm.t("playbackPosition"),
+            viewModel.translate("playbackPosition"),
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2),
         )
-        val positionMode = dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
-            s.playbackPositionMode, s.resumePlaybackOnTrackTap,
+        val positionMode = ResumeLogic.PositionMode.fromStored(
+            settings.playbackPositionMode, settings.resumePlaybackOnTrackTap,
         )
         Column(verticalArrangement = Arrangement.spacedBy(PulseTokens.Space2)) {
         for ((mode, stored, titleKey, descKey) in listOf(
-            ModeOption(
-                dev.pulse.kmp.data.ResumeLogic.PositionMode.OFF, "off",
+            PositionModeOption(
+                ResumeLogic.PositionMode.OFF, "off",
                 "playbackPositionOff", "playbackPositionOffDesc",
             ),
-            ModeOption(
-                dev.pulse.kmp.data.ResumeLogic.PositionMode.ASK, "ask",
+            PositionModeOption(
+                ResumeLogic.PositionMode.ASK, "ask",
                 "playbackPositionAsk", "playbackPositionAskDesc",
             ),
-            ModeOption(
-                dev.pulse.kmp.data.ResumeLogic.PositionMode.AUTO, "auto",
+            PositionModeOption(
+                ResumeLogic.PositionMode.AUTO, "auto",
                 "playbackPositionAuto", "playbackPositionAutoDesc",
             ),
         )) {
-            ModeRow(
-                title = vm.t(titleKey),
-                desc = vm.t(descKey),
-                selected = positionMode == mode,
+            PositionModeRow(
+                title = viewModel.translate(titleKey),
+                description = viewModel.translate(descKey),
+                isSelected = positionMode == mode,
                 onSelect = {
-                    // Switching to OFF with saved positions asks first:
-                    // delete them, or keep them unused (DECISIONS (ax)).
-                    if (mode == dev.pulse.kmp.data.ResumeLogic.PositionMode.OFF &&
-                        positionMode != mode && vm.hasSavedPositions()
+                    // Switching to OFF asks about saved positions first (DECISIONS (ax)).
+                    if (mode == ResumeLogic.PositionMode.OFF &&
+                        positionMode != mode && viewModel.hasSavedPositions()
                     ) {
-                        confirmOffClear = true
+                        isOffClearConfirmationVisible = true
                     } else {
-                        vm.updateSettings { it.copy(playbackPositionMode = stored) }
+                        viewModel.updateSettings { it.copy(playbackPositionMode = stored) }
                     }
                 },
             )
         }
         }
         SwitchRow(
-            title = vm.t("autoResume"),
-            desc = vm.t("autoResumeDesc"),
-            on = s.autoResume,
-            onToggle = { vm.updateSettings { it.copy(autoResume = !s.autoResume) } },
+            title = viewModel.translate("autoResume"),
+            description = viewModel.translate("autoResumeDesc"),
+            isChecked = settings.autoResume,
+            onToggle = { viewModel.updateSettings { it.copy(autoResume = !settings.autoResume) } },
         )
         SwitchRow(
-            title = vm.t("navigateToPlayerOnResume"),
-            desc = vm.t("navigateToPlayerOnResumeDesc"),
-            on = s.navigateToPlayerOnResume,
-            onToggle = { vm.updateSettings { it.copy(navigateToPlayerOnResume = !s.navigateToPlayerOnResume) } },
+            title = viewModel.translate("navigateToPlayerOnResume"),
+            description = viewModel.translate("navigateToPlayerOnResumeDesc"),
+            isChecked = settings.navigateToPlayerOnResume,
+            onToggle = { viewModel.updateSettings { it.copy(navigateToPlayerOnResume = !settings.navigateToPlayerOnResume) } },
         )
 
-        SectionTitle(vm.t("skipSettings"))
-        SettingSlider(
-            title = vm.t("skipForward"),
-            value = s.skipForwardSeconds.toFloat(),
+        SettingsSectionTitle(viewModel.translate("skipSettings"))
+        SettingsSlider(
+            title = viewModel.translate("skipForward"),
+            value = settings.skipForwardSeconds.toFloat(),
             range = 5f..60f,
-            format = { vm.t("seconds", it.toInt()) },
+            format = { viewModel.translate("seconds", it.toInt()) },
             quantize = { Math.round(it / 5f) * 5f },
-            onCommit = { v -> vm.updateSettings { it.copy(skipForwardSeconds = v.toInt()) } },
+            onCommit = { v -> viewModel.updateSettings { it.copy(skipForwardSeconds = v.toInt()) } },
         )
-        SettingSlider(
-            title = vm.t("skipBackward"),
-            value = s.skipBackwardSeconds.toFloat(),
+        SettingsSlider(
+            title = viewModel.translate("skipBackward"),
+            value = settings.skipBackwardSeconds.toFloat(),
             range = 5f..60f,
-            format = { vm.t("seconds", it.toInt()) },
+            format = { viewModel.translate("seconds", it.toInt()) },
             quantize = { Math.round(it / 5f) * 5f },
-            onCommit = { v -> vm.updateSettings { it.copy(skipBackwardSeconds = v.toInt()) } },
+            onCommit = { v -> viewModel.updateSettings { it.copy(skipBackwardSeconds = v.toInt()) } },
         )
 
-        SectionTitle(vm.t("features"))
+        SettingsSectionTitle(viewModel.translate("features"))
         SwitchRow(
-            title = vm.t("haptics"),
-            desc = vm.t("hapticsDesc"),
-            on = s.hapticsEnabled,
+            title = viewModel.translate("haptics"),
+            description = viewModel.translate("hapticsDesc"),
+            isChecked = settings.hapticsEnabled,
             onToggle = {
-                if (!s.hapticsEnabled) haptics.perform(HapticKind.CONFIRM, force = true)
-                vm.updateSettings { it.copy(hapticsEnabled = !s.hapticsEnabled) }
+                if (!settings.hapticsEnabled) haptics.perform(HapticKind.CONFIRM, force = true)
+                viewModel.updateSettings { it.copy(hapticsEnabled = !settings.hapticsEnabled) }
             },
         )
         SwitchRow(
-            title = vm.t("sleepFade"),
-            desc = vm.t("sleepFadeDesc"),
-            on = s.sleepTimerFadeOutEnabled,
-            onToggle = { vm.updateSettings { it.copy(sleepTimerFadeOutEnabled = !s.sleepTimerFadeOutEnabled) } },
+            title = viewModel.translate("sleepFade"),
+            description = viewModel.translate("sleepFadeDesc"),
+            isChecked = settings.sleepTimerFadeOutEnabled,
+            onToggle = { viewModel.updateSettings { it.copy(sleepTimerFadeOutEnabled = !settings.sleepTimerFadeOutEnabled) } },
         )
-        AnimatedVisibility(visible = s.sleepTimerFadeOutEnabled) {
-            SettingSlider(
-                title = vm.t("sleepFadeSeconds"),
-                value = s.sleepTimerFadeOutSeconds.toFloat(),
+        AnimatedVisibility(visible = settings.sleepTimerFadeOutEnabled) {
+            SettingsSlider(
+                title = viewModel.translate("sleepFadeSeconds"),
+                value = settings.sleepTimerFadeOutSeconds.toFloat(),
                 range = 0f..30f,
-                format = { vm.t("seconds", it.toInt()) },
+                format = { viewModel.translate("seconds", it.toInt()) },
                 quantize = { it.toInt().toFloat() },
-                onCommit = { v -> vm.updateSettings { it.copy(sleepTimerFadeOutSeconds = v.toInt()) } },
+                onCommit = { v -> viewModel.updateSettings { it.copy(sleepTimerFadeOutSeconds = v.toInt()) } },
             )
         }
         SwitchRow(
-            title = vm.t("autoUpdate"),
-            desc = vm.t("autoUpdateDesc"),
-            on = s.autoUpdateEnabled,
-            onToggle = { vm.updateSettings { it.copy(autoUpdateEnabled = !s.autoUpdateEnabled) } },
+            title = viewModel.translate("autoUpdate"),
+            description = viewModel.translate("autoUpdateDesc"),
+            isChecked = settings.autoUpdateEnabled,
+            onToggle = { viewModel.updateSettings { it.copy(autoUpdateEnabled = !settings.autoUpdateEnabled) } },
         )
         ActionRow(
             icon = Icons.Filled.Refresh,
-            title = vm.t("checkForUpdates"),
-            desc = vm.t("autoUpdateDesc"),
-            onClick = { vm.checkForUpdateNow() },
+            title = viewModel.translate("checkForUpdates"),
+            description = viewModel.translate("autoUpdateDesc"),
+            onClick = { viewModel.checkForUpdateNow() },
         )
-        ActionRow(icon = Icons.Filled.Refresh, title = vm.t("scanMusic"), desc = vm.t("autoScanDesc"), onClick = goScanner)
+        ActionRow(icon = Icons.Filled.Refresh, title = viewModel.translate("scanMusic"), description = viewModel.translate("autoScanDesc"), onClick = onNavigateToScanner)
 
-        SectionTitle(vm.t("other"))
-        // Without POST_NOTIFICATIONS (API 33+) shade/lock-screen controls never appear; tap follows DECISIONS (t).
-        val context = androidx.compose.ui.platform.LocalContext.current
-        var notificationsGranted by remember { mutableStateOf(areNotificationsGranted(context)) }
-        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-        androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
-            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                    notificationsGranted = areNotificationsGranted(context)
+        SettingsSectionTitle(viewModel.translate("other"))
+        // Without POST_NOTIFICATIONS (API 33+) shade controls never appear (DECISIONS (t)).
+        val context = LocalContext.current
+        var hasNotificationPermission by remember { mutableStateOf(areNotificationsGranted(context)) }
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    hasNotificationPermission = areNotificationsGranted(context)
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
-        val notificationLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-        ) { granted ->
+        val notificationLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { isGranted ->
             context.getSharedPreferences(
-                dev.pulse.kmp.MainActivity.PREFS_NAME, android.content.Context.MODE_PRIVATE,
-            ).edit().putBoolean(dev.pulse.kmp.MainActivity.KEY_NOTIFICATION_ASKED_V2, true).apply()
-            notificationsGranted = granted
-            if (granted) {
-                dev.pulse.kmp.playback.PlaybackStore.requestNotificationRefresh()
+                MainActivity.PERMISSION_PREFS_NAME, Context.MODE_PRIVATE,
+            ).edit().putBoolean(MainActivity.KEY_NOTIFICATION_ASKED, true).apply()
+            hasNotificationPermission = isGranted
+            if (isGranted) {
+                PlaybackStore.requestNotificationRefresh()
             }
         }
         ActionRow(
             icon = Icons.Filled.Notifications,
-            title = vm.t("notificationControls"),
-            desc = vm.t("notificationControlsDesc") + " · " +
-                if (notificationsGranted) vm.t("notificationGranted") else vm.t("notificationDenied"),
+            title = viewModel.translate("notificationControls"),
+            description = viewModel.translate("notificationControlsDesc") + " · " +
+                if (hasNotificationPermission) viewModel.translate("notificationGranted") else viewModel.translate("notificationDenied"),
             onClick = {
-                if (notificationsGranted) {
+                if (hasNotificationPermission) {
                     openNotificationSettings(context)
                 } else {
-                    val activity = context as? android.app.Activity
-                    val asked = context.getSharedPreferences(
-                        dev.pulse.kmp.MainActivity.PREFS_NAME, android.content.Context.MODE_PRIVATE,
-                    ).getBoolean(dev.pulse.kmp.MainActivity.KEY_NOTIFICATION_ASKED_V2, false)
-                    val rationale = activity != null &&
-                        androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
-                            activity, android.Manifest.permission.POST_NOTIFICATIONS,
+                    val activity = context as? Activity
+                    val hasAskedForPermission = context.getSharedPreferences(
+                        MainActivity.PERMISSION_PREFS_NAME, Context.MODE_PRIVATE,
+                    ).getBoolean(MainActivity.KEY_NOTIFICATION_ASKED, false)
+                    val shouldShowRationale = activity != null &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                            activity, Manifest.permission.POST_NOTIFICATIONS,
                         )
-                    when (dev.pulse.kmp.PermissionPolicy.settingsAction(asked, rationale)) {
-                        dev.pulse.kmp.PermissionPolicy.SettingsAction.REQUEST_DIALOG ->
-                            notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                        dev.pulse.kmp.PermissionPolicy.SettingsAction.OPEN_SYSTEM_SETTINGS ->
+                    when (PermissionPolicy.settingsAction(hasAskedForPermission, shouldShowRationale)) {
+                        PermissionPolicy.SettingsAction.REQUEST_DIALOG ->
+                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        PermissionPolicy.SettingsAction.OPEN_SYSTEM_SETTINGS ->
                             openNotificationSettings(context)
                     }
                 }
             },
         )
-        ActionRow(icon = Icons.Filled.Replay, title = vm.t("resetSettings"), desc = "", onClick = { confirmReset = true })
-        ActionRow(icon = Icons.Filled.Delete, title = vm.t("clearAllData"), desc = "", danger = true, onClick = { confirmClearAll = true })
+        ActionRow(icon = Icons.Filled.Replay, title = viewModel.translate("resetSettings"), description = "", onClick = { isResetConfirmationVisible = true })
+        ActionRow(icon = Icons.Filled.Delete, title = viewModel.translate("clearAllData"), description = "", isDanger = true, onClick = { isClearAllConfirmationVisible = true })
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(PulseTokens.Space5))
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Pulse", style = MaterialTheme.typography.titleMedium)
-            Text("${vm.t("version")} ${UpdateChecker.CURRENT_VERSION}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${viewModel.translate("version")} ${UpdateChecker.CURRENT_VERSION}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(PulseTokens.MiniPlayerClearance))
     }
 
-    if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { haptics.tap(); confirmReset = false },
-            title = { Text(vm.t("resetSettings")) },
-            text = { Text(vm.t("resetSettingsConfirm")) },
-            confirmButton = { PulseTextButton(kind = HapticKind.CONFIRM, onClick = { vm.resetSettings(); confirmReset = false }) { Text(vm.t("confirm")) } },
-            dismissButton = { PulseTextButton(onClick = { confirmReset = false }) { Text(vm.t("cancel")) } },
+    if (isResetConfirmationVisible) {
+        SettingsConfirmDialog(
+            viewModel = viewModel,
+            title = viewModel.translate("resetSettings"),
+            text = viewModel.translate("resetSettingsConfirm"),
+            confirmLabel = viewModel.translate("confirm"),
+            confirmKind = HapticKind.CONFIRM,
+            onConfirm = { viewModel.resetSettings(); isResetConfirmationVisible = false },
+            onDismiss = { isResetConfirmationVisible = false },
         )
     }
-    if (confirmOffClear) {
-        // Yes deletes saved positions; No keeps them (unused while OFF).
-        // Either way the mode switches to OFF; dismiss cancels the switch.
-        AlertDialog(
-            onDismissRequest = { haptics.tap(); confirmOffClear = false },
-            title = { Text(vm.t("playbackPositionOffClearTitle")) },
-            text = { Text(vm.t("playbackPositionOffClearBody")) },
-            confirmButton = {
-                PulseTextButton(kind = HapticKind.REJECT, onClick = {
-                    vm.clearSavedPositions()
-                    vm.updateSettings { it.copy(playbackPositionMode = "off") }
-                    confirmOffClear = false
-                }) { Text(vm.t("delete")) }
+    if (isOffClearConfirmationVisible) {
+        // Delete or keep saved positions; either way OFF applies, dismiss cancels.
+        SettingsConfirmDialog(
+            viewModel = viewModel,
+            title = viewModel.translate("playbackPositionOffClearTitle"),
+            text = viewModel.translate("playbackPositionOffClearBody"),
+            confirmLabel = viewModel.translate("delete"),
+            confirmKind = HapticKind.REJECT,
+            dismissLabel = viewModel.translate("keep"),
+            onConfirm = {
+                viewModel.clearSavedPositions()
+                viewModel.updateSettings { it.copy(playbackPositionMode = "off") }
+                isOffClearConfirmationVisible = false
             },
-            dismissButton = {
-                PulseTextButton(onClick = {
-                    vm.updateSettings { it.copy(playbackPositionMode = "off") }
-                    confirmOffClear = false
-                }) { Text(vm.t("keep")) }
+            onDismiss = {
+                viewModel.updateSettings { it.copy(playbackPositionMode = "off") }
+                isOffClearConfirmationVisible = false
             },
+            onDismissRequest = { isOffClearConfirmationVisible = false },
         )
     }
-    if (confirmClearAll) {
-        AlertDialog(
-            onDismissRequest = { haptics.tap(); confirmClearAll = false },
-            title = { Text(vm.t("clearAllData")) },
-            text = { Text(vm.t("clearAllDataConfirm")) },
-            confirmButton = { PulseTextButton(kind = HapticKind.REJECT, onClick = { vm.clearAllData(); confirmClearAll = false }) { Text(vm.t("delete")) } },
-            dismissButton = { PulseTextButton(onClick = { confirmClearAll = false }) { Text(vm.t("cancel")) } },
+    if (isClearAllConfirmationVisible) {
+        SettingsConfirmDialog(
+            viewModel = viewModel,
+            title = viewModel.translate("clearAllData"),
+            text = viewModel.translate("clearAllDataConfirm"),
+            confirmLabel = viewModel.translate("delete"),
+            confirmKind = HapticKind.REJECT,
+            onConfirm = { viewModel.clearAllData(); isClearAllConfirmationVisible = false },
+            onDismiss = { isClearAllConfirmationVisible = false },
         )
     }
 }
 
-private fun openNotificationSettings(context: android.content.Context) {
-    // ACTION_APP_NOTIFICATION_SETTINGS exists only on API 26+; older
-    // devices go to the app-details page, where the same toggles live.
-    val intent = if (android.os.Build.VERSION.SDK_INT >= 26) {
-        android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+private fun openNotificationSettings(context: Context) {
+    // The notification-settings action exists only on API 26+; older devices use app details.
+    val intent = if (Build.VERSION.SDK_INT >= 26) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     } else {
-        android.content.Intent(
-            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            android.net.Uri.parse("package:" + context.packageName),
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:" + context.packageName),
         )
     }
-    try { context.startActivity(intent) } catch (t: Throwable) { /* no settings app: ignore */ }
+    try { context.startActivity(intent) } catch (ignored: Throwable) { /* no settings app */ }
 }
 
 /** POST_NOTIFICATIONS is a runtime permission only on API 33+; before that it is always on. */
-private fun areNotificationsGranted(context: android.content.Context): Boolean {
-    if (android.os.Build.VERSION.SDK_INT < 33) return true
-    return androidx.core.content.ContextCompat.checkSelfPermission(
-        context, android.Manifest.permission.POST_NOTIFICATIONS,
-    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+private fun areNotificationsGranted(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < 33) return true
+    return ContextCompat.checkSelfPermission(
+        context, Manifest.permission.POST_NOTIFICATIONS,
+    ) == PackageManager.PERMISSION_GRANTED
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+private fun SettingsSectionTitle(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.titleSmall,
         color = pulsePalette.textSecondary,
-        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = PulseTokens.Space4, top = 20.dp, bottom = PulseTokens.Space2),
     )
 }
 
 @Composable
-private fun SettingSlider(
+private fun SettingsSlider(
     title: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
@@ -387,77 +409,73 @@ private fun SettingSlider(
     quantize: (Float) -> Float = { it },
     onCommit: (Float) -> Unit,
 ) {
-    // Local draft while dragging; commit once on release. Keep the draft
-    // until the committed value flows back, or the thumb bounces for a frame.
-    val draftState = remember(title) { mutableStateOf<Float?>(null) }
-    var draft by draftState
-    var draftCommitted by remember(title) { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(value, draft, draftCommitted) {
-        val pending = draft
-        if (pending != null) {
-            if (pending == value) {
-                draft = null; draftCommitted = false
-            } else if (draftCommitted) {
-                // Committed value should flow back almost immediately; if
-                // it never does, drop the draft instead of masking reality.
-                kotlinx.coroutines.delay(600L)
-                if (draftState.value == pending) draft = null
+    // Draft while dragging, commit on release; keep it until the value flows back.
+    val draftValueState = remember(title) { mutableStateOf<Float?>(null) }
+    var draftValue by draftValueState
+    var isDraftCommitted by remember(title) { mutableStateOf(false) }
+    LaunchedEffect(value, draftValue, isDraftCommitted) {
+        val pendingValue = draftValue
+        if (pendingValue != null) {
+            if (pendingValue == value) {
+                draftValue = null; isDraftCommitted = false
+            } else if (isDraftCommitted) {
+                // A committed value that never flows back must not mask reality.
+                delay(DRAFT_SETTLE_TIMEOUT_MS)
+                if (draftValueState.value == pendingValue) draftValue = null
             }
         }
     }
-    // Accessibility setProgress fires change+finished in one call, before
-    // recomposition can refresh the finished lambda's captured draft.
-    val valueState = androidx.compose.runtime.rememberUpdatedState(value)
-    val shown = draft ?: value
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+    // Accessibility setProgress fires change+finished before recomposition refreshes captures.
+    val valueState = rememberUpdatedState(value)
+    val displayedValue = draftValue ?: value
+    Column(Modifier.fillMaxWidth().padding(horizontal = PulseTokens.Space4, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth()) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(format(shown), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(format(displayedValue), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         PulseSlider(
-            value = shown,
-            onValueChange = { draftCommitted = false; draft = quantize(it) },
+            value = displayedValue,
+            onValueChange = { isDraftCommitted = false; draftValue = quantize(it) },
             onValueChangeFinished = {
-                val committed = draftState.value
-                if (committed != null && committed != valueState.value) {
-                    draftCommitted = true
-                    onCommit(committed)
+                val committedValue = draftValueState.value
+                if (committedValue != null && committedValue != valueState.value) {
+                    isDraftCommitted = true
+                    onCommit(committedValue)
                 } else {
-                    draft = null; draftCommitted = false
+                    draftValue = null; isDraftCommitted = false
                 }
             },
-            onValueChangeCancelled = { draft = null; draftCommitted = false },
+            onValueChangeCancelled = { draftValue = null; isDraftCommitted = false },
             valueRange = range,
             contentDescription = title,
         )
     }
 }
 
-private data class ModeOption(
-    val mode: dev.pulse.kmp.data.ResumeLogic.PositionMode,
+private data class PositionModeOption(
+    val mode: ResumeLogic.PositionMode,
     val stored: String,
     val titleKey: String,
     val descKey: String,
 )
 
-/** One radio option of the playback-position three-way choice. */
 @Composable
-private fun ModeRow(title: String, desc: String, selected: Boolean, onSelect: () -> Unit) {
+private fun PositionModeRow(title: String, description: String, isSelected: Boolean, onSelect: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = PulseTokens.Space2)
             .clip(RoundedCornerShape(PulseTokens.Radius2))
-            .background(if (selected) pulsePalette.interactive else Color.Transparent)
+            .background(if (isSelected) pulsePalette.interactive else Color.Transparent)
             .border(
                 1.dp,
-                if (selected) PulseTokens.Accent else pulsePalette.border,
+                if (isSelected) PulseTokens.Accent else pulsePalette.border,
                 RoundedCornerShape(PulseTokens.Radius2),
             )
             .semantics(mergeDescendants = true) {
                 role = Role.RadioButton
-                this.selected = selected
+                this.selected = isSelected
             }
             .pressScale(interaction, pressedScale = 0.99f)
             .pulseClickable(
@@ -472,16 +490,16 @@ private fun ModeRow(title: String, desc: String, selected: Boolean, onSelect: ()
             Text(
                 title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
             )
             Text(
-                desc,
+                description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = PulseTokens.Space1),
             )
         }
-        if (selected) {
+        if (isSelected) {
             Spacer(Modifier.width(PulseTokens.Space2))
             Icon(Icons.Filled.Check, contentDescription = null, tint = PulseTokens.Accent)
         }
@@ -489,49 +507,49 @@ private fun ModeRow(title: String, desc: String, selected: Boolean, onSelect: ()
 }
 
 @Composable
-private fun SwitchRow(title: String, desc: String, on: Boolean, onToggle: () -> Unit) {
+private fun SwitchRow(title: String, description: String, isChecked: Boolean, onToggle: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = PulseTokens.Space2)
             .clip(RoundedCornerShape(PulseTokens.Radius2))
             .semantics(mergeDescendants = true) {
-                toggleableState = if (on) ToggleableState.On else ToggleableState.Off
+                toggleableState = if (isChecked) ToggleableState.On else ToggleableState.Off
             }
             .pressScale(interaction, pressedScale = 0.99f)
             .pulseClickable(
-                kind = HapticPolicy.toggleKind(!on),
+                kind = HapticPolicy.kindForToggleState(!isChecked),
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Switch,
             ) { onToggle() }
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = PulseTokens.Space2, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (desc.isNotBlank()) {
-                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (description.isNotBlank()) {
+                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        PulseSwitch(checked = on, onCheckedChange = { onToggle() })
+        PulseSwitch(checked = isChecked, onCheckedChange = { onToggle() })
     }
 }
 
 @Composable
 private fun ActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
-    desc: String,
-    danger: Boolean = false,
+    description: String,
+    isDanger: Boolean = false,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = PulseTokens.Space2)
             .clip(RoundedCornerShape(PulseTokens.Radius2))
             .semantics(mergeDescendants = true) {}
             .pressScale(interaction, pressedScale = 0.99f)
@@ -540,19 +558,43 @@ private fun ActionRow(
                 indication = null,
                 role = Role.Button,
             ) { onClick() }
-            .padding(horizontal = 8.dp, vertical = 12.dp),
+            .padding(horizontal = PulseTokens.Space2, vertical = PulseTokens.Space3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-            if (desc.isNotBlank()) {
-                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(icon, contentDescription = null, tint = if (isDanger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f).padding(horizontal = PulseTokens.Space3)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (isDanger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            if (description.isNotBlank()) {
+                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-private fun trimSpeedLabel(s: Float): String =
-    if (s == s.toLong().toFloat()) s.toLong().toString() + ".0" else s.toString()
+
+private const val DRAFT_SETTLE_TIMEOUT_MS = 600L
+
+@Composable
+private fun SettingsConfirmDialog(
+    viewModel: AppViewModel,
+    title: String,
+    text: String,
+    confirmLabel: String,
+    confirmKind: HapticKind,
+    dismissLabel: String = viewModel.translate("cancel"),
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    onDismissRequest: () -> Unit = onDismiss,
+) {
+    val haptics = rememberPulseHaptics()
+    AlertDialog(
+        onDismissRequest = { haptics.tap(); onDismissRequest() },
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = {
+            PulseTextButton(kind = confirmKind, onClick = onConfirm) { Text(confirmLabel) }
+        },
+        dismissButton = { PulseTextButton(onClick = onDismiss) { Text(dismissLabel) } },
+    )
+}

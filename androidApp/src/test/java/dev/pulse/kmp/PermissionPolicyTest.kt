@@ -5,57 +5,57 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Permission auto-request policy (docs/DECISIONS.md (t)). Pins: upgrader with no V2 flag is auto-asked exactly once. */
+/** Auto-request policy (DECISIONS (t)): an unasked permission is auto-asked once. */
 class PermissionPolicyTest {
 
     @Test
     fun freshInstallAutoAsksNotification() {
-        assertTrue(PermissionPolicy.shouldAutoRequestNotification(34, granted = false, askedBefore = false))
+        assertTrue(PermissionPolicy.shouldAutoRequestNotification(34, isGranted = false, hasAskedBefore = false))
     }
 
     @Test
-    fun upgradeFromV105AutoAsksNotificationOnce() {
-        assertTrue(PermissionPolicy.shouldAutoRequestNotification(34, granted = false, askedBefore = false))
-        assertFalse(PermissionPolicy.shouldAutoRequestNotification(34, granted = false, askedBefore = true))
+    fun unaskedNotificationAutoAsksOnlyOnce() {
+        assertTrue(PermissionPolicy.shouldAutoRequestNotification(34, isGranted = false, hasAskedBefore = false))
+        assertFalse(PermissionPolicy.shouldAutoRequestNotification(34, isGranted = false, hasAskedBefore = true))
     }
 
     @Test
     fun grantedNotificationNeverAutoAsks() {
-        assertFalse(PermissionPolicy.shouldAutoRequestNotification(34, granted = true, askedBefore = false))
-        assertFalse(PermissionPolicy.shouldAutoRequestNotification(34, granted = true, askedBefore = true))
+        assertFalse(PermissionPolicy.shouldAutoRequestNotification(34, isGranted = true, hasAskedBefore = false))
+        assertFalse(PermissionPolicy.shouldAutoRequestNotification(34, isGranted = true, hasAskedBefore = true))
     }
 
     @Test
-    fun preAndroid13NeverAsksNotification() {
-        assertFalse(PermissionPolicy.shouldAutoRequestNotification(32, granted = false, askedBefore = false))
-        assertFalse(PermissionPolicy.shouldAutoRequestNotification(24, granted = false, askedBefore = false))
+    fun notificationNeverAutoAsksBeforeAndroid13() {
+        assertFalse(PermissionPolicy.shouldAutoRequestNotification(32, isGranted = false, hasAskedBefore = false))
+        assertFalse(PermissionPolicy.shouldAutoRequestNotification(24, isGranted = false, hasAskedBefore = false))
     }
 
     @Test
     fun freshInstallAutoAsksAudio() {
-        assertTrue(PermissionPolicy.shouldAutoRequestAudio(granted = false, askedBefore = false, shouldShowRationale = false))
+        assertTrue(PermissionPolicy.shouldAutoRequestAudio(isGranted = false, hasAskedBefore = false, shouldShowRationale = false))
     }
 
     @Test
     fun deniedOnceWithRationaleStillAutoAsksAudio() {
-        assertTrue(PermissionPolicy.shouldAutoRequestAudio(granted = false, askedBefore = true, shouldShowRationale = true))
+        assertTrue(PermissionPolicy.shouldAutoRequestAudio(isGranted = false, hasAskedBefore = true, shouldShowRationale = true))
     }
 
     @Test
-    fun permanentlyDeniedAudioIsNotBombarded() {
-        assertFalse(PermissionPolicy.shouldAutoRequestAudio(granted = false, askedBefore = true, shouldShowRationale = false))
+    fun permanentlyDeniedAudioNeverAutoAsks() {
+        assertFalse(PermissionPolicy.shouldAutoRequestAudio(isGranted = false, hasAskedBefore = true, shouldShowRationale = false))
     }
 
     @Test
     fun grantedAudioNeverAutoAsks() {
-        assertFalse(PermissionPolicy.shouldAutoRequestAudio(granted = true, askedBefore = true, shouldShowRationale = false))
+        assertFalse(PermissionPolicy.shouldAutoRequestAudio(isGranted = true, hasAskedBefore = true, shouldShowRationale = false))
     }
 
     @Test
     fun settingsRowRequestsDialogWhenNeverAsked() {
         assertEquals(
             PermissionPolicy.SettingsAction.REQUEST_DIALOG,
-            PermissionPolicy.settingsAction(askedBefore = false, shouldShowRationale = false),
+            PermissionPolicy.settingsAction(hasAskedBefore = false, shouldShowRationale = false),
         )
     }
 
@@ -63,7 +63,7 @@ class PermissionPolicyTest {
     fun settingsRowRequestsDialogWhenRationaleAvailable() {
         assertEquals(
             PermissionPolicy.SettingsAction.REQUEST_DIALOG,
-            PermissionPolicy.settingsAction(askedBefore = true, shouldShowRationale = true),
+            PermissionPolicy.settingsAction(hasAskedBefore = true, shouldShowRationale = true),
         )
     }
 
@@ -71,14 +71,14 @@ class PermissionPolicyTest {
     fun settingsRowOpensSystemSettingsWhenPermanentlyDenied() {
         assertEquals(
             PermissionPolicy.SettingsAction.OPEN_SYSTEM_SETTINGS,
-            PermissionPolicy.settingsAction(askedBefore = true, shouldShowRationale = false),
+            PermissionPolicy.settingsAction(hasAskedBefore = true, shouldShowRationale = false),
         )
     }
 
     @Test
-    fun permanentDenialDefinition() {
-        assertTrue(PermissionPolicy.isPermanentlyDenied(askedBefore = true, shouldShowRationale = false))
-        assertFalse(PermissionPolicy.isPermanentlyDenied(askedBefore = false, shouldShowRationale = false))
-        assertFalse(PermissionPolicy.isPermanentlyDenied(askedBefore = true, shouldShowRationale = true))
+    fun permanentDenialRequiresAskedAndNoRationale() {
+        assertTrue(PermissionPolicy.isPermanentlyDenied(hasAskedBefore = true, shouldShowRationale = false))
+        assertFalse(PermissionPolicy.isPermanentlyDenied(hasAskedBefore = false, shouldShowRationale = false))
+        assertFalse(PermissionPolicy.isPermanentlyDenied(hasAskedBefore = true, shouldShowRationale = true))
     }
 }

@@ -22,15 +22,15 @@ class TrackIndexTest {
         val index = TrackIndex(tracks)
         val queries = listOf("", "track", "音樂", "音乐", "hello world", "alice hello", "nomatch")
         for (key in SortTracks.KEYS) {
-            for (dir in listOf("asc", "desc")) {
+            for (direction in listOf("asc", "desc")) {
                 for (query in queries) {
-                    for (favOnly in listOf(false, true)) {
-                        val base = if (favOnly) tracks.filter { it.favorite } else tracks
-                        val expected = SortTracks.sort(TrackSearch.filter(base, query), key, dir)
+                    for (favoritesOnly in listOf(false, true)) {
+                        val candidates = if (favoritesOnly) tracks.filter { it.favorite } else tracks
+                        val expected = SortTracks.sort(TrackSearch.filter(candidates, query), key, direction)
                         assertEquals(
                             expected.map { it.id },
-                            index.visible(query, favOnly, key, dir).map { it.id },
-                            "key=$key dir=$dir query=$query favOnly=$favOnly",
+                            index.visible(query, favoritesOnly, key, direction).map { it.id },
+                            "key=$key dir=$direction query=$query favoritesOnly=$favoritesOnly",
                         )
                     }
                 }
@@ -40,8 +40,7 @@ class TrackIndexTest {
 
     @Test
     fun keywordCannotMatchAcrossFieldBoundary() {
-        // "helloworld" spans title/artist of track 5 only if fields were
-        // concatenated without a separator; it must not match.
+        // Fields must not match across their boundary.
         val index = TrackIndex(tracks)
         assertEquals(emptyList(), index.visible("helloworld", false, "title", "asc"))
         assertEquals(

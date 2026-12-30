@@ -5,44 +5,63 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-/** Artwork → ambient colour: desaturate 30% toward luma, scale toward black until white text keeps ≥4.5:1 contrast. Pure logic; decoding lives in Android layer. */
-data class Rgb(val r: Int, val g: Int, val b: Int)
+/** Pure ambient-color logic; artwork decoding lives in the Android layer. */
+data class Rgb(val red: Int, val green: Int, val blue: Int)
 
 object AmbientColor {
 
     val WHITE = Rgb(255, 255, 255)
 
-    /** sRGB relative luminance (WCAG 2.x). */
+    // WCAG 2.x luminance weights, shared by luminance and luma below.
+    private const val RED_WEIGHT = 0.2126
+    private const val GREEN_WEIGHT = 0.7152
+    private const val BLUE_WEIGHT = 0.0722
+
+    private const val DESATURATION_FRACTION = 0.3
+    private const val INITIAL_SCALE = 0.35
+    private const val SCALE_STEP = 0.85
+    private const val MIN_SCALE = 0.02
+    private const val MAX_DARKEN_STEPS = 10
+    private const val MIN_WHITE_CONTRAST = 4.5
+
     fun relativeLuminance(color: Rgb): Double {
-        fun channel(v: Int): Double {
-            val s = v / 255.0
-            return if (s <= 0.03928) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
+        fun linearizeChannel(channelValue: Int): Double {
+            val normalized = channelValue / 255.0
+            return if (normalized <= 0.03928) normalized / 12.92
+            else ((normalized + 0.055) / 1.055).pow(2.4)
         }
-        return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+        return RED_WEIGHT * linearizeChannel(color.red) +
+            GREEN_WEIGHT * linearizeChannel(color.green) +
+            BLUE_WEIGHT * linearizeChannel(color.blue)
     }
 
-    /** WCAG contrast ratio between two colours (1–21). */
     fun contrastRatio(a: Rgb, b: Rgb): Double {
-        val la = relativeLuminance(a)
-        val lb = relativeLuminance(b)
-        val hi = max(la, lb)
-        val lo = min(la, lb)
-        return (hi + 0.05) / (lo + 0.05)
+        val firstLuminance = relativeLuminance(a)
+        val secondLuminance = relativeLuminance(b)
+        val higher = max(firstLuminance, secondLuminance)
+        val lower = min(firstLuminance, secondLuminance)
+        return (higher + 0.05) / (lower + 0.05)
     }
 
-    /** Desaturate 30% toward luma, then scale (×0.85 steps) until white text reaches 4.5:1. */
+    /** Desaturate toward luma, then scale toward black until white text reaches 4.5:1. */
     fun darkenForAmbient(color: Rgb): Rgb {
-        val luma = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
-        fun desat(v: Int): Double = v + (luma - v) * 0.3
-        var scale = 0.35
-        var out = Triple(desat(color.r) * scale, desat(color.g) * scale, desat(color.b) * scale)
-        var i = 0
-        while (i < 10 && contrastRatio(WHITE, out.toRgb()) < 4.5 && scale > 0.02) {
-            scale *= 0.85
-            out = Triple(desat(color.r) * scale, desat(color.g) * scale, desat(color.b) * scale)
-            i++
+        val luma = RED_WEIGHT * color.red + GREEN_WEIGHT * color.green + BLUE_WEIGHT * color.blue
+        fun desaturate(channelValue: Int): Double =
+            channelValue + (luma - channelValue) * DESATURATION_FRACTION
+        fun scaled(scale: Double) =
+            Triple(desaturate(color.red) * scale, desaturate(color.green) * scale, desaturate(color.blue) * scale)
+
+        var scale = INITIAL_SCALE
+        var result = scaled(scale)
+        var step = 0
+        while (step < MAX_DARKEN_STEPS &&
+            contrastRatio(WHITE, result.toRgb()) < MIN_WHITE_CONTRAST && scale > MIN_SCALE
+        ) {
+            scale *= SCALE_STEP
+            result = scaled(scale)
+            step++
         }
-        return out.toRgb()
+        return result.toRgb()
     }
 
     private fun Triple<Double, Double, Double>.toRgb(): Rgb = Rgb(

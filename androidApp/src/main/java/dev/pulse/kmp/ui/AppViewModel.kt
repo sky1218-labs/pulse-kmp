@@ -61,17 +61,17 @@ sealed interface ScanState {
 /** Single state holder: library data, playback mirror, and all user actions. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val repo = LibraryRepository(app.filesDir)
+    private val libraryRepository = LibraryRepository(app.filesDir)
 
-    // SQLite is the position authority (docs/DECISIONS.md (m)); JSON keeps session state only.
+    // SQLite is the position authority (DECISIONS (m)); JSON keeps session state only.
     private val positionStore = PositionStore.getInstance(app)
 
     /** Legacy JSON positions were migrated; JSON copies still need clearing once. */
     private var legacyJsonPositionsPresent = false
 
     private val _data = MutableStateFlow(
-        repo.load().let { loaded ->
-            val state = repo.loadPlaybackState()
+        libraryRepository.load().let { loaded ->
+            val state = libraryRepository.loadPlaybackState()
             val withSession = if (state == null) {
                 loaded
             } else {
@@ -81,7 +81,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     lastPositionMs = state.lastPositionMs,
                 )
             }
-            val dbPositions = try {
+            val databasePositions = try {
                 val imported = positionStore.migratePositions(
                     ResumeLogic.mergePositions(state?.positions ?: emptyMap(), loaded.positions),
                 )
@@ -91,11 +91,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 legacyJsonPositionsPresent =
                     loaded.positions.isNotEmpty() || (state?.positions?.isNotEmpty() == true)
                 positionStore.getAll()
-            } catch (t: Throwable) {
-                android.util.Log.e("PulseAppViewModel", "position store init failed, using JSON copy", t)
+            } catch (error: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "position store init failed, using JSON copy", error)
                 ResumeLogic.mergePositions(state?.positions ?: emptyMap(), loaded.positions)
             }
-            withSession.copy(positions = dbPositions)
+            withSession.copy(positions = databasePositions)
         },
     )
     val data: StateFlow<LibraryData> = _data.asStateFlow()
@@ -121,10 +121,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _snapshot = MutableStateFlow(PlaybackSnapshot())
     val snapshot: StateFlow<PlaybackSnapshot> = _snapshot.asStateFlow()
 
-    /** Current track + play intent, seeded so lists highlight on frame one
-     *  without reading StateFlow.value inside composition. Intent
-     *  (playWhenReady), not isPlaying: buffering/focus-ducked playback
-     *  must still show the pause icon. */
+    /** Current track + play intent (not isPlaying: buffering must still show pause). */
     val currentPlaying: StateFlow<Pair<String, Boolean>> = _snapshot
         .map { it.currentId to it.playWhenReady }
         .distinctUntilChanged()
@@ -135,12 +132,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Actually audible right now; drives equalizer/artwork animation only. */
     val isPlayingNow: StateFlow<Boolean> = _snapshot
-        .map { it.playing }
+        .map { it.isPlaying }
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, _snapshot.value.playing)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _snapshot.value.isPlaying)
 
-    /** MiniPlayer progress fraction only, so position ticks recompose
-     *  the progress bar leaf instead of the whole pill (with blur). */
+    /** Progress fraction only, so ticks recompose the bar leaf, not the whole pill. */
     val progressFraction: StateFlow<Float> = _snapshot
         .map {
             if (it.durationMs > 0L) {
@@ -222,8 +218,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (generation != writeGeneration) return@launch
             try {
                 block()
-            } catch (t: Throwable) {
-                android.util.Log.e("PulseAppViewModel", "serialized write failed", t)
+            } catch (error: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "serialized write failed", error)
             }
         }
     }
@@ -232,9 +228,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingClearData: LibraryData? = null
     private var lastPositionSaveAt = 0L
 
-    // Last progress actually written, so unchanged periodic saves
-    // (paused/background) skip the file write, the SQLite upsert and
-    // the _data copy entirely instead of rewriting every tick.
+    // Last progress written; unchanged periodic saves skip all writes.
     private var lastPersistedSession: PlaybackStateData? = null
     private var lastPersistedTrackId: String = ""
     private var lastPersistedPositionMs: Long = -1L
@@ -300,8 +294,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Also start the service so MediaNotificationManager can promote it to foreground.
             try {
                 app.startService(android.content.Intent(app, PulsePlaybackService::class.java))
-            } catch (t: Throwable) {
-                android.util.Log.e("PulseAppViewModel", "startService playback failed", t)
+            } catch (error: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "startService playback failed", error)
             }
             val token = SessionToken(app, ComponentName(app, PulsePlaybackService::class.java))
             controllerFuture = MediaController.Builder(app, token).buildAsync()
@@ -312,21 +306,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         android.util.Log.i("PulseAppViewModel", "MediaController connected")
                     } catch (e: ExecutionException) {
                         android.util.Log.e("PulseAppViewModel", "MediaController connect failed (execution)", e)
-                        controllerFuture = null /* retry on next play */
-                    } catch (t: Throwable) {
-                        android.util.Log.e("PulseAppViewModel", "MediaController connect failed", t)
+                        controllerFuture = null // retry on next play
+                    } catch (error: Throwable) {
+                        android.util.Log.e("PulseAppViewModel", "MediaController connect failed", error)
                         controllerFuture = null
                     }
                 },
                 { it.run() },
             )
-        } catch (t: Throwable) {
-            android.util.Log.e("PulseAppViewModel", "MediaController connect failed", t)
+        } catch (error: Throwable) {
+            android.util.Log.e("PulseAppViewModel", "MediaController connect failed", error)
             controllerFuture = null
         }
     }
 
-    fun t(key: String, vararg args: Any): String = Strings.t(_data.value.settings.locale, key, *args)
+    fun translate(key: String, vararg args: Any): String = Strings.translate(_data.value.settings.locale, key, *args)
 
     val currentTrack: Track?
         get() {
@@ -350,20 +344,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // Background init work must degrade, never crash launch.
-    private val startupExceptionHandler = CoroutineExceptionHandler { _, t ->
-        android.util.Log.e("PulseAppViewModel", "background startup work failed", t)
+    private val startupExceptionHandler = CoroutineExceptionHandler { _, error ->
+        android.util.Log.e("PulseAppViewModel", "background startup work failed", error)
     }
 
     init {
         try {
             PlaybackStore.setAppContext(app)
-            PlaybackStore.updateRepeatModePref(_data.value.settings.repeatMode)
-            PlaybackStore.updateShufflePref(_data.value.settings.shuffleEnabled)
-            PlaybackStore.updateSkipPrefs(
+            PlaybackStore.updateRepeatModePreference(_data.value.settings.repeatMode)
+            PlaybackStore.updateShufflePreference(_data.value.settings.shuffleEnabled)
+            PlaybackStore.updateSkipPreferences(
                 _data.value.settings.skipForwardSeconds,
                 _data.value.settings.skipBackwardSeconds,
             )
-            PlaybackStore.updatePositionModePref(positionMode())
+            PlaybackStore.updatePositionModePreference(positionMode())
             PlaybackStore.updateSavedPositions(_data.value.positions)
             // Notification heart routes through the same toggle as the UI.
             PlaybackStore.onToggleFavoriteRequest = { id -> toggleFavorite(id) }
@@ -398,34 +392,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (PlaybackStore.sleepDeadlineMs > 0L) {
                 _sleepDeadline.value = PlaybackStore.sleepDeadlineMs
             }
-        } catch (t: Throwable) {
-            android.util.Log.e("PulseAppViewModel", "playback prefs init failed", t)
+        } catch (error: Throwable) {
+            android.util.Log.e("PulseAppViewModel", "playback prefs init failed", error)
         }
 
-        // Transport goes through PlaybackStore directly (same process).
         ensureController()
 
-        // Auto-scan: docs/DECISIONS.md (g).
+        // Auto-scan: DECISIONS (g).
         try {
             app.contentResolver.registerContentObserver(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 true,
                 mediaObserver,
             )
-        } catch (t: Throwable) {
-            android.util.Log.e("PulseAppViewModel", "MediaStore observer registration failed", t)
+        } catch (error: Throwable) {
+            android.util.Log.e("PulseAppViewModel", "MediaStore observer registration failed", error)
         }
 
-        // Event-driven save: docs/DECISIONS.md (f).
+        // Event-driven save: DECISIONS (f).
         PlaybackStore.onStateChanged = {
             refreshSnapshot()
             persistPlaybackProgress()
         }
 
-        // Outgoing-position saves from the service (any controller's
-        // switch/pause): docs/DECISIONS.md (af).
-        PlaybackStore.onPersistOutgoingPosition = { trackId, positionMs, durationMs, ended ->
-            persistOutgoingFromService(trackId, positionMs, durationMs, ended)
+        // Outgoing-position saves from the service (DECISIONS (af)).
+        PlaybackStore.onPersistOutgoingPosition = { trackId, positionMs, durationMs, hasEnded ->
+            persistOutgoingFromService(trackId, positionMs, durationMs, hasEnded)
         }
         PlaybackStore.onPromptChanged = { prompt -> _resumePrompt.value = prompt }
         PlaybackStore.onPromptRestart = { trackId ->
@@ -437,21 +429,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _sleepDeadline.value = 0L
             _sleepEndOfTrack.value = false
         }
-        // Explicit seek (any controller): arm the guard to the chosen target
-        // and persist the target directly — a snapshot taken before the seek
-        // lands must never be force-saved over it.
+        // Explicit seek: persist the target directly so a pre-seek snapshot cannot overwrite it.
         PlaybackStore.onExplicitSeek = { trackId, targetMs ->
             persistSeekTarget(trackId, targetMs)
         }
 
         if (legacyJsonPositionsPresent) {
-            // Migration done: erase JSON position copies so they can never
-            // resurrect a deleted/rewound SQLite position on a later launch.
+            // Erase JSON position copies so they cannot resurrect a SQLite position.
             legacyJsonPositionsPresent = false
             launchWrite {
-                repo.save(_data.value)
+                libraryRepository.save(_data.value)
                 val d = _data.value
-                repo.savePlaybackState(
+                libraryRepository.savePlaybackState(
                     PlaybackStateData(
                         lastQueueIds = d.lastQueueIds,
                         lastCurrentId = d.lastCurrentId,
@@ -467,16 +456,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (d.lastQueueIds.isNotEmpty()) {
                 val byId = d.tracks.associateBy { it.id }
                 val restored = d.lastQueueIds.mapNotNull { byId[it] }
-                val foundIdx = restored.indexOfFirst { it.id == d.lastCurrentId }
-                val startIdx = foundIdx.coerceAtLeast(0)
+                val foundIndex = restored.indexOfFirst { it.id == d.lastCurrentId }
+                val startIndex = foundIndex.coerceAtLeast(0)
                 // Current track gone: never apply its position to the first track.
-                val startPositionMs = if (foundIdx >= 0) {
+                val startPositionMs = if (foundIndex >= 0) {
                     dev.pulse.kmp.data.ResumeLogic.restorePositionMs(
                         savedPositionMs = d.positions[d.lastCurrentId],
                         sessionPositionMs = d.lastPositionMs,
-                        records = dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
+                        recordsPositions = dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
                             d.settings.playbackPositionMode, d.settings.resumePlaybackOnTrackTap,
-                        ).records,
+                        ).recordsPositions,
                     )
                 } else {
                     0L
@@ -484,23 +473,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (restored.isNotEmpty()) {
                     val snap = PlaybackStore.snapshot()
                     if (!ResumeLogic.sessionRestoreNeedsQueue(
-                            snap.playerBound, snap.currentId, restored.map { it.id },
+                            snap.isPlayerBound, snap.currentId, restored.map { it.id },
                         )
                     ) {
-                        // UI recreated while playback continued: sync state
-                        // only, never rebuild the live queue.
+                        // UI recreated mid-playback: sync state only, never rebuild the live queue.
                         _queue.value = restored
                         _selectedTrack.value =
                             restored.firstOrNull { it.id == snap.currentId }
-                                ?: restored.getOrNull(startIdx)
+                                ?: restored.getOrNull(startIndex)
                         _snapshot.value = snap
                     } else {
                         _queue.value = restored
-                        _selectedTrack.value = restored.getOrNull(startIdx)
-                        if (foundIdx >= 0) armResumeGuard(d.lastCurrentId, startPositionMs)
+                        _selectedTrack.value = restored.getOrNull(startIndex)
+                        if (foundIndex >= 0) armResumeGuard(d.lastCurrentId, startPositionMs)
                         PlaybackStore.setQueue(
                             restored.map { it.toQueueItem() },
-                            startIdx,
+                            startIndex,
                             startPositionMs,
                             autoplay = d.settings.autoResume,
                             suppressPrompt = true,
@@ -510,8 +498,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-        } catch (t: Throwable) {
-            android.util.Log.e("PulseAppViewModel", "session restore failed, starting empty", t)
+        } catch (error: Throwable) {
+            android.util.Log.e("PulseAppViewModel", "session restore failed, starting empty", error)
             _queue.value = emptyList()
         }
 
@@ -520,21 +508,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     refreshSnapshot()
                     persistPlaybackProgress()
-                } catch (t: Throwable) {
-                    android.util.Log.e("PulseAppViewModel", "snapshot loop tick failed", t)
+                } catch (error: Throwable) {
+                    android.util.Log.e("PulseAppViewModel", "snapshot loop tick failed", error)
                 }
                 // Background: slow tick only (DECISIONS (u)).
                 delay(
                     when {
                         !uiForeground -> BACKGROUND_TICK_MS
-                        _snapshot.value.playing -> 500L
-                        else -> 2000L
+                        _snapshot.value.isPlaying -> FOREGROUND_PLAYING_TICK_MS
+                        else -> FOREGROUND_IDLE_TICK_MS
                     },
                 )
             }
         }
 
-        // Drop stale update APKs.
         viewModelScope.launch(Dispatchers.IO) {
             Updater.cleanupOldUpdates(getApplication(), keepVersion = null)
         }
@@ -549,25 +536,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             pendingClearData = null
             try {
                 positionStore.clearAll()
-                repo.clearPlaybackState()
-                repo.save(cleared)
-            } catch (t: Throwable) {
-                android.util.Log.e("PulseAppViewModel", "pending clear flush failed", t)
+                libraryRepository.clearPlaybackState()
+                libraryRepository.save(cleared)
+            } catch (error: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "pending clear flush failed", error)
             }
         }
         // Final progress + pending debounced library save, synchronously.
         saveJob?.cancel()
         saveGeneration++
-        try { persistPlaybackProgress(force = true, sync = true) } catch (t: Throwable) {
-            android.util.Log.e("PulseAppViewModel", "final progress flush failed", t)
+        try { persistPlaybackProgress(force = true, sync = true) } catch (error: Throwable) {
+            android.util.Log.e("PulseAppViewModel", "final progress flush failed", error)
         }
-        try { repo.save(_data.value) } catch (t: Throwable) {
-            android.util.Log.e("PulseAppViewModel", "final library flush failed", t)
+        try { libraryRepository.save(_data.value) } catch (error: Throwable) {
+            android.util.Log.e("PulseAppViewModel", "final library flush failed", error)
         }
         writeDispatcher.close()
         try {
             controllerFuture?.let { MediaController.releaseFuture(it) }
-        } catch (t: Throwable) {
+        } catch (error: Throwable) {
             // Releasing a dead controller must not crash teardown.
         }
         PlaybackStore.onStateChanged = null
@@ -585,7 +572,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         observerHandler.removeCallbacks(observerScan)
         try {
             getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
-        } catch (t: Throwable) {
+        } catch (error: Throwable) {
             // Teardown must not crash.
         }
         super.onCleared()
@@ -594,11 +581,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshSnapshot() {
         val snap = PlaybackStore.snapshot()
         _snapshot.value = snap
-        // Track changed (possibly via notification/headset): protect the
-        // new track's saved position from near-zero reports until playback
-        // passes it — a skip-back restart at 0 must not erase the resume
-        // point (DECISIONS (af)).
-        if (snap.playerBound && snap.currentId.isNotBlank() && snap.currentId != lastSnapshotTrackId) {
+        // Track changed: near-zero reports must not erase the resume point (DECISIONS (af)).
+        if (snap.isPlayerBound && snap.currentId.isNotBlank() && snap.currentId != lastSnapshotTrackId) {
             lastSnapshotTrackId = snap.currentId
             _data.value.positions[snap.currentId]?.let { saved ->
                 if (snap.positionMs < saved) armResumeGuard(snap.currentId, saved)
@@ -608,25 +592,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_sleepDeadline.value != PlaybackStore.sleepDeadlineMs) {
             _sleepDeadline.value = PlaybackStore.sleepDeadlineMs
         }
-        if (_sleepEndOfTrack.value != PlaybackStore.stopAtTrackEnd) {
-            _sleepEndOfTrack.value = PlaybackStore.stopAtTrackEnd
+        if (_sleepEndOfTrack.value != PlaybackStore.isStopAtTrackEndEnabled) {
+            _sleepEndOfTrack.value = PlaybackStore.isStopAtTrackEndEnabled
         }
     }
 
-    /**
-     * Persist progress (docs/DECISIONS.md (f)). [force] bypasses the 5s throttle;
-     * [sync] writes on the caller thread for teardown. Unbound snapshots and
-     * guard-blocked reports must never overwrite a saved position.
-     */
+    /** Persist progress (DECISIONS (f)); unbound/guard-blocked reports never overwrite a saved position. */
     private fun persistPlaybackProgress(force: Boolean = false, sync: Boolean = false) {
         val snap = _snapshot.value
-        if (!ResumeLogic.mayPersist(snap.playerBound, snap.currentId)) return
-        if (!positionMode().records) {
-            // Recording off: keep the session queue/current fresh but
-            // store no position (saved positions stay untouched), so a
-            // relaunch starts the track from the beginning.
+        if (!ResumeLogic.mayPersist(snap.isPlayerBound, snap.currentId)) return
+        if (!positionMode().recordsPositions) {
+            // Recording off: keep the session fresh but store no position.
             val nowOff = System.currentTimeMillis()
-            if (!force && nowOff - lastPositionSaveAt < 5000L) return
+            if (!force && nowOff - lastPositionSaveAt < POSITION_SAVE_THROTTLE_MS) return
             lastPositionSaveAt = nowOff
             val stateOff = PlaybackStateData(
                 positions = emptyMap(),
@@ -649,24 +627,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             if (sync) {
-                repo.savePlaybackState(stateOff)
+                libraryRepository.savePlaybackState(stateOff)
             } else {
-                launchWrite { repo.savePlaybackState(stateOff, fsync = force) }
+                launchWrite { libraryRepository.savePlaybackState(stateOff, shouldFsync = force) }
             }
             return
         }
-        if (ResumeLogic.guardBlocksSave(guardTrackId, guardPositionMs, snap.currentId, snap.positionMs, snap.ended)) return
+        if (ResumeLogic.guardBlocksSave(guardTrackId, guardPositionMs, snap.currentId, snap.positionMs, snap.hasEnded)) return
         if (ResumeLogic.guardSatisfied(guardPositionMs, snap.positionMs) && guardTrackId == snap.currentId) {
             guardTrackId = null
             guardPositionMs = 0L
         }
-        val now = System.currentTimeMillis()
-        if (!force && now - lastPositionSaveAt < 5000L) return
+        val nowMs = System.currentTimeMillis()
+        if (!force && now - lastPositionSaveAt < POSITION_SAVE_THROTTLE_MS) return
         lastPositionSaveAt = now
         val queueIds = currentQueueIds()
-        val clear = ResumeLogic.shouldClearOnSave(snap.positionMs, snap.durationMs, snap.ended)
-        // A zero report (track just restarted at 0) must never overwrite a
-        // saved resume point; PositionStore.upsert already ignores <= 0.
+        val clear = ResumeLogic.shouldClearOnSave(snap.positionMs, snap.durationMs, snap.hasEnded)
+        // A zero report must never overwrite a saved resume point.
         val newPositions = when {
             clear -> _data.value.positions - snap.currentId
             snap.positionMs > 0L -> _data.value.positions + (snap.currentId to snap.positionMs)
@@ -683,16 +660,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val sessionChanged = state != lastPersistedSession
         val positionChanged = snap.currentId != lastPersistedTrackId ||
             savedPosition != lastPersistedPositionMs
-        // Unchanged (paused/background tick): the persisted copy is
-        // already correct, so skip the write, the upsert and the
-        // _data copy. Forced saves still write when anything changed
-        // (DECISIONS (af)); teardown sync always writes.
+        // Unchanged tick: skip write/upsert/copy; teardown sync always writes (DECISIONS (af)).
         if (!sync && !sessionChanged && !positionChanged) return
         lastPersistedSession = state
         lastPersistedTrackId = snap.currentId
         lastPersistedPositionMs = savedPosition
-        // Sync in-memory copy without scheduling a full library.json write,
-        // and only when a field actually changed (no whole-app recompose).
+        // Sync in-memory copy only on change, without a full library.json write.
         val current = _data.value
         if (current.positions != newPositions ||
             current.lastQueueIds != queueIds ||
@@ -712,12 +685,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     if (clear) positionStore.delete(snap.currentId)
                     else positionStore.upsert(snap.currentId, snap.positionMs)
-                } catch (t: Throwable) {
-                    android.util.Log.e("PulseAppViewModel", "position upsert failed", t)
+                } catch (error: Throwable) {
+                    android.util.Log.e("PulseAppViewModel", "position upsert failed", error)
                 }
             }
             // Periodic writes skip fsync; forced/teardown writes keep it.
-            repo.savePlaybackState(state, fsync = force || sync)
+            libraryRepository.savePlaybackState(state, shouldFsync = force || sync)
         }
         if (sync) {
             writeAll()
@@ -740,24 +713,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Persist the outgoing track's final position before a switch. */
     private fun persistOutgoingPosition() {
         val snap = _snapshot.value
-        if (!ResumeLogic.mayPersist(snap.playerBound, snap.currentId)) return
+        if (!ResumeLogic.mayPersist(snap.isPlayerBound, snap.currentId)) return
         persistPlaybackProgress(force = true)
     }
 
-    /**
-     * Service-reported outgoing save (switch/pause from any controller,
-     * DECISIONS (af)). Writes only the per-track position — session state
-     * (lastCurrentId etc.) stays owned by [persistPlaybackProgress], which
-     * already points at the incoming track. Guard rules apply unchanged.
-     */
-    private fun persistOutgoingFromService(trackId: String, positionMs: Long, durationMs: Long, ended: Boolean) {
-        if (!positionMode().records) return
-        if (ResumeLogic.guardBlocksSave(guardTrackId, guardPositionMs, trackId, positionMs, ended)) return
-        val action = ResumeLogic.outgoingAction(positionMs, durationMs, ended)
+    /** Service-reported outgoing save (DECISIONS (af)); writes only the per-track position. */
+    private fun persistOutgoingFromService(trackId: String, positionMs: Long, durationMs: Long, hasEnded: Boolean) {
+        if (!positionMode().recordsPositions) return
+        if (ResumeLogic.guardBlocksSave(guardTrackId, guardPositionMs, trackId, positionMs, hasEnded)) return
+        val action = ResumeLogic.outgoingAction(positionMs, durationMs, hasEnded)
         if (action == ResumeLogic.OutgoingAction.SKIP) return
         val clear = action == ResumeLogic.OutgoingAction.CLEAR
-        // Already persisted at this exact position: skip the write
-        // and the _data copy (the log line below stays as evidence).
+        // Already persisted at this position: skip the write.
         val alreadySaved = if (clear) {
             trackId !in _data.value.positions
         } else {
@@ -780,8 +747,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         launchWrite {
             try {
                 if (clear) positionStore.delete(trackId) else positionStore.upsert(trackId, positionMs)
-            } catch (t: Throwable) {
-                android.util.Log.e("PulseAppViewModel", "outgoing position save failed", t)
+            } catch (error: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "outgoing position save failed", error)
             }
         }
         android.util.Log.i(
@@ -795,11 +762,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val generation = ++saveGeneration
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
-            delay(800L)
+            delay(LIBRARY_SAVE_DEBOUNCE_MS)
             val snapshotData = _data.value
             withContext(writeDispatcher) {
                 // A newer update (or teardown flush) supersedes this snapshot.
-                if (generation == saveGeneration) repo.save(snapshotData)
+                if (generation == saveGeneration) libraryRepository.save(snapshotData)
             }
         }
     }
@@ -808,12 +775,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val generation = ++toastGeneration
         _toast.value = message
         viewModelScope.launch {
-            delay(2200L)
+            delay(TOAST_DURATION_MS)
             if (generation == toastGeneration) _toast.value = null
         }
     }
-
-    // playback
 
     private fun Track.toQueueItem() = QueueItemData(
         id = id, uri = playableUri, title = displayTitle, artist = artist, album = album, durationMs = durationMs,
@@ -825,7 +790,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             persistOutgoingPosition()
         }
         val list = if (queueTracks.any { it.id == track.id }) queueTracks else listOf(track) + queueTracks
-        val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        val trackIndex = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         _queue.value = list
         _selectedTrack.value = track
         ensureController()
@@ -833,7 +798,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Already-loaded track: keep playing; never seek to 0 on tap.
         if (track.id == _snapshot.value.currentId && PlaybackStore.queueReadyForSeek(ids)) {
             if (!_snapshot.value.playWhenReady) {
-                _snapshot.value = _snapshot.value.copy(playing = true, playWhenReady = true)
+                _snapshot.value = _snapshot.value.copy(isPlaying = true, playWhenReady = true)
                 PlaybackStore.playFromUser()
             }
             return
@@ -849,9 +814,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         android.util.Log.i("PulseAppViewModel", "playTrack id=" + track.id + " resumeStart=" + start)
         // Rebuilding same playlist keeps current item; seek instead, rebuild only if list changed.
         if (PlaybackStore.queueReadyForSeek(ids)) {
-            PlaybackStore.seekToIndex(idx, start, autoplay = true)
+            PlaybackStore.seekToIndex(trackIndex, start, autoplay = true)
         } else {
-            PlaybackStore.setQueue(list.map { it.toQueueItem() }, idx, start, autoplay = true)
+            PlaybackStore.setQueue(list.map { it.toQueueItem() }, trackIndex, start, autoplay = true)
         }
         PlaybackStore.setVolume(_volume.value)
         PlaybackStore.setSpeed(_speed.value)
@@ -860,23 +825,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Saved position used as-is; only near-end restarts. */
     private fun resumePositionMs(track: Track): Long =
         ResumeLogic.resolveResume(
-            savedMs = _data.value.positions[track.id],
+            savedPositionMs = _data.value.positions[track.id],
             durationMs = track.durationMs,
-            resumeEnabled = positionMode().records,
+            resumeEnabled = positionMode().recordsPositions,
         )
 
     fun jumpToQueueTrack(track: Track) {
-        val q = _queue.value
-        if (q.any { it.id == track.id }) playTrack(track, q)
-        else playTrack(track, q + track)
+        val queueTracks = _queue.value
+        if (queueTracks.any { it.id == track.id }) playTrack(track, queueTracks)
+        else playTrack(track, queueTracks + track)
     }
 
     fun togglePlay() {
         // Play intent, not isPlaying: while buffering or focus-ducked
         // isPlaying is false but the user means pause.
-        val playing = _snapshot.value.playWhenReady
-        _snapshot.value = _snapshot.value.copy(playing = !playing, playWhenReady = !playing)
-        if (playing) {
+        val hasPlayIntent = _snapshot.value.playWhenReady
+        _snapshot.value = _snapshot.value.copy(isPlaying = !hasPlayIntent, playWhenReady = !hasPlayIntent)
+        if (hasPlayIntent) {
             PlaybackStore.pause()
             // Pause must survive process kill: save now. A real position
             // means the stale resume guard must not block this save.
@@ -902,9 +867,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         persistOutgoingPosition()
         PlaybackStore.previous()
     }
-    fun seekTo(ms: Long) {
+    fun seekTo(positionMs: Long) {
         // onExplicitSeek arms the guard + persists the target.
-        PlaybackStore.seekTo(ms)
+        PlaybackStore.seekTo(positionMs)
     }
 
     fun seekBy(deltaMs: Long) {
@@ -913,10 +878,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Persist an explicit seek target now; guard armed to it until playback passes it. */
     private fun persistSeekTarget(trackId: String, targetMs: Long) {
-        if (!positionMode().records) return
+        if (!positionMode().recordsPositions) return
         val duration = _data.value.tracks.firstOrNull { it.id == trackId }?.durationMs ?: 0L
         val clear = targetMs <= 0L ||
-            ResumeLogic.shouldClearOnSave(targetMs, duration, ended = false)
+            ResumeLogic.shouldClearOnSave(targetMs, duration, hasEnded = false)
         if (clear) clearResumeGuard() else armResumeGuard(trackId, targetMs)
         val saved = if (clear) 0L else targetMs
         _data.value = _data.value.copy(
@@ -930,10 +895,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         launchWrite {
             try {
                 if (clear) positionStore.delete(trackId) else positionStore.upsert(trackId, targetMs)
-            } catch (t: Throwable) {
-                android.util.Log.e("PulseAppViewModel", "seek target save failed", t)
+            } catch (error: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "seek target save failed", error)
             }
-            repo.savePlaybackState(
+            libraryRepository.savePlaybackState(
                 PlaybackStateData(
                     lastQueueIds = queueIds,
                     lastCurrentId = trackId,
@@ -944,29 +909,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Live volume only; [commitVolume] persists on slider release. */
-    fun setVolume(v: Float) {
-        _volume.value = v.coerceIn(0f, 1f)
+    fun setVolume(volume: Float) {
+        _volume.value = volume.coerceIn(0f, 1f)
         PlaybackStore.setVolume(_volume.value)
     }
 
     fun commitVolume() {
-        val v = _volume.value
-        if (v == _data.value.settings.defaultVolume) return
-        _data.value = _data.value.copy(settings = _data.value.settings.copy(defaultVolume = v))
+        val volume = _volume.value
+        if (volume == _data.value.settings.defaultVolume) return
+        _data.value = _data.value.copy(settings = _data.value.settings.copy(defaultVolume = volume))
         flushLibrarySaveNow()
     }
 
     /** Live speed only; [commitSpeed] persists on slider release / chip tap. */
-    fun setSpeed(s: Float) {
-        _speed.value = s.coerceIn(0.5f, 2.0f)
+    fun setSpeed(speed: Float) {
+        _speed.value = speed.coerceIn(0.5f, 2.0f)
         PlaybackStore.setSpeed(_speed.value)
     }
 
     fun commitSpeed() {
-        val s = _speed.value
-        if (s == _data.value.settings.defaultPlaybackSpeed) return
+        val speed = _speed.value
+        if (speed == _data.value.settings.defaultPlaybackSpeed) return
         _data.value = _data.value.copy(
-            settings = _data.value.settings.copy(defaultPlaybackSpeed = s),
+            settings = _data.value.settings.copy(defaultPlaybackSpeed = speed),
         )
         flushLibrarySaveNow()
     }
@@ -976,7 +941,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         saveJob?.cancel()
         saveGeneration++
         val snapshotData = _data.value
-        launchWrite { repo.save(snapshotData) }
+        launchWrite { libraryRepository.save(snapshotData) }
     }
 
     fun cycleRepeat() {
@@ -986,13 +951,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> "all"
         }
         updateSettings { it.copy(repeatMode = next) }
-        PlaybackStore.updateRepeatModePref(next)
+        PlaybackStore.updateRepeatModePreference(next)
     }
 
     fun toggleShuffle() {
         val next = !_data.value.settings.shuffleEnabled
         updateSettings { it.copy(shuffleEnabled = next) }
-        PlaybackStore.updateShufflePref(next)
+        PlaybackStore.updateShufflePreference(next)
     }
 
     fun playNext(track: Track) {
@@ -1002,8 +967,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val without = _queue.value.filter { it.id != track.id }
-        val curIdx = without.indexOfFirst { it.id == current.id }
-        val next = without.toMutableList().apply { add(curIdx + 1, track) }
+        val currentIndex = without.indexOfFirst { it.id == current.id }
+        val next = without.toMutableList().apply { add(currentIndex + 1, track) }
         _queue.value = next
         PlaybackStore.syncQueue(next.map { it.toQueueItem() })
     }
@@ -1019,15 +984,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.syncQueue(next.map { it.toQueueItem() })
     }
 
-    // sleep timer
-
-    fun startSleepTimed(ms: Long) {
-        val s = _data.value.settings
-        val deadline = System.currentTimeMillis() + ms
+    fun startSleepTimed(durationMs: Long) {
+        val settings = _data.value.settings
+        val deadlineMs = System.currentTimeMillis() + durationMs
         PlaybackStore.setStopAtTrackEndEnabled(false)
         _sleepEndOfTrack.value = false
-        PlaybackStore.setSleepTimer(deadline, if (s.sleepTimerFadeOutEnabled) s.sleepTimerFadeOutSeconds else 0)
-        _sleepDeadline.value = deadline
+        PlaybackStore.setSleepTimer(deadlineMs, if (settings.sleepTimerFadeOutEnabled) settings.sleepTimerFadeOutSeconds else 0)
+        _sleepDeadline.value = deadlineMs
     }
 
     fun startSleepEndOfTrack() {
@@ -1047,8 +1010,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.setVolume(_volume.value)
     }
 
-    // library
-
     /** Any saved resume positions exist (drives the OFF-mode confirm). */
     fun hasSavedPositions(): Boolean = _data.value.positions.isNotEmpty()
 
@@ -1059,8 +1020,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         launchWrite {
             try {
                 positionStore.clearAll()
-            } catch (t: Throwable) {
-                android.util.Log.e("PulseAppViewModel", "clear positions failed", t)
+            } catch (error: Throwable) {
+                android.util.Log.e("PulseAppViewModel", "clear positions failed", error)
             }
         }
     }
@@ -1068,8 +1029,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSettings(transform: (Settings) -> Settings) {
         updateData { d -> d.copy(settings = transform(d.settings)) }
         val s = _data.value.settings
-        PlaybackStore.updateSkipPrefs(s.skipForwardSeconds, s.skipBackwardSeconds)
-        PlaybackStore.updatePositionModePref(dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(s.playbackPositionMode, s.resumePlaybackOnTrackTap))
+        PlaybackStore.updateSkipPreferences(s.skipForwardSeconds, s.skipBackwardSeconds)
+        PlaybackStore.updatePositionModePreference(dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(s.playbackPositionMode, s.resumePlaybackOnTrackTap))
     }
 
     fun toggleFavorite(trackId: String) {
@@ -1083,7 +1044,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun createPlaylist(name: String) {
-        val now = System.currentTimeMillis()
+        val nowMs = System.currentTimeMillis()
         val playlist = Playlist(
             id = "p_${now}_" + java.util.UUID.randomUUID().toString().take(8),
             name = name.ifBlank { "Playlist" },
@@ -1143,7 +1104,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeTrackFromLibrary(trackId: String) {
         launchWrite {
-            try { positionStore.delete(trackId) } catch (t: Throwable) { /* best effort */ }
+            try { positionStore.delete(trackId) } catch (error: Throwable) { /* best effort */ }
         }
         updateData { d -> ResumeLogic.removeFromLibrary(d, trackId, System.currentTimeMillis()) }
         val oldQueue = _queue.value
@@ -1155,11 +1116,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Queue after tracks left it (delete / cleanup / scan), docs/DECISIONS.md
-     * (ap): a non-current removal syncs incrementally and playback is never
-     * touched; removing the current track advances to its successor (or
-     * predecessor at the end) at that track's saved position, keeping the
-     * play/pause state, instead of stopping with an empty queue.
+     * Queue after removals (DECISIONS (ap)): non-current removals never touch
+     * playback; removing the current track advances to its successor.
      */
     private fun handleQueueAfterRemoval(oldQueue: List<Track>, nextQueue: List<Track>) {
         refreshSnapshot()
@@ -1188,7 +1146,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             nextQueue.indexOfFirst { it.id == freshSuccessor.id },
             start,
             // isPlaying is false while buffering/erroring; play intent counts.
-            autoplay = _snapshot.value.playing || PlaybackStore.playWhenReady(),
+            autoplay = _snapshot.value.isPlaying || PlaybackStore.playWhenReady(),
             suppressPrompt = true,
         )
     }
@@ -1203,10 +1161,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun applySettingsToPlayer(settings: Settings) {
         _volume.value = settings.defaultVolume.coerceIn(0f, 1f)
         _speed.value = settings.defaultPlaybackSpeed.coerceIn(0.5f, 2.0f)
-        PlaybackStore.updateRepeatModePref(settings.repeatMode)
-        PlaybackStore.updateShufflePref(settings.shuffleEnabled)
-        PlaybackStore.updateSkipPrefs(settings.skipForwardSeconds, settings.skipBackwardSeconds)
-        PlaybackStore.updatePositionModePref(dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(settings.playbackPositionMode, settings.resumePlaybackOnTrackTap))
+        PlaybackStore.updateRepeatModePreference(settings.repeatMode)
+        PlaybackStore.updateShufflePreference(settings.shuffleEnabled)
+        PlaybackStore.updateSkipPreferences(settings.skipForwardSeconds, settings.skipBackwardSeconds)
+        PlaybackStore.updatePositionModePreference(dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(settings.playbackPositionMode, settings.resumePlaybackOnTrackTap))
         PlaybackStore.setVolume(_volume.value)
         PlaybackStore.setSpeed(_speed.value)
     }
@@ -1239,21 +1197,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         persistClearSynchronously(cleared)
     }
 
-    /**
-     * Explicit clear writes synchronously (not viewModelScope): an immediate
-     * exit must not resurrect cleared data. Queued older writes are voided
-     * by the writeGeneration bump; onCleared re-runs this if interrupted.
-     */
+    /** Explicit clear writes synchronously so an immediate exit cannot resurrect data. */
     private fun persistClearSynchronously(cleared: LibraryData) {
         pendingClearData = cleared
         try {
-            repo.unblockForExplicitClear()
+            libraryRepository.unblockForExplicitClear()
             positionStore.clearAll()
-            repo.clearPlaybackState()
-            repo.save(cleared)
+            libraryRepository.clearPlaybackState()
+            libraryRepository.save(cleared)
             pendingClearData = null
-        } catch (t: Throwable) {
-            android.util.Log.e("PulseAppViewModel", "synchronous clear failed", t)
+        } catch (error: Throwable) {
+            android.util.Log.e("PulseAppViewModel", "synchronous clear failed", error)
         }
     }
 
@@ -1277,21 +1231,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         applySettingsToPlayer(_data.value.settings)
     }
 
-    // scanning
-
     /**
-     * Auto-scan (docs/DECISIONS.md (g)/(bb)): single MediaStore query,
-     * throttled; [force] bypasses. A successful scan is authoritative:
-     * library rows under a mounted volume that the scan did not find —
-     * and whose file is verifiably gone — are deleted with all their
-     * references. Query failure, missing permission, an unmounted
-     * volume, or a file that still exists (index rebuilding) never
-     * deletes anything.
+     * Auto-scan (DECISIONS (g)/(bb)): a successful scan is authoritative, but
+     * query failure, missing permission, an unmounted volume, or a file that
+     * still exists never deletes anything.
      */
     fun autoScan(force: Boolean = false) {
         if (_scanState.value is ScanState.Scanning) {
-            // A rename/delete during the scan must not be lost; run once more
-            // after this scan (bounded, so observer echoes cannot loop).
+            // A change during the scan must not be lost; rerun once (bounded).
             if (force) pendingRescan = true
             return
         }
@@ -1302,18 +1249,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _scanState.value = ScanState.Scanning(0)
         viewModelScope.launch {
             try {
-                val ctx = getApplication<Application>()
+                val context = getApplication<Application>()
                 val base = _data.value
                 val outcome = withContext(Dispatchers.IO) {
-                    val now = System.currentTimeMillis()
-                    // Hint indexer so fresh files appear sooner. The query
-                    // below never relies on the hint having landed: stale
-                    // rows are filtered by existence, not by index state.
-                    Scanner.kickMediaScan(
-                        ctx,
+                    val nowMs = System.currentTimeMillis()
+                    // Hint the indexer; the query never relies on it having landed.
+                    Scanner.requestMediaScan(
+                        context,
                         listOf("/storage/emulated/0/Music", "/storage/emulated/0/Download"),
                     )
-                    when (val result = Scanner.queryAllMediaStore(ctx, now)) {
+                    when (val result = Scanner.queryAllMediaStore(context, now)) {
                         is Scanner.ScanResult.Failure -> ProtectedScan(result, emptySet())
                         is Scanner.ScanResult.Success -> {
                             if (!hasAudioPermission()) {
@@ -1322,12 +1267,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                     emptySet(),
                                 )
                             } else {
-                                // Rows the scan missed but whose file still
-                                // exists (index rebuilding, .nomedia, flag
-                                // flip) are protected: authoritative
-                                // deletion only takes verifiably-gone files.
+                                // Rows whose file still exists are protected from deletion.
                                 val (protectedRows, deadUriIds) =
-                                    protectedTracks(ctx, base.tracks, result)
+                                    protectedTracks(context, base.tracks, result)
                                 ProtectedScan(
                                     result.copy(tracks = result.tracks + protectedRows),
                                     deadUriIds,
@@ -1345,11 +1287,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val success = outcome.result as Scanner.ScanResult.Success
                 val found = success.tracks
-                // Degraded (some rows unverifiable) or no mounted root
-                // known: add/update only this pass.
+                // Degraded scan or no mounted root: add/update only.
                 val authoritativeRoots =
-                    if (success.degraded) emptyList() else success.authoritativeRoots
-                val now = System.currentTimeMillis()
+                    if (success.isDegraded) emptyList() else success.authoritativeRoots
+                val nowMs = System.currentTimeMillis()
                 // Merge against current data so edits made during the scan survive.
                 val merged = if (_data.value.tracks === base.tracks &&
                     _data.value.playlists === base.playlists
@@ -1372,9 +1313,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     merged
                 }
-                // Rows kept only because the file exists, whose MediaStore
-                // URI is definitively dead: drop the URI so playback uses
-                // the path (ScanMerge would refill a blank from the old row).
+                // Dead MediaStore URI but file exists: drop the URI, play by path.
                 val mergedTracks = if (outcome.deadUriIds.isEmpty()) {
                     finalMerged.tracks
                 } else {
@@ -1386,8 +1325,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val byId = mergedTracks.associateBy { it.id }
                 val oldQueue = _queue.value
                 val nextQueue = oldQueue.mapNotNull { queued -> byId[queued.id] }
-                // Full queue-item compare: a title-only change (rename) must
-                // reach the player/notification too, not just path changes.
+                // Full queue-item compare so renames reach the player/notification.
                 val queueChanged = nextQueue.map { it.toQueueItem() } !=
                     oldQueue.map { it.toQueueItem() }
                 val current = _data.value
@@ -1400,8 +1338,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     pruned.lastCurrentId != current.lastCurrentId
                 if (libraryChanged) {
                     updateData { d ->
-                        // Re-prune against the newest copy: edits made
-                        // during the merge keep their references.
+                        // Re-prune against the newest copy to keep mid-merge edits.
                         val p = ResumeLogic.pruneOrphans(d, live, finalMerged.idRemap)
                         d.copy(
                             tracks = mergedTracks,
@@ -1414,11 +1351,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     PlaybackStore.updateSavedPositions(_data.value.positions)
-                    // SQLite orphans go too, including rows for tracks
-                    // deleted before this version ever pruned them.
-                    // Remapped duplicate positions move to the
-                    // canonical id first, or the orphan cleanup would
-                    // delete the only copy.
+                    // Prune SQLite orphans; remapped positions move to the canonical id first.
                     val remap = finalMerged.idRemap
                     launchWrite {
                         try {
@@ -1430,14 +1363,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 if (kept != null) positionStore.upsert(canonicalId, kept)
                             }
                             positionStore.deleteOrphans(live)
-                        } catch (t: Throwable) {
-                            android.util.Log.e("PulseAppViewModel", "position orphan cleanup failed", t)
+                        } catch (error: Throwable) {
+                            android.util.Log.e("PulseAppViewModel", "position orphan cleanup failed", error)
                         }
                     }
                 }
-                // A no-op scan (e.g. the observer echo after a delete) must
-                // not recompose the list or touch the player: that was the
-                // visible flash after deleting (docs/DECISIONS.md (ap)).
+                // A no-op scan must not recompose or touch the player (DECISIONS (ap)).
                 if (queueChanged) {
                     if (nextQueue.size < oldQueue.size) {
                         handleQueueAfterRemoval(oldQueue, nextQueue)
@@ -1451,7 +1382,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _scanState.value = ScanState.Done(mergedTracks.size)
                 finishScan()
-            } catch (t: Throwable) {
+            } catch (error: Throwable) {
                 _scanState.value = ScanState.Failed(t.message ?: "scan failed")
                 finishScan()
             }
@@ -1464,19 +1395,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val deadUriIds: Set<String>,
     )
 
-    /**
-     * Existing rows the scan did not report but that must survive it:
-     * the file verifiably still exists / cannot be proven gone.
-     * Returned as extra found rows so identity, favourite and position
-     * carry over, plus ids whose contentUri is dead (cleared post-merge
-     * so playback uses the path instead of a dead MediaStore row).
-     */
+    /** Rows the scan missed but that must survive it, plus ids with a dead contentUri. */
     private fun protectedTracks(
-        ctx: Application,
+        context: Application,
         existing: List<Track>,
         result: Scanner.ScanResult.Success,
     ): Pair<List<Track>, Set<String>> {
-        if (result.degraded || result.authoritativeRoots.isEmpty()) {
+        if (result.isDegraded || result.authoritativeRoots.isEmpty()) {
             return emptyList<Track>() to emptySet()
         }
         val foundPaths = result.tracks.map { MediaPaths.canonicalize(it.path) }.toSet()
@@ -1488,14 +1413,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (old.contentUri.isNotBlank() && old.contentUri in foundUris) return@mapNotNull null
             val underMounted = result.authoritativeRoots.any { MediaPaths.isUnder(path, it) }
             if (!underMounted) return@mapNotNull null
-            when (Scanner.reachability(ctx, old)) {
+            when (Scanner.reachability(context, old)) {
                 Scanner.Reachability.GONE -> null
                 Scanner.Reachability.REACHABLE -> {
-                    // Reachable by path only, with a URI the scan no
-                    // longer reports: verify the URI itself before
-                    // trusting it for playback.
+                    // Verify a path-only row's URI before trusting it for playback.
                     if (File(path).isFile && old.contentUri.isNotBlank() &&
-                        Scanner.uriState(ctx, old.contentUri) == Scanner.Reachability.GONE
+                        Scanner.reachabilityForUri(context, old.contentUri) == Scanner.Reachability.GONE
                     ) {
                         deadUriIds += old.id
                     }
@@ -1521,10 +1444,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         autoScan(force = true)
     }
 
-    /**
-     * Merge scan results into current data. Tracks the user removed while the
-     * scan ran stay removed even though MediaStore still reports their files.
-     */
+    /** Merge scan results; tracks removed mid-scan stay removed. */
     private fun mergeScanResult(
         base: LibraryData,
         found: List<Track>,
@@ -1551,34 +1471,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Manual rescan (Library status screen). Bypasses the throttle. */
     fun rescanLibrary() = autoScan(force = true)
 
-    /**
-     * Manual cleanup: remove rows whose file is verifiably gone (same
-     * reachability rule as the rescan — a surviving MediaStore row no
-     * longer counts as alive). Unknown stays.
-     */
+    /** Manual cleanup: remove verifiably-gone rows only; unknown stays. */
     fun cleanupMissing() {
-        // Same guards as the rescan: without audio permission or with
-        // a volume unmounted, "gone" proves nothing and deleting
-        // would wipe rows for files that are still there.
+        // Same guards as the rescan: without permission/mounted volume, "gone" proves nothing.
         if (!hasAudioPermission()) return
         viewModelScope.launch {
-            val ctx = getApplication<Application>()
+            val context = getApplication<Application>()
             val tracks = _data.value.tracks
             val missingIds = withContext(Dispatchers.IO) {
                 if (!hasAudioPermission()) {
                     emptySet()
                 } else {
                     val gone = tracks
-                        .filter { Scanner.reachability(ctx, it) == Scanner.Reachability.GONE }
+                        .filter { Scanner.reachability(context, it) == Scanner.Reachability.GONE }
                         .map { it.id }.toSet()
                     dev.pulse.kmp.data.LibraryNormalize.deletableMissing(
-                        tracks, gone, Scanner.mountedRoots(ctx),
+                        tracks, gone, Scanner.mountedRoots(context),
                     )
                 }
             }
             val present = _data.value.tracks.filter { it.id in missingIds }
             if (present.isEmpty()) {
-                showToast(t("cleanupDone", 0))
+                showToast(translate("cleanupDone", 0))
                 return@launch
             }
             val ids = present.map { it.id }.toSet()
@@ -1608,8 +1522,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             launchWrite {
                 try {
                     positionStore.deleteOrphans(_data.value.tracks.map { it.id }.toSet())
-                } catch (t: Throwable) {
-                    android.util.Log.e("PulseAppViewModel", "position orphan cleanup failed", t)
+                } catch (error: Throwable) {
+                    android.util.Log.e("PulseAppViewModel", "position orphan cleanup failed", error)
                 }
             }
             val oldQueue = _queue.value
@@ -1618,57 +1532,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else if (_selectedTrack.value?.id?.let { it in ids } == true) {
                 _selectedTrack.value = null
             }
-            showToast(t("cleanupDone", present.size))
+            showToast(translate("cleanupDone", present.size))
         }
     }
-
-    // file deletion
 
     /** Android 11+ needs MediaStore consent via [deleteConsent]; older/app-owned delete directly. */
     fun requestDeleteFile(track: Track) {
         viewModelScope.launch {
-            val ctx = getApplication<Application>()
-            var launched = false
+            val context = getApplication<Application>()
+            var isConsentLaunched = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val uri = withContext(Dispatchers.IO) { findMediaStoreUri(ctx, track.path) }
+                val uri = withContext(Dispatchers.IO) { findMediaStoreUri(context, track.path) }
                 if (uri != null) {
-                    val request = MediaStore.createDeleteRequest(ctx.contentResolver, listOf(uri))
+                    val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
                     _deleteConsent.value = request to track
-                    launched = true
+                    isConsentLaunched = true
                 }
             }
-            if (!launched) {
-                val ok = withContext(Dispatchers.IO) {
-                    try { File(track.path).delete() } catch (t: Throwable) { false }
+            if (!isConsentLaunched) {
+                val isDeleted = withContext(Dispatchers.IO) {
+                    try { File(track.path).delete() } catch (error: Throwable) { false }
                 }
-                if (ok) {
+                if (isDeleted) {
                     removeTrackFromLibrary(track.id)
-                    showToast(t("fileDeleted"))
+                    showToast(translate("fileDeleted"))
                 } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                    showToast(t("fileDeleteFailed"))
+                    showToast(translate("fileDeleteFailed"))
                 } else {
-                    // No MediaStore row and direct delete failed.
-                    showToast(t("fileDeleteFailed"))
+                    showToast(translate("fileDeleteFailed"))
                 }
             }
         }
     }
 
-    fun onDeleteConsentResult(granted: Boolean) {
+    fun onDeleteConsentResult(isGranted: Boolean) {
         val pending = _deleteConsent.value ?: return
         _deleteConsent.value = null
-        if (granted) {
+        if (isGranted) {
             removeTrackFromLibrary(pending.second.id)
-            showToast(t("fileDeleted"))
+            showToast(translate("fileDeleted"))
         } else {
-            showToast(t("fileDeleteFailed"))
+            showToast(translate("fileDeleteFailed"))
         }
     }
 
-    private fun findMediaStoreUri(ctx: Application, path: String): Uri? {
+    private fun findMediaStoreUri(context: Application, path: String): Uri? {
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         return try {
-            ctx.contentResolver.query(
+            context.contentResolver.query(
                 collection,
                 arrayOf(MediaStore.Audio.Media._ID),
                 "${MediaStore.Audio.Media.DATA} = ?",
@@ -1680,12 +1591,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     Uri.withAppendedPath(collection, id.toString())
                 } else null
             }
-        } catch (t: Throwable) {
+        } catch (error: Throwable) {
             null
         }
     }
-
-    // in-app update
 
     /** Check now and, when a newer APK exists, download it inside the app. */
     fun checkForUpdateNow() = beginUpdate(interactive = true)
@@ -1702,16 +1611,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val prefs = getApplication<Application>()
                 .getSharedPreferences("pulse_update_check", android.content.Context.MODE_PRIVATE)
             val lastAt = prefs.getLong("fullCheckedAt", 0L)
-            if (lastAt > 0L && System.currentTimeMillis() - lastAt < 24 * 60 * 60 * 1000L) return
+            if (lastAt > 0L && System.currentTimeMillis() - lastAt < UPDATE_CHECK_INTERVAL_MS) return
             prefs.edit().putLong("fullCheckedAt", System.currentTimeMillis()).apply()
         }
         updateJob?.cancel()
         val generation = ++updateGeneration
         updateJob = viewModelScope.launch(startupExceptionHandler) {
             if (interactive) _updateState.value = UpdateState.Checking
-            val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
+            val supportedAbis = Build.SUPPORTED_ABIS?.toList().orEmpty()
                 .ifEmpty { listOf("arm64-v8a", "armeabi-v7a") }
-            val lookup = Updater.lookup(abis)
+            val lookup = Updater.lookup(supportedAbis)
             if (generation != updateGeneration) return@launch
             when (lookup) {
                 is UpdateLookup.Update -> {
@@ -1734,7 +1643,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 UpdateLookup.Failed -> {
                     if (interactive) {
-                        _updateState.value = UpdateState.Failed(null, t("updateCheckFailed"))
+                        _updateState.value = UpdateState.Failed(null, translate("updateCheckFailed"))
                     }
                 }
             }
@@ -1767,26 +1676,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun downloadUpdate(info: ReleaseInfo, generation: Int) {
         _updateState.value = UpdateState.Downloading(info, 0)
-        val file = Updater.download(getApplication(), info) { pct ->
+        val file = Updater.download(getApplication(), info) { percent ->
             if (generation != updateGeneration) return@download
             val current = _updateState.value
-            if (current is UpdateState.Downloading && current.percent == pct) return@download
-            _updateState.value = UpdateState.Downloading(info, pct)
+            if (current is UpdateState.Downloading && current.percent == percent) return@download
+            _updateState.value = UpdateState.Downloading(info, percent)
         }
         if (generation != updateGeneration) return
         _updateState.value = if (file != null) {
             UpdateState.Downloaded(info, file)
         } else {
-            UpdateState.Failed(info, t("updateDownloadFailed"))
+            UpdateState.Failed(info, translate("updateDownloadFailed"))
         }
     }
 
     /** The system installer intent for a downloaded update, or null. */
     fun updateInstallIntent(): Intent? {
         val state = _updateState.value as? UpdateState.Downloaded ?: return null
-        val ctx = getApplication<Application>()
-        return if (Updater.canInstall(ctx)) {
-            Updater.installIntent(ctx, state.file)
+        val context = getApplication<Application>()
+        return if (Updater.canInstall(context)) {
+            Updater.installIntent(context, state.file)
         } else {
             null
         }
@@ -1803,8 +1712,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _updateState.value = UpdateState.Idle
     }
 
-    // update hint
-
     /** Ignore this version: no automatic prompt for it again; the next version prompts. */
     fun ignoreUpdateVersion(version: String) {
         UpdateChecker.dismiss(getApplication(), version)
@@ -1813,8 +1720,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissUpdateHint() {
-        val v = _updateHint.value ?: return
-        UpdateChecker.dismiss(getApplication(), v)
+        val version = _updateHint.value ?: return
+        UpdateChecker.dismiss(getApplication(), version)
         _updateHint.value = null
     }
 
@@ -1830,6 +1737,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         /** Cap on chained pending rescans; observer echoes must not loop scans. */
         const val MAX_PENDING_RESCAN_CHAIN = 3
+        const val POSITION_SAVE_THROTTLE_MS = 5_000L
+        const val LIBRARY_SAVE_DEBOUNCE_MS = 800L
+        const val TOAST_DURATION_MS = 2_200L
+        const val FOREGROUND_PLAYING_TICK_MS = 500L
+        const val FOREGROUND_IDLE_TICK_MS = 2_000L
+        const val UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
     }
 
 }

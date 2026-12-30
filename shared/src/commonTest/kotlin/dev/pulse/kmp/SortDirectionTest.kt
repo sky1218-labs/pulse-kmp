@@ -3,27 +3,22 @@ package dev.pulse.kmp
 import dev.pulse.kmp.data.Playlist
 import dev.pulse.kmp.data.PlaylistSort
 import dev.pulse.kmp.data.SortTracks
-import dev.pulse.kmp.data.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Every sort key honours asc/desc; desc is the exact reverse of asc. */
 class SortDirectionTest {
-
-    private fun tr(title: String, artist: String = "", album: String = "", durationMs: Long = 0L, addedAt: Long = 0L, path: String = "/m/$title.mp3") =
-        Track(id = title, path = path, title = title, artist = artist, album = album, durationMs = durationMs, addedAt = addedAt)
 
     @Test
     fun everyTrackKeyReversesWithDirection() {
         val tracks = listOf(
-            tr("b", artist = "y", album = "m", durationMs = 300, addedAt = 30),
-            tr("a", artist = "x", album = "n", durationMs = 100, addedAt = 10),
-            tr("c", artist = "z", album = "l", durationMs = 200, addedAt = 20),
+            trackByTitle("b", artist = "y", album = "m", durationMs = 300, addedAt = 30),
+            trackByTitle("a", artist = "x", album = "n", durationMs = 100, addedAt = 10),
+            trackByTitle("c", artist = "z", album = "l", durationMs = 200, addedAt = 20),
         )
         for (key in SortTracks.KEYS) {
-            val asc = SortTracks.sort(tracks, key, "asc")
-            val desc = SortTracks.sort(tracks, key, "desc")
-            assertEquals(asc.reversed(), desc, "key=$key")
+            val ascending = SortTracks.sort(tracks, key, "asc")
+            val descending = SortTracks.sort(tracks, key, "desc")
+            assertEquals(ascending.reversed(), descending, "key=$key")
         }
         assertEquals(listOf("a", "b", "c"), SortTracks.sort(tracks, "title", "asc").map { it.title })
         assertEquals(listOf("c", "b", "a"), SortTracks.sort(tracks, "title", "desc").map { it.title })
@@ -39,9 +34,9 @@ class SortDirectionTest {
             Playlist(id = "3", name = "gamma", trackIds = listOf("a", "b"), createdAt = 30, updatedAt = 20),
         )
         for (key in PlaylistSort.KEYS) {
-            val asc = PlaylistSort.sort(playlists, key, "asc")
-            val desc = PlaylistSort.sort(playlists, key, "desc")
-            assertEquals(asc.reversed(), desc, "key=$key")
+            val ascending = PlaylistSort.sort(playlists, key, "asc")
+            val descending = PlaylistSort.sort(playlists, key, "desc")
+            assertEquals(ascending.reversed(), descending, "key=$key")
         }
         assertEquals(listOf("alpha", "beta", "gamma"), PlaylistSort.sort(playlists, "name", "asc").map { it.name })
         assertEquals(listOf("gamma", "beta", "alpha"), PlaylistSort.sort(playlists, "name", "desc").map { it.name })
@@ -50,10 +45,10 @@ class SortDirectionTest {
     }
 
     @Test
-    fun defaultDirectionsUnchanged() {
-        assertEquals("desc", SortTracks.defaultDir("dateAdded"))
-        assertEquals("asc", SortTracks.defaultDir("title"))
-        assertEquals("asc", PlaylistSort.defaultDir("name"))
-        assertEquals("desc", PlaylistSort.defaultDir("recent"))
+    fun defaultSortDirectionsAreFixed() {
+        assertEquals("desc", SortTracks.defaultDirection("dateAdded"))
+        assertEquals("asc", SortTracks.defaultDirection("title"))
+        assertEquals("asc", PlaylistSort.defaultDirection("name"))
+        assertEquals("desc", PlaylistSort.defaultDirection("recent"))
     }
 }

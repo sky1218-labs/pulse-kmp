@@ -7,36 +7,21 @@ import dev.pulse.kmp.data.Playlist
 import dev.pulse.kmp.data.PlaylistSort
 import dev.pulse.kmp.data.ResumeLogic
 import dev.pulse.kmp.data.SortTracks
-import dev.pulse.kmp.data.Track
 import dev.pulse.kmp.data.TrackIndex
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** v1.0.24 audit fixes: load normalization, sort stability, guards. */
 class LibraryNormalizeTest {
-
-    private fun track(
-        id: String,
-        path: String,
-        title: String = id,
-        artist: String = "",
-        album: String = "",
-        addedAt: Long = 0L,
-        favorite: Boolean = false,
-    ) = Track(
-        id = id, path = path, title = title, artist = artist, album = album,
-        addedAt = addedAt, favorite = favorite,
-    )
 
     @Test
     fun duplicateTrackRowsFoldKeepingFavoriteAndEarliestAddedAt() {
         val data = LibraryData(
             tracks = listOf(
-                track("a", "/m/song.mp3", addedAt = 500L),
-                track("dup", "/m/song.mp3", addedAt = 100L, favorite = true),
-                track("b", "/m/other.mp3"),
+                testTrack("a", "/m/song.mp3", addedAt = 500L),
+                testTrack("dup", "/m/song.mp3", addedAt = 100L, favorite = true),
+                testTrack("b", "/m/other.mp3"),
             ),
             playlists = listOf(Playlist(id = "p", name = "mine", trackIds = listOf("dup", "a", "b", "b"))),
             positions = mapOf("dup" to 9000L, "a" to 3000L),
@@ -58,8 +43,8 @@ class LibraryNormalizeTest {
     fun sameIdDifferentPathKeepsBothUnderUniqueIds() {
         val data = LibraryData(
             tracks = listOf(
-                track("a", "/m/one.mp3"),
-                track("a", "/m/two.mp3"),
+                testTrack("a", "/m/one.mp3"),
+                testTrack("a", "/m/two.mp3"),
             ),
         )
         val normalized = LibraryNormalize.normalize(data)
@@ -82,12 +67,12 @@ class LibraryNormalizeTest {
     }
 
     @Test
-    fun unknownArtistAlbumNormalizeToBlank() {
+    fun unknownArtistAndAlbumNormalizeToBlank() {
         assertEquals("", LibraryNormalize.normalizeMetadata("<unknown>"))
         assertEquals("", LibraryNormalize.normalizeMetadata(" <UNKNOWN> "))
         assertEquals("Someone", LibraryNormalize.normalizeMetadata("Someone"))
         val data = LibraryData(
-            tracks = listOf(track("a", "/m/a.mp3", artist = "<unknown>", album = "<unknown>")),
+            tracks = listOf(testTrack("a", "/m/a.mp3", artist = "<unknown>", album = "<unknown>")),
         )
         val normalized = LibraryNormalize.normalize(data).tracks.single()
         assertEquals("", normalized.artist)
@@ -97,9 +82,9 @@ class LibraryNormalizeTest {
     @Test
     fun cleanupOnlyDeletesGoneRowsUnderMountedRoots() {
         val tracks = listOf(
-            track("gone-internal", "/storage/emulated/0/Music/a.mp3"),
-            track("gone-sd", "/storage/1234-ABCD/Music/b.mp3"),
-            track("alive", "/storage/emulated/0/Music/c.mp3"),
+            testTrack("gone-internal", "/storage/emulated/0/Music/a.mp3"),
+            testTrack("gone-sd", "/storage/1234-ABCD/Music/b.mp3"),
+            testTrack("alive", "/storage/emulated/0/Music/c.mp3"),
         )
         val gone = setOf("gone-internal", "gone-sd")
         assertEquals(
@@ -115,21 +100,19 @@ class LibraryNormalizeTest {
     @Test
     fun sortTiesBreakByPathAndDescReversesComparator() {
         val tracks = listOf(
-            track("2", "/m/b/same.mp3", title = "Same"),
-            track("1", "/m/a/same.mp3", title = "Same"),
-            track("3", "/m/c/same.mp3", title = "Same"),
+            testTrack("2", "/m/b/same.mp3", title = "Same"),
+            testTrack("1", "/m/a/same.mp3", title = "Same"),
+            testTrack("3", "/m/c/same.mp3", title = "Same"),
         )
-        val asc = SortTracks.sort(tracks, "title", "asc")
-        assertEquals(listOf("1", "2", "3"), asc.map { it.id })
-        // Input order must not matter, and desc is the exact reverse.
+        val ascending = SortTracks.sort(tracks, "title", "asc")
+        assertEquals(listOf("1", "2", "3"), ascending.map { it.id })
         val shuffled = SortTracks.sort(tracks.reversed(), "title", "asc")
-        assertEquals(asc.map { it.id }, shuffled.map { it.id })
-        assertEquals(asc.reversed().map { it.id }, SortTracks.sort(tracks, "title", "desc").map { it.id })
-        // TrackIndex mirrors the same order.
+        assertEquals(ascending.map { it.id }, shuffled.map { it.id })
+        assertEquals(ascending.reversed().map { it.id }, SortTracks.sort(tracks, "title", "desc").map { it.id })
         val index = TrackIndex(tracks)
-        assertEquals(asc.map { it.id }, index.visible("", false, "title", "asc").map { it.id })
+        assertEquals(ascending.map { it.id }, index.visible("", false, "title", "asc").map { it.id })
         assertEquals(
-            asc.reversed().map { it.id },
+            ascending.reversed().map { it.id },
             index.visible("", false, "title", "desc").map { it.id },
         )
     }
@@ -148,24 +131,24 @@ class LibraryNormalizeTest {
     fun resumptionPrefersSavedPositionAndNearEndRestarts() {
         assertEquals(
             50_000L,
-            ResumeLogic.resumptionPositionMs(50_000L, 10_000L, 60_000L, records = true),
+            ResumeLogic.resumptionPositionMs(50_000L, 10_000L, 60_000L, recordsPositions = true),
         )
         assertEquals(
             0L,
-            ResumeLogic.resumptionPositionMs(59_500L, 10_000L, 60_000L, records = true),
+            ResumeLogic.resumptionPositionMs(59_500L, 10_000L, 60_000L, recordsPositions = true),
         )
         assertEquals(
             10_000L,
-            ResumeLogic.resumptionPositionMs(null, 10_000L, 60_000L, records = true),
+            ResumeLogic.resumptionPositionMs(null, 10_000L, 60_000L, recordsPositions = true),
         )
         assertEquals(
             0L,
-            ResumeLogic.resumptionPositionMs(50_000L, 10_000L, 60_000L, records = false),
+            ResumeLogic.resumptionPositionMs(50_000L, 10_000L, 60_000L, recordsPositions = false),
         )
     }
 
     @Test
-    fun remapPositionKeepsLarger() {
+    fun remapPositionKeepsLargerValue() {
         assertEquals(9000L, ResumeLogic.remapPositionValue(9000L, 3000L))
         assertEquals(9000L, ResumeLogic.remapPositionValue(3000L, 9000L))
         assertEquals(3000L, ResumeLogic.remapPositionValue(null, 3000L))

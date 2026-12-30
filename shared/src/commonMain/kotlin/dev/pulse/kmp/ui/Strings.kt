@@ -1,8 +1,12 @@
 package dev.pulse.kmp.ui
 
-/** Three-locale string table (zh-TW default, en, zh-CN). */
 object Strings {
-    private val zhTW = mapOf(
+
+    private const val LOCALE_ZH_TW = "zh-TW"
+    private const val LOCALE_EN = "en"
+    private const val LOCALE_ZH_CN = "zh-CN"
+
+    private val traditionalChinese = mapOf(
         "appName" to "Pulse",
         "musicLibrary" to "音樂庫",
         "exploreYourMusic" to "探索你的音樂",
@@ -193,7 +197,7 @@ object Strings {
         "dismiss" to "關閉",
         "volume" to "音量",
     )
-    private val en = mapOf(
+    private val english = mapOf(
         "appName" to "Pulse",
         "musicLibrary" to "Music Library",
         "exploreYourMusic" to "Explore your music",
@@ -385,7 +389,7 @@ object Strings {
         "volume" to "Volume",
     )
 
-    private val zhCN = mapOf(
+    private val simplifiedChinese = mapOf(
         "addFavorite" to "加入最爱",
         "favoritesEmpty" to "还没有收藏",
         "favoritesEmptyHint" to "在歌曲上点爱心，就会出现在这里",
@@ -579,41 +583,49 @@ object Strings {
 
     /** Locale tables by canonical code; exposed so tests can lock key/format parity. */
     fun localeTables(): Map<String, Map<String, String>> =
-        mapOf("zh-TW" to zhTW, "en" to en, "zh-CN" to zhCN)
+        mapOf(
+            LOCALE_ZH_TW to traditionalChinese,
+            LOCALE_EN to english,
+            LOCALE_ZH_CN to simplifiedChinese,
+        )
 
     /** "en-US"->en, "zh-cn"/"zh-Hans"/"zh-SG"->zh-CN, "zh-Hant"/"zh-TW"->zh-TW. */
     fun normalizeLocale(locale: String): String {
-        val tag = locale.trim().replace('_', '-').lowercase()
+        val normalizedTag = locale.trim().replace('_', '-').lowercase()
         return when {
-            tag == "en" || tag.startsWith("en-") -> "en"
-            tag == "zh-cn" || tag.startsWith("zh-hans") || tag == "zh-sg" ||
-                tag == "zh-my" -> "zh-CN"
-            else -> "zh-TW"
+            normalizedTag == LOCALE_EN || normalizedTag.startsWith("en-") -> LOCALE_EN
+            normalizedTag == "zh-cn" || normalizedTag.startsWith("zh-hans") ||
+                normalizedTag == "zh-sg" || normalizedTag == "zh-my" -> LOCALE_ZH_CN
+            else -> LOCALE_ZH_TW
         }
     }
 
-    fun t(locale: String, key: String, vararg args: Any): String {
-        val table = when (normalizeLocale(locale)) { "en" -> en; "zh-CN" -> zhCN; else -> zhTW }
-        val raw = table[key] ?: zhTW[key] ?: key
+    fun translate(locale: String, key: String, vararg args: Any): String {
+        val table = when (normalizeLocale(locale)) {
+            LOCALE_EN -> english
+            LOCALE_ZH_CN -> simplifiedChinese
+            else -> traditionalChinese
+        }
+        val template = table[key] ?: traditionalChinese[key] ?: key
         // No String.format in commonMain; tables only use %d/%s plus %% for a
         // literal percent, substituted in order.
-        val out = StringBuilder()
+        val result = StringBuilder()
         var argIndex = 0
-        var i = 0
-        while (i < raw.length) {
-            val c = raw[i]
-            if (c == '%' && i + 1 < raw.length) {
-                when (raw[i + 1]) {
-                    '%' -> { out.append('%'); i += 2; continue }
+        var index = 0
+        while (index < template.length) {
+            val currentChar = template[index]
+            if (currentChar == '%' && index + 1 < template.length) {
+                when (template[index + 1]) {
+                    '%' -> { result.append('%'); index += 2; continue }
                     'd', 's' -> {
                         if (argIndex < args.size) {
-                            out.append(args[argIndex].toString()); argIndex++; i += 2; continue
+                            result.append(args[argIndex].toString()); argIndex++; index += 2; continue
                         }
                     }
                 }
             }
-            out.append(c); i++
+            result.append(currentChar); index++
         }
-        return out.toString()
+        return result.toString()
     }
 }

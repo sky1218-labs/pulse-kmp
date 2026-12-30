@@ -7,60 +7,59 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Sleep-timer countdown: ticks from stored deadline, vanishes at expiry; unset means no countdown. */
 class SleepRemainingTest {
 
-    private val now = 1_700_000_000_000L
+    private val nowMs = 1_700_000_000_000L
 
     @Test
     fun remainingIsDeadlineMinusNow() {
-        assertEquals(900_000L, SleepRemaining.remainingMs(now + 900_000L, now))
-        assertEquals(1L, SleepRemaining.remainingMs(now + 1L, now))
+        assertEquals(900_000L, SleepRemaining.remainingMs(nowMs + 900_000L, nowMs))
+        assertEquals(1L, SleepRemaining.remainingMs(nowMs + 1L, nowMs))
     }
 
     @Test
     fun unsetDeadlineHasNoRemaining() {
-        assertEquals(0L, SleepRemaining.remainingMs(0L, now))
-        assertEquals(0L, SleepRemaining.remainingMs(-5L, now))
-        assertFalse(SleepRemaining.isActive(0L, now))
-        assertNull(SleepRemaining.format(0L, now))
+        assertEquals(0L, SleepRemaining.remainingMs(0L, nowMs))
+        assertEquals(0L, SleepRemaining.remainingMs(-5L, nowMs))
+        assertFalse(SleepRemaining.isActive(0L, nowMs))
+        assertNull(SleepRemaining.format(0L, nowMs))
     }
 
     @Test
     fun expiredDeadlineHasNoRemaining() {
-        assertEquals(0L, SleepRemaining.remainingMs(now, now))
-        assertEquals(0L, SleepRemaining.remainingMs(now - 60_000L, now))
-        assertFalse(SleepRemaining.isActive(now, now))
-        assertNull(SleepRemaining.format(now - 1L, now))
+        assertEquals(0L, SleepRemaining.remainingMs(nowMs, nowMs))
+        assertEquals(0L, SleepRemaining.remainingMs(nowMs - 60_000L, nowMs))
+        assertFalse(SleepRemaining.isActive(nowMs, nowMs))
+        assertNull(SleepRemaining.format(nowMs - 1L, nowMs))
     }
 
     @Test
-    fun activeWhileInFuture() {
-        assertTrue(SleepRemaining.isActive(now + 1L, now))
-        assertTrue(SleepRemaining.isActive(now + 7_200_000L, now))
+    fun isActiveWhileDeadlineInFuture() {
+        assertTrue(SleepRemaining.isActive(nowMs + 1L, nowMs))
+        assertTrue(SleepRemaining.isActive(nowMs + 7_200_000L, nowMs))
     }
 
     @Test
-    fun formatMinutesSeconds() {
-        assertEquals("15:00", SleepRemaining.format(now + 900_000L, now))
-        assertEquals("14:59", SleepRemaining.format(now + 899_000L, now))
-        assertEquals("05:00", SleepRemaining.format(now + 300_000L, now))
-        assertEquals("00:01", SleepRemaining.format(now + 1_000L, now))
+    fun formatUsesMinutesAndSecondsUnderOneHour() {
+        assertEquals("15:00", SleepRemaining.format(nowMs + 900_000L, nowMs))
+        assertEquals("14:59", SleepRemaining.format(nowMs + 899_000L, nowMs))
+        assertEquals("05:00", SleepRemaining.format(nowMs + 300_000L, nowMs))
+        assertEquals("00:01", SleepRemaining.format(nowMs + 1_000L, nowMs))
     }
 
     @Test
-    fun formatHoursMinutesSeconds() {
-        assertEquals("01:00:00", SleepRemaining.format(now + 3_600_000L, now))
-        assertEquals("02:00:00", SleepRemaining.format(now + 7_200_000L, now))
-        assertEquals("01:30:15", SleepRemaining.format(now + 5_415_000L, now))
+    fun formatUsesHoursMinutesAndSecondsAtOneHourOrMore() {
+        assertEquals("01:00:00", SleepRemaining.format(nowMs + 3_600_000L, nowMs))
+        assertEquals("02:00:00", SleepRemaining.format(nowMs + 7_200_000L, nowMs))
+        assertEquals("01:30:15", SleepRemaining.format(nowMs + 5_415_000L, nowMs))
     }
 
     @Test
     fun countdownDecreasesWithTime() {
-        val deadline = now + 900_000L
-        val early = SleepRemaining.remainingMs(deadline, now)
-        val later = SleepRemaining.remainingMs(deadline, now + 3_000L)
+        val deadline = nowMs + 900_000L
+        val early = SleepRemaining.remainingMs(deadline, nowMs)
+        val later = SleepRemaining.remainingMs(deadline, nowMs + 3_000L)
         assertEquals(3_000L, early - later)
-        assertEquals("14:57", SleepRemaining.format(deadline, now + 3_000L))
+        assertEquals("14:57", SleepRemaining.format(deadline, nowMs + 3_000L))
     }
 }

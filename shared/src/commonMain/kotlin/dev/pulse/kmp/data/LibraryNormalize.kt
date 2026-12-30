@@ -1,12 +1,10 @@
 package dev.pulse.kmp.data
 
 /**
- * Load-time normalization of persisted library data. A corrupt or
- * hand-edited library.json can carry duplicate track/playlist ids,
- * which crash keyed lazy lists (duplicate key) before any rescan gets
- * a chance to fold them; folding here keeps the first row canonical
- * and merges the duplicate's favourite / earlier addedAt / references
- * into it, mirroring the rescan merge (ScanMerge).
+ * Load-time normalization of persisted library data: duplicate ids in a
+ * corrupt or hand-edited library.json would crash keyed lazy lists, so
+ * duplicates fold into the first (canonical) row here, mirroring the
+ * rescan merge ([ScanMerge]).
  */
 object LibraryNormalize {
 
@@ -36,18 +34,11 @@ object LibraryNormalize {
                 }
                 track.id in usedIds -> {
                     // Same id, different path: keep both under a unique
-                    // id (ScanMerge does the same) instead of dropping
-                    // a track or crashing a keyed list.
-                    var candidate = track.id + "_dup_" + path.hashCode().toString(16)
-                    var suffix = 2
-                    while (candidate in usedIds) {
-                        candidate = track.id + "_dup_" + path.hashCode().toString(16) + "_" + suffix
-                        suffix++
-                    }
-                    val renamed = track.copy(id = candidate)
+                    // id instead of dropping a track or crashing a list.
+                    val renamed = track.copy(id = uniqueDuplicateId(track.id, path, usedIds))
                     indexByPath[path] = tracks.size
                     tracks += renamed
-                    usedIds += candidate
+                    usedIds += renamed.id
                 }
                 else -> {
                     indexByPath[path] = tracks.size
@@ -61,17 +52,17 @@ object LibraryNormalize {
         val playlistIndexById = mutableMapOf<String, Int>()
         for (raw in data.playlists) {
             if (raw.id.isBlank()) continue
-            val ids = raw.trackIds.map { idRemap[it] ?: it }.distinct()
+            val trackIds = raw.trackIds.map { idRemap[it] ?: it }.distinct()
             val existingIndex = playlistIndexById[raw.id]
             if (existingIndex == null) {
                 playlistIndexById[raw.id] = playlists.size
-                playlists += raw.copy(trackIds = ids)
+                playlists += raw.copy(trackIds = trackIds)
             } else {
                 val canonical = playlists[existingIndex]
                 playlists[existingIndex] = canonical.copy(
-                    trackIds = (canonical.trackIds + ids).distinct(),
-                    createdAt = listOf(canonical.createdAt, raw.createdAt)
-                        .filter { it > 0L }.minOrNull() ?: canonical.createdAt,
+                    trackIds = (canonical.trackIds + trackIds).distinct(),
+                    createdAt = earliestPositiveTimestamp(canonical.createdAt, raw.createdAt)
+                        ?: canonical.createdAt,
                     updatedAt = maxOf(canonical.updatedAt, raw.updatedAt),
                     folderPath = canonical.folderPath.ifBlank { raw.folderPath },
                 )
@@ -79,11 +70,12 @@ object LibraryNormalize {
         }
 
         val positions = mutableMapOf<String, Long>()
-        for ((id, pos) in data.positions) {
-            if (pos <= 0L) continue
+        for ((id, positionMs) in data.positions) {
+            if (positionMs <= 0L) continue
             val canonicalId = idRemap[id] ?: id
-            val kept = ResumeLogic.remapPositionValue(pos, positions[canonicalId])
-            if (kept != null) positions[canonicalId] = kept
+            val keptPositionMs =
+                ResumeLogic.remapPositionValue(positionMs, positions[canonicalId])
+            if (keptPositionMs != null) positions[canonicalId] = keptPositionMs
         }
         val lastCurrentId = idRemap[data.lastCurrentId] ?: data.lastCurrentId
         return data.copy(
@@ -107,19 +99,16 @@ object LibraryNormalize {
             } else {
                 duplicate.fileSizeBytes
             },
-            addedAt = listOf(canonical.addedAt, duplicate.addedAt)
-                .filter { it > 0L }.minOrNull() ?: 0L,
+            addedAt = earliestPositiveTimestamp(canonical.addedAt, duplicate.addedAt) ?: 0L,
             favorite = canonical.favorite || duplicate.favorite,
             contentUri = canonical.contentUri.ifBlank { duplicate.contentUri },
             fileName = canonical.fileName.ifBlank { duplicate.fileName },
         )
 
     /**
-     * Manual-cleanup deletion guard: only rows verified gone AND under
-     * a currently mounted volume may be removed. Without the mounted
-     * check, cleaning up with the SD card unmounted would wipe every
-     * track on it — the rescan path already guards this (DECISIONS
-     * (bb)); cleanup must too.
+     * Manual-cleanup deletion guard: only verified-gone rows under a
+     * mounted volume may be removed, else cleanup with the SD card
+     * unmounted would wipe its tracks (DECISIONS (bb)).
      */
     fun deletableMissing(
         tracks: List<Track>,
@@ -134,3 +123,19 @@ object LibraryNormalize {
             .toSet()
     }
 }
+
+/** Unique id for a same-id/different-path duplicate row. Shared with [ScanMerge]. */
+internal fun uniqueDuplicateId(id: String, path: String, usedIds: Set<String>): String {
+    val base = id + "_dup_" + path.hashCode().toString(16)
+    var candidate = base
+    var suffix = 2
+    while (candidate in usedIds) {
+        candidate = base + "_" + suffix
+        suffix++
+    }
+    return candidate
+}
+
+/** Earliest known (positive) timestamp, or null when none is known. */
+internal fun earliestPositiveTimestamp(vararg timestamps: Long): Long? =
+    timestamps.filter { it > 0L }.minOrNull()

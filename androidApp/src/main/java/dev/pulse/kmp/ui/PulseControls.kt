@@ -20,14 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 
 /**
- * Haptic-by-default controls (docs/DECISIONS.md (ai)).
- *
- * Every tappable element in the app goes through one of these wrappers (or
- * [pulseClickable] / the shared components in Components.kt), so a new button
- * cannot forget its vibration: the semantic [HapticKind] is a parameter with
- * a TAP default, and [PulseHaptics] applies the Settings master switch.
- * Raw Material3 buttons and `Modifier.clickable` are banned outside this
- * file by HapticCoverageTest.
+ * Haptic-by-default controls (DECISIONS (ai)): every tappable element uses
+ * these wrappers so vibration cannot be forgotten. Raw Material3 buttons and
+ * `Modifier.clickable` outside this file fail HapticCoverageTest.
  */
 
 /** Default-ripple variant; use the overload below to pass an explicit indication (or null for none). */
@@ -43,10 +38,9 @@ fun Modifier.pulseClickable(
     val interaction = androidx.compose.runtime.remember { MutableInteractionSource() }
     return this.clickable(
         interactionSource = interaction,
-        // Softer than the default state layer: full-strength ripple on
-        // large rows reads as a flash, especially on dark surfaces.
+        // Softer than the default state layer, which flashes on large dark rows.
         indication = androidx.compose.material3.ripple(
-            color = pulsePalette.text.copy(alpha = 0.08f),
+            color = pulsePalette.text.copy(alpha = PulseTokens.RippleAlpha),
         ),
         enabled = enabled,
         onClickLabel = onClickLabel,

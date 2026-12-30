@@ -17,10 +17,9 @@ class RenameAndQueueDiffTest {
             fileName = "new-name.mp3",
         )
         assertEquals("new-name", renamed.displayTitle)
-        // Legacy library rows have no fileName: the path stem still wins.
+        // Legacy rows have no fileName; the path stem still wins.
         val legacy = Track(id = "b", path = "/Download/renamed.mp3", title = "old-name")
         assertEquals("renamed", legacy.displayTitle)
-        // Dots inside the name survive; only the extension goes.
         assertEquals("a.b.c", Track.fileNameStem("a.b.c.mp3"))
         assertEquals(".hidden", Track.fileNameStem(".hidden"))
     }
@@ -34,7 +33,7 @@ class RenameAndQueueDiffTest {
                 contentUri = "content://media/external/audio/media/7",
             ),
         )
-        // MediaStore TITLE still says old-name after the external rename.
+        // MediaStore TITLE can stay stale after an external rename.
         val found = listOf(
             Track(
                 id = "fresh", path = "/Download/new-name.mp3", title = "old-name",
@@ -45,7 +44,7 @@ class RenameAndQueueDiffTest {
         val merged = ScanMerge.merge(
             existing,
             listOf(Playlist(id = "p", name = "mine", trackIds = listOf("keep"))),
-            found, emptyList(), now = 50L,
+            found, emptyList(), nowMs = 50L,
         )
         val track = merged.tracks.single()
         assertEquals("keep", track.id)
@@ -73,7 +72,7 @@ class RenameAndQueueDiffTest {
                 contentUri = "content://media/external/audio/media/42",
             ),
         )
-        val merged = ScanMerge.merge(existing, emptyList(), found, emptyList(), now = 50L)
+        val merged = ScanMerge.merge(existing, emptyList(), found, emptyList(), nowMs = 50L)
         val track = merged.tracks.single()
         assertEquals("keep", track.id)
         assertEquals("/Music/new-name.mp3", track.path)
@@ -96,37 +95,37 @@ class RenameAndQueueDiffTest {
                 durationMs = 1000L, fileSizeBytes = 2000L,
             ),
         )
-        val merged = ScanMerge.merge(existing, emptyList(), found, emptyList(), now = 50L)
+        val merged = ScanMerge.merge(existing, emptyList(), found, emptyList(), nowMs = 50L)
         assertEquals(setOf("old", "fresh"), merged.tracks.map { it.id }.toSet())
     }
 
     @Test
     fun ambiguousRenameCandidatesAreNotMerged() {
-        fun old(id: String, name: String) = Track(
+        fun existingTrack(id: String, name: String) = Track(
             id = id, path = "/music/$name.mp3", title = name, fileName = "$name.mp3",
             durationMs = 1000L, fileSizeBytes = 2000L,
         )
-        val existing = listOf(old("a", "alpha"), old("b", "beta"))
+        val existing = listOf(existingTrack("a", "alpha"), existingTrack("b", "beta"))
         val found = listOf(
             Track(
                 id = "fresh", path = "/music/gamma.mp3", title = "gamma",
                 fileName = "gamma.mp3", durationMs = 1000L, fileSizeBytes = 2000L,
             ),
         )
-        val merged = ScanMerge.merge(existing, emptyList(), found, emptyList(), now = 50L)
+        val merged = ScanMerge.merge(existing, emptyList(), found, emptyList(), nowMs = 50L)
         assertEquals(setOf("a", "b", "fresh"), merged.tracks.map { it.id }.toSet())
     }
 
-    private data class Item(val id: String, val title: String = id)
+    private data class QueueItem(val id: String, val title: String = id)
 
-    private fun applyOps(old: List<Item>, ops: List<QueueDiff.Op<Item>>): List<Item> {
+    private fun applyQueueOps(old: List<QueueItem>, ops: List<QueueDiff.Op<QueueItem>>): List<QueueItem> {
         val working = old.toMutableList()
         for (op in ops) {
             when (op) {
                 is QueueDiff.Op.Remove -> working.removeAt(op.index)
-                is QueueDiff.Op.Insert<*> -> working.add(op.index, op.item as Item)
+                is QueueDiff.Op.Insert<*> -> working.add(op.index, op.item as QueueItem)
                 is QueueDiff.Op.Move -> working.add(op.toIndex, working.removeAt(op.fromIndex))
-                is QueueDiff.Op.Replace<*> -> working[op.index] = op.item as Item
+                is QueueDiff.Op.Replace<*> -> working[op.index] = op.item as QueueItem
             }
         }
         return working
@@ -134,20 +133,20 @@ class RenameAndQueueDiffTest {
 
     @Test
     fun deletingNonCurrentTrackIsASingleRemoveOp() {
-        val old = listOf(Item("a"), Item("b"), Item("c"))
-        val new = listOf(Item("a"), Item("c"))
+        val old = listOf(QueueItem("a"), QueueItem("b"), QueueItem("c"))
+        val new = listOf(QueueItem("a"), QueueItem("c"))
         val ops = QueueDiff.diff(old, new) { it.id }
-        assertEquals(listOf<QueueDiff.Op<Item>>(QueueDiff.Op.Remove(1)), ops)
-        assertEquals(new, applyOps(old, ops))
+        assertEquals(listOf<QueueDiff.Op<QueueItem>>(QueueDiff.Op.Remove(1)), ops)
+        assertEquals(new, applyQueueOps(old, ops))
     }
 
     @Test
     fun renameIsASingleReplaceOpAndNoChangeIsEmpty() {
-        val old = listOf(Item("a"), Item("b", "old-name"))
-        val new = listOf(Item("a"), Item("b", "new-name"))
+        val old = listOf(QueueItem("a"), QueueItem("b", "old-name"))
+        val new = listOf(QueueItem("a"), QueueItem("b", "new-name"))
         val ops = QueueDiff.diff(old, new) { it.id }
         assertEquals(
-            listOf<QueueDiff.Op<Item>>(QueueDiff.Op.Replace(1, Item("b", "new-name"))),
+            listOf<QueueDiff.Op<QueueItem>>(QueueDiff.Op.Replace(1, QueueItem("b", "new-name"))),
             ops,
         )
         assertEquals(emptyList(), QueueDiff.diff(old, old) { it.id })
@@ -155,9 +154,7 @@ class RenameAndQueueDiffTest {
 
     @Test
     fun largeRescanMergeKeepsEveryTrackAndFolderPlaylist() {
-        // Indexed merge must stay correct at library scale: 3000 tracks
-        // across 30 folders, half renamed (new path + contentUri, same
-        // shape/title), plus duplicate fresh rows for the first 100.
+        // Library scale: 3000 tracks, half renamed, plus duplicate rows.
         val existing = (0 until 3000).map { i ->
             Track(
                 id = "t$i", path = "/Music/f${i % 30}/song$i.mp3",
@@ -167,7 +164,7 @@ class RenameAndQueueDiffTest {
                 contentUri = "content://media/$i",
             )
         }
-        val baseFound = existing.mapIndexed { i, old ->
+        val foundBeforeDuplicates = existing.mapIndexed { i, old ->
             if (i % 2 == 0) {
                 old.copy(
                     id = "fresh$i", path = "/Music/f${i % 30}/renamed$i.mp3",
@@ -177,18 +174,16 @@ class RenameAndQueueDiffTest {
                 old.copy(id = "fresh$i")
             }
         }
-        // Exact duplicate fresh rows fold into the first copy.
-        val found = baseFound + baseFound.subList(2000, 2100)
+        val found = foundBeforeDuplicates + foundBeforeDuplicates.subList(2000, 2100)
         val merged = ScanMerge.merge(
             existing, emptyList(), found,
-            (0 until 30).map { "/Music/f$it" }, now = 50L,
+            (0 until 30).map { "/Music/f$it" }, nowMs = 50L,
         )
         assertEquals(3000, merged.tracks.size)
         assertEquals(3000, merged.tracks.map { it.id }.toSet().size)
-        // Renamed rows keep identity and favourite.
-        val renamed0 = merged.tracks.first { it.path.endsWith("renamed0.mp3") }
-        assertEquals("t0", renamed0.id)
-        assertTrue(renamed0.favorite)
+        val renamedTrack = merged.tracks.first { it.path.endsWith("renamedTrack.mp3") }
+        assertEquals("t0", renamedTrack.id)
+        assertTrue(renamedTrack.favorite)
         val folderPlaylists = merged.playlists.filter { it.folderPath.isNotBlank() }
         assertEquals(30, folderPlaylists.size)
         assertEquals(3000, folderPlaylists.sumOf { it.trackIds.size })
@@ -204,9 +199,9 @@ class RenameAndQueueDiffTest {
             listOf("a", "a", "b") to listOf("b", "a"),
         )
         for ((oldIds, newIds) in cases) {
-            val old = oldIds.map { Item(it) }
-            val new = newIds.map { Item(it) }
-            assertEquals(new, applyOps(old, QueueDiff.diff(old, new) { it.id }))
+            val old = oldIds.map { QueueItem(it) }
+            val new = newIds.map { QueueItem(it) }
+            assertEquals(new, applyQueueOps(old, QueueDiff.diff(old, new) { it.id }))
         }
     }
 }

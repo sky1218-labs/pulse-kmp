@@ -22,69 +22,67 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** Library status; scanning is automatic (docs/DECISIONS.md (g)) — manual rescan + permission re-grant entry. */
+/** Library status and manual rescan; scanning itself is automatic (docs/DECISIONS.md (g)). */
 @Composable
 fun ScannerScreen(
-    vm: AppViewModel,
-    goBack: () -> Unit,
+    viewModel: AppViewModel,
+    onNavigateBack: () -> Unit,
     hasAudioPermission: Boolean,
-    requestPermission: () -> Unit,
+    onRequestPermission: () -> Unit,
 ) {
-    val tracks by vm.tracks.collectAsStateWithLifecycle()
-    val scanState by vm.scanState.collectAsStateWithLifecycle()
+    val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PulseIconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = vm.t("back")) }
+        Row(Modifier.fillMaxWidth().padding(PulseTokens.Space2), verticalAlignment = Alignment.CenterVertically) {
+            PulseIconButton(onClick = { onNavigateBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = viewModel.translate("back")) }
             Column {
-                Text(vm.t("scanMusic"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(vm.t("autoScanDesc"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(viewModel.translate("scanMusic"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(viewModel.translate("autoScanDesc"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(PulseTokens.Space4), verticalArrangement = Arrangement.spacedBy(PulseTokens.Space3)) {
             if (!hasAudioPermission) {
-                Text(vm.t("permissionNeeded"))
-                PulseButton(onClick = { requestPermission() }) { Text(vm.t("grantPermission")) }
+                Text(viewModel.translate("permissionNeeded"))
+                PulseButton(onClick = { onRequestPermission() }) { Text(viewModel.translate("grantPermission")) }
             }
 
             Text(
-                vm.t("libraryCount", tracks.size),
+                viewModel.translate("libraryCount", tracks.size),
                 style = MaterialTheme.typography.bodyLarge,
             )
 
-            when (val st = scanState) {
+            when (val state = scanState) {
                 is ScanState.Scanning -> Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = pulsePalette.textSecondary, trackColor = pulsePalette.sliderTrack)
-                    Text("  ${vm.t("scanning")}")
+                    Text("  ${viewModel.translate("scanning")}")
                 }
-                is ScanState.Done -> Text(vm.t("scanDone", st.total), color = pulsePalette.accentLight)
-                is ScanState.Failed -> Text(st.message, color = MaterialTheme.colorScheme.error)
+                is ScanState.Done -> Text(viewModel.translate("scanDone", state.total), color = pulsePalette.accentLight)
+                is ScanState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
                 ScanState.Idle -> {}
             }
 
             PulseButton(
-                onClick = { vm.rescanLibrary() },
+                onClick = { viewModel.rescanLibrary() },
                 enabled = hasAudioPermission && scanState !is ScanState.Scanning,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null)
-                Text(" ${vm.t("rescan")}")
+                Text(" ${viewModel.translate("rescan")}")
             }
             PulseOutlinedButton(
-                onClick = { vm.cleanupMissing() },
-                // Without audio permission "gone" proves nothing;
-                // cleanup would be a no-op guard-wise, so disable it.
+                onClick = { viewModel.cleanupMissing() },
+                // Without permission "gone" proves nothing, so cleanup stays disabled.
                 enabled = hasAudioPermission && scanState !is ScanState.Scanning,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text(vm.t("cleanupMissing")) }
+            ) { Text(viewModel.translate("cleanupMissing")) }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(PulseTokens.Space1))
             Text(
-                vm.t("autoScanHint"),
+                viewModel.translate("autoScanHint"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

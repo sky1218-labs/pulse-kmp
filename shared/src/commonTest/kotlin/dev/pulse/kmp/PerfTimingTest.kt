@@ -8,32 +8,31 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.TimeSource
 
-/**
- * Warn-only performance timings for the shared-logic hot paths
- * (docs/PERFORMANCE.md, DECISIONS (at)/(au)). These print PERF lines
- * for trend tracking in CI logs; they never assert on elapsed time,
- * so a slow runner cannot flake a release. Correctness of the timed
- * operations is asserted by the dedicated tests.
- */
+// Warn-only timings (docs/PERFORMANCE.md): print PERF lines for trend
+// tracking, never assert on elapsed time, so a slow runner cannot flake.
 class PerfTimingTest {
 
-    private fun tracks(n: Int): List<Track> = (0 until n).map { i ->
+    private companion object {
+        const val TRACK_COUNT = 3_000
+    }
+
+    private fun sampleTracks(count: Int): List<Track> = (0 until count).map { index ->
         Track(
-            id = "t_$i",
-            path = "/music/artist${i % 97}/album${i % 31}/track $i.mp3",
-            title = "Song number $i 音樂",
-            artist = "Artist ${i % 97}",
-            album = "Album ${i % 31}",
-            durationMs = 180_000L + i,
-            fileSizeBytes = 5_000_000L + i * 137L,
-            addedAt = i.toLong(),
-            favorite = i % 17 == 0,
-            contentUri = "content://media/external/audio/media/$i",
-            fileName = "track $i.mp3",
+            id = "t_$index",
+            path = "/music/artist${index % 97}/album${index % 31}/track $index.mp3",
+            title = "Song number $index 音樂",
+            artist = "Artist ${index % 97}",
+            album = "Album ${index % 31}",
+            durationMs = 180_000L + index,
+            fileSizeBytes = 5_000_000L + index * 137L,
+            addedAt = index.toLong(),
+            favorite = index % 17 == 0,
+            contentUri = "content://media/external/audio/media/$index",
+            fileName = "track $index.mp3",
         )
     }
 
-    private fun medianMs(label: String, block: () -> Int) {
+    private fun reportMedianMs(label: String, block: () -> Int) {
         var result = block() // warmup
         val samples = mutableListOf<Long>()
         repeat(5) {
@@ -47,27 +46,27 @@ class PerfTimingTest {
 
     @Test
     fun scanMerge3000() {
-        val existing = tracks(3_000)
-        val found = tracks(3_000)
-        medianMs("scan_merge_3000") {
-            ScanMerge.merge(existing, emptyList(), found, emptyList(), now = 1L).tracks.size
+        val existing = sampleTracks(TRACK_COUNT)
+        val found = sampleTracks(TRACK_COUNT)
+        reportMedianMs("scan_merge_$TRACK_COUNT") {
+            ScanMerge.merge(existing, emptyList(), found, emptyList(), nowMs = 1L).tracks.size
         }
         assertEquals(
-            3_000,
-            ScanMerge.merge(existing, emptyList(), found, emptyList(), now = 1L).tracks.size,
+            TRACK_COUNT,
+            ScanMerge.merge(existing, emptyList(), found, emptyList(), nowMs = 1L).tracks.size,
         )
     }
 
     @Test
     fun trackIndexBuildAndQuery3000() {
-        val all = tracks(3_000)
-        medianMs("track_index_build_3000") { TrackIndex(all).visible("", false, "title", "asc").size }
+        val all = sampleTracks(TRACK_COUNT)
+        reportMedianMs("track_index_build_$TRACK_COUNT") { TrackIndex(all).visible("", false, "title", "asc").size }
         val index = TrackIndex(all)
-        medianMs("track_index_query_3000") {
+        reportMedianMs("track_index_query_$TRACK_COUNT") {
             index.visible("song 音樂", false, "title", "asc").size
         }
         for (key in SortTracks.KEYS) {
-            medianMs("track_index_sort_${key}_3000") {
+            reportMedianMs("track_index_sort_${key}_$TRACK_COUNT") {
                 TrackIndex(all).visible("", false, key, "desc").size
             }
         }

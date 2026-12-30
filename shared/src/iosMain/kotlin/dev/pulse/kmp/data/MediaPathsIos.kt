@@ -4,16 +4,16 @@ package dev.pulse.kmp.data
 actual fun platformMediaUri(path: String): String {
     if ("://" in path) return path
     val normalized = MediaPaths.canonicalize(path)
-    val absolute = if (normalized.startsWith("/")) normalized else "/$normalized"
-    val sb = StringBuilder("file://")
-    for (c in absolute) {
-        when (c) {
-            ' ' -> sb.append("%20")
-            '#' -> sb.append("%23")
-            '%' -> sb.append("%25")
-            '?' -> sb.append("%3F")
-            else -> sb.append(c)
+    val absolutePath = if (normalized.startsWith("/")) normalized else "/$normalized"
+    val uri = StringBuilder("file://")
+    for (character in absolutePath) {
+        when (character) {
+            ' ' -> uri.append("%20")
+            '#' -> uri.append("%23")
+            '%' -> uri.append("%25")
+            '?' -> uri.append("%3F")
+            else -> uri.append(character)
         }
     }
-    return sb.toString()
+    return uri.toString()
 }

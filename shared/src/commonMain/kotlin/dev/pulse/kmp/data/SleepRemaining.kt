@@ -1,7 +1,9 @@
 package dev.pulse.kmp.data
 
-/** Sleep-timer display math from the stored deadline (timer itself runs in service/alarm; see AGENTS.md). */
+/** Sleep-timer display math; the timer itself runs in the service/alarm (AGENTS.md). */
 object SleepRemaining {
+
+    private const val MILLIS_PER_SECOND = 1_000L
 
     fun remainingMs(deadlineMs: Long, nowMs: Long): Long =
         if (deadlineMs <= 0L) 0L else (deadlineMs - nowMs).coerceAtLeast(0L)
@@ -9,10 +11,11 @@ object SleepRemaining {
     fun isActive(deadlineMs: Long, nowMs: Long): Boolean =
         remainingMs(deadlineMs, nowMs) > 0L
 
-    /** Formatted remaining, or null when unset/expired (end-of-track mode never goes through here). */
+    /** Null when unset/expired; end-of-track mode never goes through here. */
     fun format(deadlineMs: Long, nowMs: Long): String? {
         val remaining = remainingMs(deadlineMs, nowMs)
-        // Ceil: 500ms left must read 00:01, never 00:00 while still armed.
-        return if (remaining <= 0L) null else TimeSeek.format((remaining + 999L) / 1000L * 1000L)
+        // Ceil to whole seconds: still-armed must never read 00:00.
+        return if (remaining <= 0L) null
+        else TimeSeek.format((remaining + MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND * MILLIS_PER_SECOND)
     }
 }

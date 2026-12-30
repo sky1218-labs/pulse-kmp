@@ -4,33 +4,31 @@ import dev.pulse.kmp.data.LibraryData
 import dev.pulse.kmp.data.PlaybackStateData
 import dev.pulse.kmp.data.Playlist
 import dev.pulse.kmp.data.ResumeLogic
+import Settings
 import dev.pulse.kmp.data.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.serialization.json.Json
 
 class ResumeLogicTest {
 
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-
     @Test
     fun unboundSnapshotMayNotPersist() {
-        assertFalse(ResumeLogic.mayPersist(playerBound = false, currentId = "t1"))
-        assertFalse(ResumeLogic.mayPersist(playerBound = true, currentId = ""))
-        assertTrue(ResumeLogic.mayPersist(playerBound = true, currentId = "t1"))
+        assertFalse(ResumeLogic.mayPersist(isPlayerBound = false, currentId = "t1"))
+        assertFalse(ResumeLogic.mayPersist(isPlayerBound = true, currentId = ""))
+        assertTrue(ResumeLogic.mayPersist(isPlayerBound = true, currentId = "t1"))
     }
 
     @Test
     fun guardBlocksEarlyZeroReportsUntilPastTarget() {
-        assertTrue(ResumeLogic.guardBlocksSave("t1", 30_000, "t1", 0, ended = false))
-        assertTrue(ResumeLogic.guardBlocksSave("t1", 30_000, "t1", 29_500, ended = false))
-        assertFalse(ResumeLogic.guardBlocksSave("t1", 30_000, "t1", 30_500, ended = false))
-        assertFalse(ResumeLogic.guardBlocksSave("t1", 30_000, "other", 0, ended = false))
-        assertFalse(ResumeLogic.guardBlocksSave(null, 0, "t1", 0, ended = false))
+        assertTrue(ResumeLogic.guardBlocksSave("t1", 30_000, "t1", 0, hasEnded = false))
+        assertTrue(ResumeLogic.guardBlocksSave("t1", 30_000, "t1", 29_500, hasEnded = false))
+        assertFalse(ResumeLogic.guardBlocksSave("t1", 30_000, "t1", 30_500, hasEnded = false))
+        assertFalse(ResumeLogic.guardBlocksSave("t1", 30_000, "other", 0, hasEnded = false))
+        assertFalse(ResumeLogic.guardBlocksSave(null, 0, "t1", 0, hasEnded = false))
         assertTrue(ResumeLogic.guardSatisfied(30_000, 31_000))
-        // No dead zone: reaching the target satisfies, below it blocks.
+        // Reaching the target satisfies the guard; below it blocks.
         assertTrue(ResumeLogic.guardSatisfied(30_000, 30_000))
         assertTrue(ResumeLogic.guardSatisfied(30_000, 30_500))
         assertFalse(ResumeLogic.guardSatisfied(30_000, 29_999))
@@ -48,68 +46,66 @@ class ResumeLogicTest {
     }
 
     @Test
-    fun nearEndClearsOnSave() {
-        assertTrue(ResumeLogic.shouldClearOnSave(179_500, 180_000, ended = false))
-        assertTrue(ResumeLogic.shouldClearOnSave(10_000, 180_000, ended = true))
-        assertFalse(ResumeLogic.shouldClearOnSave(100_000, 180_000, ended = false))
-        assertFalse(ResumeLogic.shouldClearOnSave(100_000, 0, ended = false))
+    fun nearEndPositionClearsOnSave() {
+        assertTrue(ResumeLogic.shouldClearOnSave(179_500, 180_000, hasEnded = false))
+        assertTrue(ResumeLogic.shouldClearOnSave(10_000, 180_000, hasEnded = true))
+        assertFalse(ResumeLogic.shouldClearOnSave(100_000, 180_000, hasEnded = false))
+        assertFalse(ResumeLogic.shouldClearOnSave(100_000, 0, hasEnded = false))
     }
 
     @Test
     fun outgoingActionSavesClearsOrSkips() {
-        // Mid-track switch: save the outgoing position.
         assertEquals(
             ResumeLogic.OutgoingAction.SAVE,
-            ResumeLogic.outgoingAction(100_000, 180_000, ended = false),
+            ResumeLogic.outgoingAction(100_000, 180_000, hasEnded = false),
         )
-        // Unknown duration still saves (long files report duration late).
+        // Unknown duration still saves: long files report it late.
         assertEquals(
             ResumeLogic.OutgoingAction.SAVE,
-            ResumeLogic.outgoingAction(100_000, 0, ended = false),
+            ResumeLogic.outgoingAction(100_000, 0, hasEnded = false),
         )
-        // Played to the end (auto-advance): clear so the next tap starts at 0.
+        // Played to the end: clear so the next tap starts at 0.
         assertEquals(
             ResumeLogic.OutgoingAction.CLEAR,
-            ResumeLogic.outgoingAction(179_900, 180_000, ended = true),
+            ResumeLogic.outgoingAction(179_900, 180_000, hasEnded = true),
         )
-        // Near-end counts as finished.
         assertEquals(
             ResumeLogic.OutgoingAction.CLEAR,
-            ResumeLogic.outgoingAction(179_500, 180_000, ended = false),
+            ResumeLogic.outgoingAction(179_500, 180_000, hasEnded = false),
         )
-        // Restarted at 0 by a skip: never overwrite the saved resume point.
+        // A skip restarting at 0 must not overwrite the resume point.
         assertEquals(
             ResumeLogic.OutgoingAction.SKIP,
-            ResumeLogic.outgoingAction(0, 180_000, ended = false),
+            ResumeLogic.outgoingAction(0, 180_000, hasEnded = false),
         )
         assertEquals(
             ResumeLogic.OutgoingAction.SKIP,
-            ResumeLogic.outgoingAction(-5, 180_000, ended = false),
+            ResumeLogic.outgoingAction(-5, 180_000, hasEnded = false),
         )
-        // Ended wins over the zero rule (a finished track clears even at 0 report).
+        // Ended wins over the zero rule.
         assertEquals(
             ResumeLogic.OutgoingAction.CLEAR,
-            ResumeLogic.outgoingAction(0, 180_000, ended = true),
+            ResumeLogic.outgoingAction(0, 180_000, hasEnded = true),
         )
     }
 
     @Test
-    fun oldPlaybackStateWithoutSchemaVersionDecodes() {
+    fun legacyPlaybackStateWithoutSchemaVersionDecodes() {
         val legacy = """{"positions":{"t1":12345},"lastQueueIds":["t1"],"lastCurrentId":"t1","lastPositionMs":12345}"""
-        val decoded = json.decodeFromString(PlaybackStateData.serializer(), legacy)
+        val decoded = testJson.decodeFromString(PlaybackStateData.serializer(), legacy)
         assertEquals(1, decoded.schemaVersion)
         assertEquals(12_345L, decoded.positions["t1"])
-        val again = json.decodeFromString(
+        val roundTripped = testJson.decodeFromString(
             PlaybackStateData.serializer(),
-            json.encodeToString(PlaybackStateData.serializer(), decoded),
+            testJson.encodeToString(PlaybackStateData.serializer(), decoded),
         )
-        assertEquals(decoded, again)
+        assertEquals(decoded, roundTripped)
     }
 
     @Test
-    fun oldLibraryWithoutNewFieldsDecodes() {
+    fun legacyLibraryWithoutNewFieldsDecodes() {
         val legacy = """{"schemaVersion":1,"tracks":[{"id":"t1","path":"/m/a.mp3","title":"A"}],"playlists":[],"settings":{},"positions":{"t1":9000},"lastQueueIds":[],"lastCurrentId":"","lastPositionMs":0}"""
-        val decoded = json.decodeFromString(LibraryData.serializer(), legacy)
+        val decoded = testJson.decodeFromString(LibraryData.serializer(), legacy)
         assertEquals(9_000L, decoded.positions["t1"])
         assertEquals("", decoded.tracks[0].contentUri)
     }
@@ -177,13 +173,13 @@ class ResumeLogicTest {
             lastCurrentId = "t1",
             lastPositionMs = 5_000L,
         )
-        val after = ResumeLogic.removeFromLibrary(data, "t1", now = 99L)
+        val after = ResumeLogic.removeFromLibrary(data, "t1", nowMs = 99L)
         assertEquals(listOf("t2"), after.lastQueueIds)
         assertEquals("", after.lastCurrentId)
         assertEquals(0L, after.lastPositionMs)
         assertEquals(99L, after.playlists[0].updatedAt)
         assertEquals(1L, after.playlists[1].updatedAt)
-        val afterPlaylist = ResumeLogic.removeFromPlaylist(data, "p1", "t1", now = 77L)
+        val afterPlaylist = ResumeLogic.removeFromPlaylist(data, "p1", "t1", nowMs = 77L)
         assertEquals(77L, afterPlaylist.playlists[0].updatedAt)
     }
 
@@ -205,29 +201,27 @@ class ResumeLogicTest {
 
     @Test
     fun positionModeDefaultsToAutoAndOldJsonStillReads() {
-        val fresh = dev.pulse.kmp.data.Settings()
+        val fresh = Settings()
         assertEquals(
             ResumeLogic.PositionMode.AUTO,
             ResumeLogic.PositionMode.fromStored(fresh.playbackPositionMode, fresh.resumePlaybackOnTrackTap),
         )
-        // Pre-mode file: unset mode keeps pre-mode behaviour (auto jump).
-        val old = json.decodeFromString<dev.pulse.kmp.data.Settings>("{\"autoResume\":false}")
-        assertFalse(old.autoResume)
+        val legacy = testJson.decodeFromString<Settings>("{\"autoResume\":false}")
+        assertFalse(legacy.autoResume)
         assertEquals(
             ResumeLogic.PositionMode.AUTO,
-            ResumeLogic.PositionMode.fromStored(old.playbackPositionMode, old.resumePlaybackOnTrackTap),
+            ResumeLogic.PositionMode.fromStored(legacy.playbackPositionMode, legacy.resumePlaybackOnTrackTap),
         )
-        // Legacy explicit opt-out of resume-on-tap maps to ask (default restart).
-        val optedOut = json.decodeFromString<dev.pulse.kmp.data.Settings>(
+        // Legacy opt-out of resume-on-tap maps to ask.
+        val legacyOptOut = testJson.decodeFromString<Settings>(
             "{\"resumePlaybackOnTrackTap\":false}",
         )
         assertEquals(
             ResumeLogic.PositionMode.ASK,
             ResumeLogic.PositionMode.fromStored(
-                optedOut.playbackPositionMode, optedOut.resumePlaybackOnTrackTap,
+                legacyOptOut.playbackPositionMode, legacyOptOut.resumePlaybackOnTrackTap,
             ),
         )
-        // Explicit stored mode wins over the legacy preference.
         assertEquals(ResumeLogic.PositionMode.OFF, ResumeLogic.PositionMode.fromStored("off", true))
         assertEquals(ResumeLogic.PositionMode.ASK, ResumeLogic.PositionMode.fromStored("ask", true))
         assertEquals(ResumeLogic.PositionMode.AUTO, ResumeLogic.PositionMode.fromStored("auto", false))
@@ -235,20 +229,17 @@ class ResumeLogicTest {
     }
 
     @Test
-    fun landingFollowsTheThreeModes() {
+    fun landingFollowsPositionMode() {
         val off = ResumeLogic.PositionMode.OFF
         val ask = ResumeLogic.PositionMode.ASK
         val auto = ResumeLogic.PositionMode.AUTO
-        // OFF: never jumps, never asks — even with a saved position.
         assertEquals(
             ResumeLogic.Landing(ResumeLogic.LandingAction.RESTART),
             ResumeLogic.landing(45_000, 180_000, off),
         )
-        assertFalse(off.records)
-        assertTrue(ask.records)
-        assertTrue(auto.records)
-        // ASK: prompts only for a saved position worth asking about;
-        // no saved position means no prompt and a plain restart.
+        assertFalse(off.recordsPositions)
+        assertTrue(ask.recordsPositions)
+        assertTrue(auto.recordsPositions)
         assertEquals(
             ResumeLogic.Landing(ResumeLogic.LandingAction.PROMPT, 45_000),
             ResumeLogic.landing(45_000, 180_000, ask),
@@ -261,8 +252,6 @@ class ResumeLogicTest {
             ResumeLogic.Landing(ResumeLogic.LandingAction.RESTART),
             ResumeLogic.landing(4_999, 180_000, ask),
         )
-        // AUTO: jumps straight there, even under the prompt threshold;
-        // nothing saved or near-end restarts.
         assertEquals(
             ResumeLogic.Landing(ResumeLogic.LandingAction.JUMP, 45_000),
             ResumeLogic.landing(45_000, 180_000, auto),
@@ -287,10 +276,8 @@ class ResumeLogicTest {
             45_000L,
             ResumeLogic.promptTarget(45_000, 180_000, rememberEnabled = true),
         )
-        // Under 5s: no prompt, restart from the beginning.
         assertEquals(null, ResumeLogic.promptTarget(4_999, 180_000, rememberEnabled = true))
         assertEquals(5_000L, ResumeLogic.promptTarget(5_000, 180_000, rememberEnabled = true))
-        // Near-end counts as finished: no prompt.
         assertEquals(null, ResumeLogic.promptTarget(179_500, 180_000, rememberEnabled = true))
         assertEquals(null, ResumeLogic.promptTarget(null, 180_000, rememberEnabled = true))
         assertEquals(10_000L, ResumeLogic.PROMPT_TIMEOUT_MS)
@@ -300,11 +287,11 @@ class ResumeLogicTest {
     fun recordingOffNeitherSavesClearsNorResumes() {
         assertEquals(
             ResumeLogic.OutgoingAction.SKIP,
-            ResumeLogic.outgoingAction(45_000, 180_000, ended = false, rememberEnabled = false),
+            ResumeLogic.outgoingAction(45_000, 180_000, hasEnded = false, rememberEnabled = false),
         )
         assertEquals(
             ResumeLogic.OutgoingAction.SKIP,
-            ResumeLogic.outgoingAction(180_000, 180_000, ended = true, rememberEnabled = false),
+            ResumeLogic.outgoingAction(180_000, 180_000, hasEnded = true, rememberEnabled = false),
         )
         assertEquals(
             null,
@@ -315,8 +302,7 @@ class ResumeLogicTest {
 
     @Test
     fun seventeenHourTrackPositionsAreExact() {
-        // 17h = 61,200,000ms: save/read/landing arithmetic is Long
-        // milliseconds end to end, no ratio or Float anywhere.
+        // Position arithmetic is Long milliseconds end to end.
         val duration = 17L * 3600 * 1000
         val saved = 12L * 3600 * 1000 + 34L * 60 * 1000 + 56_000L
         assertEquals(61_200_000L, duration)
@@ -332,37 +318,32 @@ class ResumeLogicTest {
         assertEquals(saved, ResumeLogic.promptTarget(saved, duration, rememberEnabled = true))
         assertEquals(
             ResumeLogic.OutgoingAction.SAVE,
-            ResumeLogic.outgoingAction(saved, duration, ended = false),
+            ResumeLogic.outgoingAction(saved, duration, hasEnded = false),
         )
-        assertFalse(ResumeLogic.shouldClearOnSave(saved, duration, ended = false))
-        // Near the end of a 17h file still counts as finished.
+        assertFalse(ResumeLogic.shouldClearOnSave(saved, duration, hasEnded = false))
         assertEquals(0L, ResumeLogic.resolveResume(duration - 500, duration, resumeEnabled = true))
-        // Guard at long-file scale: below-target reports block, reaching it satisfies.
-        assertTrue(ResumeLogic.guardBlocksSave("t", saved, "t", saved - 1, ended = false))
+        assertTrue(ResumeLogic.guardBlocksSave("t", saved, "t", saved - 1, hasEnded = false))
         assertTrue(ResumeLogic.guardSatisfied(saved, saved))
     }
 
     @Test
     fun restorePrefersSavedPositionOverStaleSession() {
-        // Long background listen with the UI process gone: the service
-        // kept the per-track position fresh, the session file did not.
-        val fresh = 12L * 3600 * 1000
-        val stale = 3L * 3600 * 1000
-        assertEquals(fresh, ResumeLogic.restorePositionMs(fresh, stale, records = true))
-        // A deliberate rewind saved per-track also wins over the session.
-        assertEquals(stale, ResumeLogic.restorePositionMs(stale, fresh, records = true))
-        assertEquals(stale, ResumeLogic.restorePositionMs(null, stale, records = true))
-        assertEquals(0L, ResumeLogic.restorePositionMs(fresh, stale, records = false))
-        assertEquals(0L, ResumeLogic.restorePositionMs(null, -5L, records = true))
+        // The service keeps the per-track position fresh in background.
+        val savedPositionMs = 12L * 3600 * 1000
+        val sessionPositionMs = 3L * 3600 * 1000
+        assertEquals(savedPositionMs, ResumeLogic.restorePositionMs(savedPositionMs, sessionPositionMs, recordsPositions = true))
+        assertEquals(sessionPositionMs, ResumeLogic.restorePositionMs(sessionPositionMs, savedPositionMs, recordsPositions = true))
+        assertEquals(sessionPositionMs, ResumeLogic.restorePositionMs(null, sessionPositionMs, recordsPositions = true))
+        assertEquals(0L, ResumeLogic.restorePositionMs(savedPositionMs, sessionPositionMs, recordsPositions = false))
+        assertEquals(0L, ResumeLogic.restorePositionMs(null, -5L, recordsPositions = true))
     }
 
     @Test
     fun landingAutoplayEchoDoesNotDismissPrompt() {
-        // The skip's own playWhenReady=true echo arrives right after
-        // the prompt is raised; only a later deliberate play answers.
-        assertEquals(false, ResumeLogic.playDismissesPrompt(10_000, 10_000))
-        assertEquals(false, ResumeLogic.playDismissesPrompt(10_000, 10_999))
-        assertEquals(true, ResumeLogic.playDismissesPrompt(10_000, 11_001))
-        assertEquals(true, ResumeLogic.playDismissesPrompt(10_000, 14_000))
+        // The skip's autoplay echo must not answer its own prompt.
+        assertFalse(ResumeLogic.playDismissesPrompt(10_000, 10_000))
+        assertFalse(ResumeLogic.playDismissesPrompt(10_000, 10_999))
+        assertTrue(ResumeLogic.playDismissesPrompt(10_000, 11_001))
+        assertTrue(ResumeLogic.playDismissesPrompt(10_000, 14_000))
     }
 }

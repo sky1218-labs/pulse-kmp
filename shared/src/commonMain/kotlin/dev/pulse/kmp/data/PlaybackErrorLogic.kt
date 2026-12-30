@@ -1,14 +1,12 @@
 package dev.pulse.kmp.data
 
 /**
- * What a player error means for the queue (docs/DECISIONS.md (bb)).
- * Error codes are Media3 PlaybackException values, passed as ints so
- * this stays pure shared logic.
+ * What a player error means for the queue (DECISIONS (bb)). Error codes
+ * are Media3 PlaybackException values, passed as ints to stay pure.
  */
 object PlaybackErrorLogic {
 
-    // Media3 ERROR_CODE_IO_FILE_NOT_FOUND / NO_PERMISSION /
-    // READ_POSITION_OUT_OF_RANGE.
+    // Media3 ERROR_CODE_IO_* values.
     const val IO_FILE_NOT_FOUND = 2005
     const val IO_NO_PERMISSION = 2006
     const val IO_READ_POSITION_OUT_OF_RANGE = 2008
@@ -25,11 +23,9 @@ object PlaybackErrorLogic {
     }
 
     /**
-     * Only a definitively missing file removes the library row. A
-     * permission error can be a revoked grant — skipping keeps the
-     * queue moving without destroying favourites/positions. Decoder
-     * and other errors stay visible instead of silently burning
-     * through the whole queue.
+     * Only a definitively missing file removes the row: a permission
+     * error may be a revoked grant, and other errors stay visible
+     * instead of silently burning through the queue.
      */
     fun actionFor(errorCode: Int): Action = when (errorCode) {
         IO_FILE_NOT_FOUND -> Action.REMOVE_AND_ADVANCE
@@ -53,11 +49,9 @@ object PlaybackErrorLogic {
     }
 
     /**
-     * A FILE_NOT_FOUND from the player is not proof the file is gone:
-     * the content URI can be dead while the file sits on disk, and an
-     * unmounted SD card makes every track on it "missing". Only a
-     * verified-gone file under a mounted volume may delete the row —
-     * the same guard the rescan reconciliation uses (DECISIONS (bb)).
+     * FILE_NOT_FOUND is not proof the file is gone (dead content URI,
+     * unmounted SD card). Only a verified-gone file under a mounted
+     * volume may delete the row, as in rescan reconciliation (bb).
      */
     fun missingFileAction(state: FileState, underMountedRoot: Boolean): MissingFileAction =
         when (state) {

@@ -5,8 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -108,11 +106,11 @@ private fun <T> screenTween() = tween<T>(PulseTokens.MotionMediumMs, easing = Pu
 /** App shell + MiniPlayer pill (the only glass surface). Lists need [PulseTokens.MiniPlayerClearance] bottom padding. */
 @Composable
 fun PulseApp(
-    vm: AppViewModel,
+    viewModel: AppViewModel,
     hasAudioPermission: Boolean,
-    requestPermission: () -> Unit,
+    onRequestPermission: () -> Unit,
 ) {
-    val toast by vm.toast.collectAsStateWithLifecycle()
+    val toast by viewModel.toast.collectAsStateWithLifecycle()
     val backStack = rememberSaveable(
         saver = listSaver<SnapshotStateList<Screen>, String>(
             save = { stack -> stack.map { it.stableKey() } },
@@ -124,38 +122,36 @@ fun PulseApp(
             },
         ),
     ) { mutableStateListOf<Screen>(Screen.Home) }
-    var forward by rememberSaveable { mutableStateOf(true) }
+    var isForwardNavigation by rememberSaveable { mutableStateOf(true) }
     val screen = backStack.last()
     val stateHolder = rememberSaveableStateHolder()
     val hazeState = rememberHazeState()
     // Suspend MiniPlayer blur during transitions — Haze re-render janks slides (docs/DECISIONS.md (j)).
-    var transitioning by remember { mutableStateOf(false) }
+    var isTransitioning by remember { mutableStateOf(false) }
     LaunchedEffect(screen) {
-        transitioning = true
+        isTransitioning = true
         delay(PulseTokens.MotionMediumMs + 40L)
-        transitioning = false
+        isTransitioning = false
     }
 
     fun push(next: Screen) {
         if (backStack.last() == next) return
-        forward = true
+        isForwardNavigation = true
         backStack.add(next)
     }
     fun pop() {
         if (backStack.size <= 1) return
-        forward = false
+        isForwardNavigation = false
         backStack.removeAt(backStack.lastIndex)
     }
 
-
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    // On resume while playing, jump to player (setting-gated). Never yank
-    // the user out of Settings/Scanner (permission and installer flows
-    // return through ON_RESUME) and never stack a second Player.
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    // Resume-to-player must never yank the user out of Settings/Scanner
+    // (permission/installer flows return via ON_RESUME) or stack a second Player.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         val current = backStack.last()
         if (settings.navigateToPlayerOnResume &&
-            vm.snapshot.value.playing &&
+            viewModel.snapshot.value.isPlaying &&
             current != Screen.Player &&
             current != Screen.Settings &&
             current != Screen.Scanner &&
@@ -166,143 +162,135 @@ fun PulseApp(
     }
 
     PulseTheme(darkTheme = settings.darkMode ?: androidx.compose.foundation.isSystemInDarkTheme()) {
-      // Haptics master switch: one local feeds all rememberPulseHaptics().
-      androidx.compose.runtime.CompositionLocalProvider(
-          LocalPulseHapticsEnabled provides settings.hapticsEnabled,
-      ) {
-        // Inside the provider so the Settings haptics switch gates it too.
-        val backHaptics = rememberPulseHaptics()
-        BackHandler(enabled = backStack.size > 1) { backHaptics.tap(); pop() }
-        Surface(Modifier.fillMaxSize(), color = pulsePalette.bg) {
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                AnimatedContent(
-                    targetState = screen,
-                    modifier = Modifier.fillMaxSize().hazeSource(hazeState),
-                    transitionSpec = {
-                        // No size animation for full-screen content (layout
-                        // thrash). Every screen is opaque and slides a full
-                        // width so nothing shows through mid-transition.
-                        val noSize = SizeTransform(clip = false) { _, _ -> tween(0) }
-                        when {
-                            targetState == Screen.Player ->
-                                (slideInVertically(screenTween()) { it } togetherWith
-                                    slideOutVertically(screenTween()) { -it }).using(noSize)
-                            initialState == Screen.Player ->
-                                (slideInVertically(screenTween()) { -it } togetherWith
-                                    slideOutVertically(screenTween()) { it }).using(noSize)
-                            forward ->
-                                (slideInHorizontally(screenTween()) { it } togetherWith
-                                    slideOutHorizontally(screenTween()) { -it }).using(noSize)
-                            else ->
-                                (slideInHorizontally(screenTween()) { -it } togetherWith
-                                    slideOutHorizontally(screenTween()) { it }).using(noSize)
-                        }
-                    },
-                    label = "screen",
-                ) { s ->
-                    // AnimatedContent may measure with unbounded height (Column
-                    // weight would crash); opaque bg stops show-through on slide.
-                    Box(Modifier.fillMaxSize().background(pulsePalette.bg)) {
-                        stateHolder.SaveableStateProvider(s.stableKey()) {
-                            when (s) {
-                                Screen.Home -> HomeScreen(
-                                    vm,
-                                    goScanner = { push(Screen.Scanner) },
-                                    goPlaylists = { push(Screen.Playlists) },
-                                    goSettings = { push(Screen.Settings) },
-                                    openPlayer = { push(Screen.Player) },
-                                )
-                                Screen.Player -> PlayerScreen(vm, goBack = { pop() })
-                                Screen.Playlists -> PlaylistsScreen(
-                                    vm,
-                                    goBack = { pop() },
-                                    openPlaylist = { push(Screen.PlaylistDetail(it)) },
-                                    openFavorites = { push(Screen.Favorites) },
-                                )
-                                Screen.Favorites -> FavoritesScreen(
-                                    vm,
-                                    goBack = { pop() },
-                                    openPlayer = { push(Screen.Player) },
-                                )
-                                is Screen.PlaylistDetail -> PlaylistDetailScreen(
-                                    vm,
-                                    s.id,
-                                    goBack = { pop() },
-                                    openPlayer = { push(Screen.Player) },
-                                )
-                                Screen.Scanner -> ScannerScreen(
-                                    vm,
-                                    goBack = { pop() },
-                                    hasAudioPermission,
-                                    requestPermission,
-                                )
-                                Screen.Settings -> SettingsScreen(
-                                    vm,
-                                    goBack = { pop() },
-                                    goScanner = { push(Screen.Scanner) },
-                                )
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalPulseHapticsEnabled provides settings.hapticsEnabled,
+        ) {
+            // Inside the provider so the Settings haptics switch gates it too.
+            val backHaptics = rememberPulseHaptics()
+            BackHandler(enabled = backStack.size > 1) { backHaptics.tap(); pop() }
+            Surface(Modifier.fillMaxSize(), color = pulsePalette.bg) {
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    AnimatedContent(
+                        targetState = screen,
+                        modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                        transitionSpec = {
+                            // No size animation (layout thrash); opaque screens slide full-width.
+                            val noSize = SizeTransform(clip = false) { _, _ -> tween(0) }
+                            when {
+                                targetState == Screen.Player ->
+                                    (slideInVertically(screenTween()) { it } togetherWith
+                                        slideOutVertically(screenTween()) { -it }).using(noSize)
+                                initialState == Screen.Player ->
+                                    (slideInVertically(screenTween()) { -it } togetherWith
+                                        slideOutVertically(screenTween()) { it }).using(noSize)
+                                isForwardNavigation ->
+                                    (slideInHorizontally(screenTween()) { it } togetherWith
+                                        slideOutHorizontally(screenTween()) { -it }).using(noSize)
+                                else ->
+                                    (slideInHorizontally(screenTween()) { -it } togetherWith
+                                        slideOutHorizontally(screenTween()) { it }).using(noSize)
+                            }
+                        },
+                        label = "screen",
+                    ) { currentScreen ->
+                        // AnimatedContent may measure unbounded height; opaque bg stops show-through.
+                        Box(Modifier.fillMaxSize().background(pulsePalette.bg)) {
+                            stateHolder.SaveableStateProvider(currentScreen.stableKey()) {
+                                when (currentScreen) {
+                                    Screen.Home -> HomeScreen(
+                                        viewModel,
+                                        onNavigateToScanner = { push(Screen.Scanner) },
+                                        onNavigateToPlaylists = { push(Screen.Playlists) },
+                                        onNavigateToSettings = { push(Screen.Settings) },
+                                        onOpenPlayer = { push(Screen.Player) },
+                                    )
+                                    Screen.Player -> PlayerScreen(viewModel, onNavigateBack = { pop() })
+                                    Screen.Playlists -> PlaylistsScreen(
+                                        viewModel,
+                                        onNavigateBack = { pop() },
+                                        onOpenPlaylist = { push(Screen.PlaylistDetail(it)) },
+                                        onOpenFavorites = { push(Screen.Favorites) },
+                                    )
+                                    Screen.Favorites -> FavoritesScreen(
+                                        viewModel,
+                                        onNavigateBack = { pop() },
+                                        onOpenPlayer = { push(Screen.Player) },
+                                    )
+                                    is Screen.PlaylistDetail -> PlaylistDetailScreen(
+                                        viewModel,
+                                        currentScreen.id,
+                                        onNavigateBack = { pop() },
+                                        onOpenPlayer = { push(Screen.Player) },
+                                    )
+                                    Screen.Scanner -> ScannerScreen(
+                                        viewModel,
+                                        onNavigateBack = { pop() },
+                                        hasAudioPermission,
+                                        onRequestPermission,
+                                    )
+                                    Screen.Settings -> SettingsScreen(
+                                        viewModel,
+                                        onNavigateBack = { pop() },
+                                        onNavigateToScanner = { push(Screen.Scanner) },
+                                    )
+                                }
                             }
                         }
                     }
+                    if (screen != Screen.Player) {
+                        MiniPlayer(
+                            viewModel,
+                            hazeState = hazeState,
+                            blurEnabled = !isTransitioning,
+                            onOpenPlayer = { push(Screen.Player) },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
+                    if (toast != null) {
+                        Text(
+                            toast!!,
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = PulseTokens.MiniPlayerClearance)
+                                .widthIn(max = PulseTokens.ToastMaxWidth)
+                                .clip(RoundedCornerShape(PulseTokens.RadiusPill))
+                                .background(pulsePalette.elevated)
+                                .border(1.dp, pulsePalette.border, RoundedCornerShape(PulseTokens.RadiusPill))
+                                .padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = pulsePalette.text,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    UpdateFlowDialog(viewModel)
+                    ResumePromptDialog(viewModel)
                 }
-                if (screen != Screen.Player) {
-                    MiniPlayer(
-                        vm,
-                        hazeState = hazeState,
-                        blurEnabled = !transitioning,
-                        openPlayer = { push(Screen.Player) },
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
-                }
-                if (toast != null) {
-                    Text(
-                        toast!!,
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = PulseTokens.MiniPlayerClearance)
-                            .widthIn(max = 320.dp)
-                            .clip(RoundedCornerShape(PulseTokens.RadiusPill))
-                            .background(pulsePalette.elevated)
-                            .border(1.dp, pulsePalette.border, RoundedCornerShape(PulseTokens.RadiusPill))
-                            .padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2)
-                            // Screen readers announce the toast.
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = pulsePalette.text,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                UpdateFlowDialog(vm)
-                ResumePromptDialog(vm)
             }
         }
-      }
     }
 }
 
 /** Floating glass pill (Haze blur). Glass-token fill keeps it readable when blur is unavailable. */
 @Composable
 private fun MiniPlayer(
-    vm: AppViewModel,
+    viewModel: AppViewModel,
     hazeState: HazeState,
     blurEnabled: Boolean,
-    openPlayer: () -> Unit,
+    onOpenPlayer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Narrow flows only: position ticks must not recompose the whole
-    // pill (blur included); the progress bar leaf collects them.
-    val playback by vm.currentPlaying.collectAsStateWithLifecycle()
-    // Suspend blur while the resume prompt dialog is up, same as during
-    // screen transitions: Haze re-render behind the dialog janks its
-    // enter animation and countdown (DECISIONS (j)/(ay)).
-    val resumePrompt by vm.resumePrompt.collectAsStateWithLifecycle()
-    val selected by vm.selectedTrack.collectAsStateWithLifecycle()
-    val queue by vm.queue.collectAsStateWithLifecycle()
-    val tracks by vm.tracks.collectAsStateWithLifecycle()
+    // Narrow flows only: position ticks recompose the progress leaf, not the pill.
+    val playback by viewModel.currentPlaying.collectAsStateWithLifecycle()
+    // Suspend blur under the resume prompt too: Haze re-render janks it (DECISIONS (j)/(ay)).
+    val resumePrompt by viewModel.resumePrompt.collectAsStateWithLifecycle()
+    val selected by viewModel.selectedTrack.collectAsStateWithLifecycle()
+    val queue by viewModel.queue.collectAsStateWithLifecycle()
+    val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val track = queue.firstOrNull { it.id == playback.first }
         ?: tracks.firstOrNull { it.id == playback.first }
         ?: selected ?: return
-    val playing = playback.second
+    val hasPlayIntent = playback.second
     val haptics = rememberPulseHaptics()
     val palette = pulsePalette
     val interaction = remember { MutableInteractionSource() }
@@ -311,7 +299,7 @@ private fun MiniPlayer(
     val blurModifier = if (blurEnabled && resumePrompt == null && Build.VERSION.SDK_INT >= 31) {
         Modifier.hazeBlur(
             input = HazeInput.Sources(hazeState),
-            style = HazeBlurStyle { blurRadius(20.dp) },
+            style = HazeBlurStyle { blurRadius(PulseTokens.MiniPlayerBlurRadius) },
         )
     } else {
         Modifier
@@ -327,7 +315,7 @@ private fun MiniPlayer(
             .background(palette.glassBg)
             .border(1.dp, palette.glassBorder, shape)
             .pressScale(interaction, pressedScale = 0.99f)
-            .pulseClickable(interactionSource = interaction, indication = null) { openPlayer() },
+            .pulseClickable(interactionSource = interaction, indication = null) { onOpenPlayer() },
     ) {
         Row(
             Modifier.fillMaxSize().padding(horizontal = PulseTokens.Space2),
@@ -351,67 +339,64 @@ private fun MiniPlayer(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            PulseIconButton(onClick = { vm.togglePlay() }) {
+            PulseIconButton(onClick = { viewModel.togglePlay() }) {
                 Icon(
-                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = vm.t(if (playing) "pause" else "play"),
+                    if (hasPlayIntent) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = viewModel.translate(if (hasPlayIntent) "pause" else "play"),
                     tint = palette.text,
                 )
             }
         }
-        MiniPlayerProgress(vm, Modifier.align(Alignment.BottomStart))
+        MiniPlayerProgress(viewModel, Modifier.align(Alignment.BottomStart))
     }
 }
 
 /** Progress bar leaf: the only MiniPlayer part position ticks recompose. */
 @Composable
-private fun MiniPlayerProgress(vm: AppViewModel, modifier: Modifier = Modifier) {
-    val fraction by vm.progressFraction.collectAsStateWithLifecycle()
+private fun MiniPlayerProgress(viewModel: AppViewModel, modifier: Modifier = Modifier) {
+    val fraction by viewModel.progressFraction.collectAsStateWithLifecycle()
     val palette = pulsePalette
     LinearProgressIndicator(
         progress = { fraction },
-        modifier = modifier.fillMaxWidth().height(2.dp),
+        modifier = modifier.fillMaxWidth().height(PulseTokens.MiniPlayerProgressHeight),
         color = palette.sliderFill,
         trackColor = palette.sliderTrack,
     )
 }
 
 /**
- * In-app update flow in a single dialog host: state changes swap the
- * content inside one window, so the dim never drops and reappears
- * (the old per-state dialogs flashed, especially on fast networks).
+ * Update flow in one dialog host: swapping content inside one window keeps
+ * the dim from dropping and reappearing between states.
  */
 @Composable
-private fun UpdateFlowDialog(vm: AppViewModel) {
-    val state by vm.updateState.collectAsStateWithLifecycle()
+private fun UpdateFlowDialog(viewModel: AppViewModel) {
+    val state by viewModel.updateState.collectAsStateWithLifecycle()
     val haptics = rememberPulseHaptics()
     val context = androidx.compose.ui.platform.LocalContext.current
-    var canInstall by remember { mutableStateOf(vm.canInstallUpdates()) }
-    // Saveable: activity recreation must not relaunch the installer for a
-    // version whose install intent already fired.
+    var canInstall by remember { mutableStateOf(viewModel.canInstallUpdates()) }
+    // Saveable: recreation must not relaunch an already-fired installer intent.
     var installLaunchedFor by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // Returning from the unknown-sources settings screen re-checks here;
-    // keying only on state would never re-run after the grant.
+    // Re-check on resume: returning from unknown-sources settings must take effect.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-        canInstall = vm.canInstallUpdates()
+        canInstall = viewModel.canInstallUpdates()
     }
     androidx.compose.runtime.LaunchedEffect(state, canInstall) {
         val downloaded = state as? UpdateState.Downloaded
         if (downloaded != null && canInstall && installLaunchedFor != downloaded.info.version) {
             installLaunchedFor = downloaded.info.version
-            vm.updateInstallIntent()?.let { context.startActivity(it) }
+            viewModel.updateInstallIntent()?.let { context.startActivity(it) }
         }
     }
 
-    val st = state
-    if (st is UpdateState.Idle) return
+    val updateState = state
+    if (updateState is UpdateState.Idle) return
 
     AlertDialog(
-        onDismissRequest = { haptics.tap(); if (st is UpdateState.Downloading) vm.cancelUpdateDownload() else vm.resetUpdateState() },
+        onDismissRequest = { haptics.tap(); if (updateState is UpdateState.Downloading) viewModel.cancelUpdateDownload() else viewModel.resetUpdateState() },
         title = {
             Text(
-                vm.t(
+                viewModel.translate(
                     when (st) {
                         UpdateState.Checking, UpdateState.UpToDate -> "checkForUpdates"
                         else -> "updateAvailable"
@@ -421,65 +406,65 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
         },
         text = {
             when (st) {
-                UpdateState.Checking -> Text(vm.t("updateChecking"))
+                UpdateState.Checking -> Text(viewModel.translate("updateChecking"))
                 is UpdateState.Available -> Column {
-                    Text("Pulse v" + st.info.version)
-                    val notes = st.info.notes.trim()
+                    Text("Pulse v" + updateState.info.version)
+                    val notes = updateState.info.notes.trim()
                     if (notes.isNotEmpty()) {
                         Column(
                             Modifier
                                 .padding(top = PulseTokens.Space2)
-                                .heightIn(max = 420.dp)
+                                .heightIn(max = PulseTokens.DialogListMaxHeight)
                                 .verticalScroll(rememberScrollState()),
                         ) {
                             MarkdownView(notes)
                         }
                     }
-                    PulseTextButton(onClick = { vm.ignoreUpdateVersion(st.info.version) }) {
-                        Text(vm.t("ignoreThisVersion"))
+                    PulseTextButton(onClick = { viewModel.ignoreUpdateVersion(updateState.info.version) }) {
+                        Text(viewModel.translate("ignoreThisVersion"))
                     }
                 }
                 is UpdateState.Downloading -> Column {
-                    Text(vm.t("updateDownloading", st.percent))
+                    Text(viewModel.translate("updateDownloading", updateState.percent))
                     androidx.compose.material3.LinearProgressIndicator(
-                        progress = { st.percent / 100f },
+                        progress = { updateState.percent / 100f },
                         modifier = Modifier.fillMaxWidth().padding(top = PulseTokens.Space3),
                         color = pulsePalette.sliderFill,
                         trackColor = pulsePalette.sliderTrack,
                     )
                 }
                 is UpdateState.Downloaded -> Text(
-                    vm.t(if (canInstall) "updateInstall" else "updateNeedsPermission"),
+                    viewModel.translate(if (canInstall) "updateInstall" else "updateNeedsPermission"),
                 )
-                is UpdateState.Failed -> Text(st.message)
-                UpdateState.UpToDate -> Text(vm.t("updateUpToDate"))
+                is UpdateState.Failed -> Text(updateState.message)
+                UpdateState.UpToDate -> Text(viewModel.translate("updateUpToDate"))
                 UpdateState.Idle -> {}
             }
         },
         confirmButton = {
             when (st) {
                 UpdateState.Checking, UpdateState.UpToDate -> PulseTextButton(
-                    onClick = { vm.resetUpdateState() },
-                ) { Text(vm.t(if (st is UpdateState.UpToDate) "close" else "updateLater")) }
+                    onClick = { viewModel.resetUpdateState() },
+                ) { Text(viewModel.translate(if (updateState is UpdateState.UpToDate) "close" else "updateLater")) }
                 is UpdateState.Available, is UpdateState.Failed -> PulseTextButton(
                     kind = HapticKind.CONFIRM,
-                    onClick = { vm.startUpdateDownload() },
-                ) { Text(vm.t("downloadUpdate")) }
+                    onClick = { viewModel.startUpdateDownload() },
+                ) { Text(viewModel.translate("downloadUpdate")) }
                 is UpdateState.Downloading -> PulseTextButton(
-                    onClick = { vm.cancelUpdateDownload() },
-                ) { Text(vm.t("cancel")) }
+                    onClick = { viewModel.cancelUpdateDownload() },
+                ) { Text(viewModel.translate("cancel")) }
                 is UpdateState.Downloaded -> if (canInstall) {
                     PulseTextButton(
                         kind = HapticKind.CONFIRM,
                         onClick = {
-                            installLaunchedFor = st.info.version
-                            vm.updateInstallIntent()?.let { context.startActivity(it) }
+                            installLaunchedFor = updateState.info.version
+                            viewModel.updateInstallIntent()?.let { context.startActivity(it) }
                         },
-                    ) { Text(vm.t("updateInstall")) }
+                    ) { Text(viewModel.translate("updateInstall")) }
                 } else {
                     PulseTextButton(
-                        onClick = { context.startActivity(vm.unknownSourcesIntent()) },
-                    ) { Text(vm.t("updateOpenSettings")) }
+                        onClick = { context.startActivity(viewModel.unknownSourcesIntent()) },
+                    ) { Text(viewModel.translate("updateOpenSettings")) }
                 }
                 UpdateState.Idle -> {}
             }
@@ -487,8 +472,8 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
         dismissButton = {
             when (st) {
                 is UpdateState.Available, is UpdateState.Failed, is UpdateState.Downloaded ->
-                    PulseTextButton(onClick = { vm.resetUpdateState() }) {
-                        Text(vm.t("updateLater"))
+                    PulseTextButton(onClick = { viewModel.resetUpdateState() }) {
+                        Text(viewModel.translate("updateLater"))
                     }
                 else -> {}
             }
@@ -497,55 +482,50 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
 }
 
 /**
- * Jump-or-restart prompt (DECISIONS (as)): shown over any screen when a
- * track with a saved position becomes current. Default, dismiss and
- * the 10-second timeout all restart from the beginning; only the jump
- * button seeks to the saved position. Jump is the filled primary
- * action; restart is secondary and carries the countdown seconds
- * (the timeout default), shown with the progress bar.
+ * Jump-or-restart prompt (DECISIONS (as)): dismiss and the 10-second timeout
+ * restart from the beginning; only the jump button seeks to the saved position.
  */
 @Composable
-private fun ResumePromptDialog(vm: AppViewModel) {
-    val prompt by vm.resumePrompt.collectAsStateWithLifecycle()
+private fun ResumePromptDialog(viewModel: AppViewModel) {
+    val prompt by viewModel.resumePrompt.collectAsStateWithLifecycle()
     val current = prompt ?: return
     val haptics = rememberPulseHaptics()
-    // Countdown state is read only by leaf composables below, so the
-    // 100ms tick never recomposes the whole dialog (DECISIONS (ay)).
-    val remainingMs = remember(current.deadlineMs) {
+    // Countdown is read only by leaf composables, so ticks skip the dialog (DECISIONS (ay)).
+    val remainingMs = remember(current.promptDeadlineMs) {
         mutableLongStateOf(
-            (current.deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L),
+            (current.promptDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L),
         )
     }
-    LaunchedEffect(current.deadlineMs) {
+    LaunchedEffect(current.promptDeadlineMs) {
         while (true) {
             remainingMs.longValue =
-                (current.deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                (current.promptDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
             if (remainingMs.longValue <= 0L) break
             delay(100L)
         }
     }
-    val savedText = formatDuration(current.savedMs)
+    val savedText = formatDuration(current.savedPositionMs)
     AlertDialog(
-        onDismissRequest = { haptics.tap(); vm.answerResumePrompt(jump = false) },
-        title = { Text(vm.t("resumePromptTitle")) },
+        onDismissRequest = { haptics.tap(); viewModel.answerResumePrompt(jump = false) },
+        title = { Text(viewModel.translate("resumePromptTitle")) },
         text = {
             Column {
                 Text(current.title, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    vm.t("resumePromptBody", savedText),
+                    viewModel.translate("resumePromptBody", savedText),
                     Modifier.padding(top = PulseTokens.Space2),
                 )
                 ResumePromptCountdownBar(remainingMs)
             }
         },
         confirmButton = {
-            PulseButton(onClick = { vm.answerResumePrompt(jump = true) }) {
-                Text(vm.t("resumePromptJump", savedText))
+            PulseButton(onClick = { viewModel.answerResumePrompt(jump = true) }) {
+                Text(viewModel.translate("resumePromptJump", savedText))
             }
         },
         dismissButton = {
-            PulseOutlinedButton(onClick = { vm.answerResumePrompt(jump = false) }) {
-                ResumePromptRestartLabel(vm, remainingMs)
+            PulseOutlinedButton(onClick = { viewModel.answerResumePrompt(jump = false) }) {
+                ResumePromptRestartLabel(viewModel, remainingMs)
             }
         },
     )
@@ -568,9 +548,9 @@ private fun ResumePromptCountdownBar(remainingMs: State<Long>) {
 
 /** Restart label leaf: recomposes only when the displayed second changes. */
 @Composable
-private fun ResumePromptRestartLabel(vm: AppViewModel, remainingMs: State<Long>) {
+private fun ResumePromptRestartLabel(viewModel: AppViewModel, remainingMs: State<Long>) {
     val secondsLeft by remember {
         derivedStateOf { ((remainingMs.value + 999L) / 1000L).toInt() }
     }
-    Text(vm.t("resumePromptRestart") + " (" + secondsLeft + ")")
+    Text(viewModel.translate("resumePromptRestart") + " (" + secondsLeft + ")")
 }

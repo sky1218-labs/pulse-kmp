@@ -4,7 +4,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -16,13 +15,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ExpandMore
@@ -38,10 +38,8 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.ui.window.Dialog
-import dev.pulse.kmp.data.SleepRemaining
-import dev.pulse.kmp.data.TimeSeek
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,6 +50,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,62 +59,66 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.pulse.kmp.data.SleepRemaining
+import dev.pulse.kmp.data.TimeSeek
 import dev.pulse.kmp.playback.PlaybackSnapshot
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/** Now Playing. Ambient layer fades to transparent at 62%; track changes cross-fade layer opacity only — never animate the gradient. */
+/** Now Playing. Track changes cross-fade ambient opacity only — never animate the gradient. */
 @Composable
-fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
-    val tracks by vm.tracks.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    // Progress isolation (docs/DECISIONS.md (d)): observe only
-    // playing/current/ended so position ticks don't recompose the screen.
+fun PlayerScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit) {
+    val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    // Progress isolation (docs/DECISIONS.md (d)): position ticks must not recompose this screen.
     val playback by remember {
-        vm.snapshot
-            .map { Triple(it.playWhenReady, it.currentId, it.ended) }
+        viewModel.snapshot
+            .map { Triple(it.playWhenReady, it.currentId, it.hasEnded) }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = Triple(false, "", false))
     val snapshot = PlaybackSnapshot(
-        playing = playback.first,
+        isPlaying = playback.first,
         playWhenReady = playback.first,
         currentId = playback.second,
     )
-    val isPlayingNow by vm.isPlayingNow.collectAsStateWithLifecycle()
-    val volume by vm.volume.collectAsStateWithLifecycle()
-    val speed by vm.speed.collectAsStateWithLifecycle()
-    val sleepDeadline by vm.sleepDeadline.collectAsStateWithLifecycle()
-    val sleepEndOfTrack by vm.sleepEndOfTrack.collectAsStateWithLifecycle()
+    val isPlayingNow by viewModel.isPlayingNow.collectAsStateWithLifecycle()
+    val volume by viewModel.volume.collectAsStateWithLifecycle()
+    val speed by viewModel.speed.collectAsStateWithLifecycle()
+    val sleepDeadline by viewModel.sleepDeadline.collectAsStateWithLifecycle()
+    val sleepEndOfTrack by viewModel.sleepEndOfTrack.collectAsStateWithLifecycle()
     val palette = pulsePalette
 
-    val selected by vm.selectedTrack.collectAsStateWithLifecycle()
+    val selected by viewModel.selectedTrack.collectAsStateWithLifecycle()
     // Render tapped track immediately while service binds — never blank.
-    val track = vm.currentTrack ?: selected
+    val track = viewModel.currentTrack ?: selected
 
-    var showSleep by remember { mutableStateOf(false) }
-    var showSpeed by remember { mutableStateOf(false) }
-    var showTimeJump by remember { mutableStateOf(false) }
+    var isSleepDialogVisible by remember { mutableStateOf(false) }
+    var isSpeedDialogVisible by remember { mutableStateOf(false) }
+    var isTimeJumpDialogVisible by remember { mutableStateOf(false) }
 
-    // Ambient deferred past the transition — decoding early janks the slide (docs/DECISIONS.md (j)).
-    val context = androidx.compose.ui.platform.LocalContext.current
-    // Keep the previous track's colour until the new one is ready, so the
-    // ambient layer never flashes back to transparent on a track change.
-    var ambient by remember { mutableStateOf<Color?>(null) }
+    // Ambient decode waits out the transition or it janks the slide (docs/DECISIONS.md (j));
+    // the previous colour stays until the new one is ready, so it never flashes transparent.
+    val context = LocalContext.current
+    var ambientColor by remember { mutableStateOf<Color?>(null) }
     LaunchedEffect(track?.playableUri) {
-        kotlinx.coroutines.delay(PulseTokens.MotionMediumMs + 60L)
-        ambient = track?.let { artworkAmbientColor(context, it.playableUri) }
+        delay(PulseTokens.MotionMediumMs + AMBIENT_EXTRA_DELAY_MS)
+        ambientColor = track?.let { artworkAmbientColor(context, it.playableUri) }
     }
     // Playback errors are shown, never silent (docs/DECISIONS.md (i)).
     val playbackError by remember {
-        vm.snapshot.map { it.error }.distinctUntilChanged()
+        viewModel.snapshot.map { it.error }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = null)
-    val headerTint = if (ambient != null) Color.White.copy(alpha = 0.88f) else palette.textSecondary
+    val headerTint = if (ambientColor != null) Color.White.copy(alpha = 0.88f) else palette.textSecondary
 
     Box(
         Modifier
@@ -123,7 +126,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
             .background(Brush.verticalGradient(listOf(palette.elevated, palette.bg))),
     ) {
         Crossfade(
-            targetState = ambient,
+            targetState = ambientColor,
             animationSpec = tween(PulseTokens.MotionSlowerMs, easing = PulseTokens.EaseOut),
             label = "ambient",
         ) { color ->
@@ -142,11 +145,11 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
         }
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val artworkDp = minOf(maxWidth * 0.72f, 280.dp, maxHeight * 0.36f)
-            val artScale by animateFloatAsState(
+            val artworkSizeDp = minOf(maxWidth * 0.72f, 280.dp, maxHeight * 0.36f)
+            val artworkScale by animateFloatAsState(
                 targetValue = if (isPlayingNow) 1f else 0.98f,
                 animationSpec = tween(350, easing = PulseTokens.EaseOut),
-                label = "artScale",
+                label = "artworkScale",
             )
             Column(
                 Modifier
@@ -155,41 +158,41 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     .padding(PulseTokens.Space4),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    PulseIconButton(onClick = { goBack() }) {
-                        Icon(Icons.Filled.ExpandMore, contentDescription = vm.t("back"), tint = headerTint)
+                    PulseIconButton(onClick = { onNavigateBack() }) {
+                        Icon(Icons.Filled.ExpandMore, contentDescription = viewModel.translate("back"), tint = headerTint)
                     }
                     Spacer(Modifier.weight(1f))
-                    val sleepActive = sleepDeadline > 0L || sleepEndOfTrack
+                    val isSleepTimerActive = sleepDeadline > 0L || sleepEndOfTrack
                     if (sleepDeadline > 0L) {
                         SleepRemainingText(
-                            vm,
+                            viewModel,
                             sleepDeadline,
                             MaterialTheme.typography.labelLarge,
                             palette.accentLight,
                         )
                     } else if (sleepEndOfTrack) {
                         Text(
-                            vm.t("sleepEndOfTrack"),
+                            viewModel.translate("sleepEndOfTrack"),
                             color = palette.accentLight,
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
-                    PulseIconButton(onClick = { showSleep = true }) {
+                    PulseIconButton(onClick = { isSleepDialogVisible = true }) {
                         Icon(
                             Icons.Filled.Bedtime,
-                            contentDescription = vm.t("sleepTimer"),
-                            tint = if (sleepActive) PulseTokens.Accent else headerTint,
+                            contentDescription = viewModel.translate("sleepTimer"),
+                            tint = if (isSleepTimerActive) PulseTokens.Accent else headerTint,
                         )
                     }
                 }
 
                 if (track == null) {
-                    // Show full chrome even with no track — bare dash reads as broken.
+                    // Full chrome even with no track; a bare dash reads as broken.
                     Spacer(Modifier.height(PulseTokens.Space2))
                     Box(
                         Modifier
                             .align(Alignment.CenterHorizontally)
-                            .size(artworkDp)
+                            .size(artworkSizeDp)
                             .clip(RoundedCornerShape(PulseTokens.Radius3))
                             .background(palette.elevated),
                         contentAlignment = Alignment.Center,
@@ -198,12 +201,12 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             Icons.Filled.MusicNote,
                             contentDescription = null,
                             tint = palette.textMuted,
-                            modifier = Modifier.size(artworkDp / 2),
+                            modifier = Modifier.size(artworkSizeDp / 2),
                         )
                     }
                     Spacer(Modifier.height(PulseTokens.Space5))
                     Text(
-                        vm.t("noTrackSelected"),
+                        viewModel.translate("noTrackSelected"),
                         style = MaterialTheme.typography.headlineSmall,
                         color = palette.text,
                         textAlign = TextAlign.Center,
@@ -215,9 +218,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PulseIconButton(onClick = {}, enabled = false, modifier = Modifier.size(PulseTokens.MinTouchTarget)) {
-                            Icon(Icons.Filled.SkipPrevious, contentDescription = vm.t("previous"), tint = palette.textMuted, modifier = Modifier.size(26.dp))
-                        }
+                        DisabledTransportButton(Icons.Filled.SkipPrevious, viewModel.translate("previous"), palette.textMuted)
                         Box(
                             Modifier
                                 .size(PulseTokens.PlayButtonSize)
@@ -225,41 +226,36 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                                 .background(palette.elevated),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = vm.t("play"), tint = palette.textMuted, modifier = Modifier.size(36.dp))
+                            Icon(Icons.Filled.PlayArrow, contentDescription = viewModel.translate("play"), tint = palette.textMuted, modifier = Modifier.size(36.dp))
                         }
-                        PulseIconButton(onClick = {}, enabled = false, modifier = Modifier.size(PulseTokens.MinTouchTarget)) {
-                            Icon(Icons.Filled.SkipNext, contentDescription = vm.t("next"), tint = palette.textMuted, modifier = Modifier.size(26.dp))
-                        }
+                        DisabledTransportButton(Icons.Filled.SkipNext, viewModel.translate("next"), palette.textMuted)
                     }
                     Spacer(Modifier.height(PulseTokens.Space5))
                     return@Column
                 }
 
-                val liveTrack = tracks.find { it.id == track.id } ?: track
+                val libraryTrack = tracks.find { it.id == track.id } ?: track
 
                 Spacer(Modifier.height(PulseTokens.Space2))
                 Box(
                     Modifier
                         .align(Alignment.CenterHorizontally)
                         .graphicsLayer {
-                            scaleX = artScale
-                            scaleY = artScale
+                            scaleX = artworkScale
+                            scaleY = artworkScale
                         }
                         .shadow(24.dp, RoundedCornerShape(PulseTokens.Radius3)),
                 ) {
                     ArtworkImage(
                         track.playableUri,
-                        artworkDp.value.toInt(),
+                        artworkSizeDp.value.toInt(),
                         cornerRadius = PulseTokens.Radius3,
                     )
                 }
                 Spacer(Modifier.height(PulseTokens.Space5))
-                // Long titles marquee on one line; tapping expands to the
-                // full wrapped title/artist (reset per track) so the whole
-                // name is readable without waiting for the scroll
-                // (docs/DECISIONS.md (ag)). The clickable area stays inside
-                // the horizontal padding, clear of the favourite button.
-                var titleExpanded by remember(track.id) { mutableStateOf(false) }
+                // Long titles marquee; tapping expands the full title/artist,
+                // reset per track (docs/DECISIONS.md (ag)).
+                var isTitleExpanded by remember(track.id) { mutableStateOf(false) }
                 Box(Modifier.fillMaxWidth()) {
                     Column(
                         Modifier
@@ -268,9 +264,9 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             .pulseClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                            ) { titleExpanded = !titleExpanded },
+                            ) { isTitleExpanded = !isTitleExpanded },
                     ) {
-                        if (titleExpanded) {
+                        if (isTitleExpanded) {
                             Text(
                                 track.displayTitle,
                                 style = MaterialTheme.typography.headlineSmall,
@@ -279,7 +275,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Text(
-                                track.artist.ifBlank { vm.t("unknownArtist") },
+                                track.artist.ifBlank { viewModel.translate("unknownArtist") },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.textSecondary,
                                 textAlign = TextAlign.Center,
@@ -291,28 +287,28 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = palette.text,
                                 modifier = Modifier.fillMaxWidth(),
-                                centered = true,
+                                isCentered = true,
                             )
                             MarqueeText(
-                                track.artist.ifBlank { vm.t("unknownArtist") },
+                                track.artist.ifBlank { viewModel.translate("unknownArtist") },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.textSecondary,
                                 modifier = Modifier.fillMaxWidth(),
-                                centered = true,
+                                isCentered = true,
                             )
                         }
                     }
                     PulseIconButton(
-                        kind = HapticPolicy.toggleKind(!liveTrack.favorite),
-                        onClick = { vm.toggleFavorite(track.id) },
+                        kind = HapticPolicy.kindForToggleState(!libraryTrack.favorite),
+                        onClick = { viewModel.toggleFavorite(track.id) },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .size(PulseTokens.MinTouchTarget),
                     ) {
                         Icon(
-                            if (liveTrack.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = vm.t(if (liveTrack.favorite) "removeFavorite" else "addFavorite"),
-                            tint = if (liveTrack.favorite) PulseTokens.Accent else palette.textSecondary,
+                            if (libraryTrack.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = viewModel.translate(if (libraryTrack.favorite) "removeFavorite" else "addFavorite"),
+                            tint = if (libraryTrack.favorite) PulseTokens.Accent else palette.textSecondary,
                         )
                     }
                 }
@@ -320,7 +316,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                 if (playbackError != null) {
                     Spacer(Modifier.height(PulseTokens.Space3))
                     Text(
-                        "${vm.t("playbackFailed")}: $playbackError",
+                        "${viewModel.translate("playbackFailed")}: $playbackError",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
@@ -329,7 +325,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                 }
 
                 Spacer(Modifier.height(PulseTokens.Space4))
-                PlayerProgress(vm, fallbackDurationMs = track.durationMs, onJump = { showTimeJump = true })
+                PlayerProgress(viewModel, fallbackDurationMs = track.durationMs, onJump = { isTimeJumpDialogVisible = true })
 
                 Row(
                     Modifier.fillMaxWidth().padding(top = PulseTokens.Space3),
@@ -337,16 +333,16 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PulseIconButton(
-                        onClick = { vm.seekBy(-settings.skipBackwardSeconds * 1000L) },
+                        onClick = { viewModel.seekBy(-settings.skipBackwardSeconds * 1000L) },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
-                        Icon(Icons.Filled.FastRewind, contentDescription = vm.t("skipBackward"), tint = palette.text)
+                        Icon(Icons.Filled.FastRewind, contentDescription = viewModel.translate("skipBackward"), tint = palette.text)
                     }
                     PulseIconButton(
-                        onClick = { vm.previous() },
+                        onClick = { viewModel.previous() },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = vm.t("previous"), tint = palette.text, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Filled.SkipPrevious, contentDescription = viewModel.translate("previous"), tint = palette.text, modifier = Modifier.size(26.dp))
                     }
                     val playInteraction = remember { MutableInteractionSource() }
                     Box(
@@ -358,27 +354,27 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             .pulseClickable(
                                 interactionSource = playInteraction,
                                 indication = null,
-                            ) { vm.togglePlay() },
+                            ) { viewModel.togglePlay() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (snapshot.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = vm.t(if (snapshot.playing) "pause" else "play"),
+                            if (snapshot.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = viewModel.translate(if (snapshot.isPlaying) "pause" else "play"),
                             tint = palette.playFg,
                             modifier = Modifier.size(36.dp),
                         )
                     }
                     PulseIconButton(
-                        onClick = { vm.next() },
+                        onClick = { viewModel.next() },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = vm.t("next"), tint = palette.text, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Filled.SkipNext, contentDescription = viewModel.translate("next"), tint = palette.text, modifier = Modifier.size(26.dp))
                     }
                     PulseIconButton(
-                        onClick = { vm.seekBy(settings.skipForwardSeconds * 1000L) },
+                        onClick = { viewModel.seekBy(settings.skipForwardSeconds * 1000L) },
                         modifier = Modifier.size(PulseTokens.MinTouchTarget),
                     ) {
-                        Icon(Icons.Filled.FastForward, contentDescription = vm.t("skipForward"), tint = palette.text)
+                        Icon(Icons.Filled.FastForward, contentDescription = viewModel.translate("skipForward"), tint = palette.text)
                     }
                 }
 
@@ -391,19 +387,19 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             .heightIn(min = PulseTokens.MinTouchTarget)
                             .clip(RoundedCornerShape(PulseTokens.RadiusPill))
                             .background(palette.surface)
-                            .pulseClickable { showSpeed = true }
+                            .pulseClickable { isSpeedDialogVisible = true }
                             .padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             Icons.Filled.Speed,
-                            contentDescription = vm.t("playbackSpeed"),
+                            contentDescription = viewModel.translate("playbackSpeed"),
                             tint = palette.textSecondary,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(PulseTokens.Space2))
                         Text(
-                            "${trimSpeed(speed)}x",
+                            "${formatSpeedLabel(speed)}x",
                             style = MaterialTheme.typography.labelLarge.tabular,
                             color = palette.text,
                         )
@@ -422,12 +418,11 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                         Icon(Icons.Filled.VolumeUp, contentDescription = null, tint = palette.textSecondary)
                         PulseSlider(
                             value = volume,
-                            onValueChange = { vm.setVolume(it) },
-                            onValueChangeFinished = { vm.commitVolume() },
-                            // Cancelled drag rolls back to the committed volume.
-                            onValueChangeCancelled = { vm.setVolume(settings.defaultVolume) },
+                            onValueChange = { viewModel.setVolume(it) },
+                            onValueChangeFinished = { viewModel.commitVolume() },
+                            onValueChangeCancelled = { viewModel.setVolume(settings.defaultVolume) },
                             valueRange = 0f..1f,
-                            contentDescription = vm.t("volume"),
+                            contentDescription = viewModel.translate("volume"),
                             modifier = Modifier.weight(1f).padding(horizontal = PulseTokens.Space2),
                         )
                         Text(
@@ -435,8 +430,7 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
                             style = MaterialTheme.typography.labelLarge.tabular,
                             color = palette.textSecondary,
                             textAlign = TextAlign.End,
-                            // Fixed width: the slider must not jitter
-                            // as the percent gains/loses a digit.
+                            // Fixed width so the slider does not jitter per digit.
                             modifier = Modifier.width(44.dp),
                         )
                     }
@@ -445,42 +439,43 @@ fun PlayerScreen(vm: AppViewModel, goBack: () -> Unit) {
         }
     }
 
-    if (showSleep) {
-        SleepDialog(vm, onClose = { showSleep = false })
+    if (isSleepDialogVisible) {
+        SleepDialog(viewModel, onClose = { isSleepDialogVisible = false })
     }
-    if (showSpeed) {
-        SpeedDialog(vm, speed, onClose = { showSpeed = false })
+    if (isSpeedDialogVisible) {
+        SpeedDialog(viewModel, speed, onClose = { isSpeedDialogVisible = false })
     }
-    if (showTimeJump) {
-        TimeJumpDialog(vm, onClose = { showTimeJump = false })
+    if (isTimeJumpDialogVisible) {
+        TimeJumpDialog(viewModel, onClose = { isTimeJumpDialogVisible = false })
     }
 }
 
-/** Seek bar + labels; collects snapshot itself so ticks recompose only here (docs/DECISIONS.md (d)). Seeks commit on release. */
+/** Seek bar leaf: ticks recompose only here (docs/DECISIONS.md (d)); seeks commit on release. */
 @Composable
-private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: () -> Unit) {
+private fun PlayerProgress(viewModel: AppViewModel, fallbackDurationMs: Long, onJump: () -> Unit) {
     val palette = pulsePalette
-    val snap by vm.snapshot.collectAsStateWithLifecycle()
-    val scrubState = remember { mutableStateOf<Float?>(null) }
-    var scrub by scrubState
-    val scrubbingState = remember { mutableStateOf(false) }
-    var scrubbing by scrubbingState
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val scrubPositionState = remember { mutableStateOf<Float?>(null) }
+    var scrubPositionMs by scrubPositionState
+    val isScrubbingState = remember { mutableStateOf(false) }
+    var isScrubbing by isScrubbingState
     val scope = rememberCoroutineScope()
-    val duration = if (snap.durationMs > 0) snap.durationMs else fallbackDurationMs
-    LaunchedEffect(snap.positionMs, scrub, scrubbing) {
-        // Only auto-clear after release: while the finger is down the
-        // playing position passing near the target must not yank the thumb.
-        val target = scrub
-        if (!scrubbing && target != null && kotlin.math.abs(snap.positionMs - target.toLong()) < 2_000L) {
-            scrub = null
+    val durationMs = if (snapshot.durationMs > 0) snapshot.durationMs else fallbackDurationMs
+    LaunchedEffect(snapshot.positionMs, scrubPositionMs, isScrubbing) {
+        // Auto-clear only after release, or playback passing the target yanks the thumb.
+        val targetMs = scrubPositionMs
+        if (!isScrubbing && targetMs != null &&
+            kotlin.math.abs(snapshot.positionMs - targetMs.toLong()) < SCRUB_SETTLE_TOLERANCE_MS
+        ) {
+            scrubPositionMs = null
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f).padding(horizontal = PulseTokens.Space4)) {
         Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
-            if (scrub != null) {
+            if (scrubPositionMs != null) {
                 Text(
-                    formatDuration(scrub!!.toLong()),
+                    formatDuration(scrubPositionMs!!.toLong()),
                     style = MaterialTheme.typography.titleMedium.tabular,
                     fontWeight = FontWeight.Bold,
                     color = palette.text,
@@ -493,39 +488,38 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
             }
         }
         PulseSeekBar(
-            value = (scrub ?: snap.positionMs.toFloat()).coerceIn(0f, maxOf(1L, duration).toFloat()),
-            valueRange = 0f..maxOf(1L, duration).toFloat(),
-            onValueChange = { scrubbing = true; scrub = it },
+            value = (scrubPositionMs ?: snapshot.positionMs.toFloat()).coerceIn(0f, maxOf(1L, durationMs).toFloat()),
+            valueRange = 0f..maxOf(1L, durationMs).toFloat(),
+            onValueChange = { isScrubbing = true; scrubPositionMs = it },
             onValueChangeFinished = {
-                scrubbing = false
-                // Keep showing the target until playback reports near it,
-                // otherwise the thumb bounces back to the old position.
-                val target = scrubState.value
-                if (target != null) {
-                    vm.seekTo(target.toLong())
+                isScrubbing = false
+                // Keep showing the target until playback nears it, or the thumb bounces back.
+                val targetMs = scrubPositionState.value
+                if (targetMs != null) {
+                    viewModel.seekTo(targetMs.toLong())
                     scope.launch {
-                        kotlinx.coroutines.delay(1_500L)
-                        if (!scrubbingState.value && scrub == target) scrub = null
+                        delay(SCRUB_TARGET_HOLD_MS)
+                        if (!isScrubbingState.value && scrubPositionMs == targetMs) scrubPositionMs = null
                     }
                 }
             },
-            onValueChangeCancelled = { scrubbing = false; scrub = null },
+            onValueChangeCancelled = { isScrubbing = false; scrubPositionMs = null },
             modifier = Modifier.fillMaxWidth(),
-            contentDescription = vm.t("seekBar"),
+            contentDescription = viewModel.translate("seekBar"),
         )
         Row(Modifier.fillMaxWidth()) {
-            // Tabular + no-wrap so 40–50h times never overflow/jitter.
+            // Tabular, no-wrap: 40-50h times must not overflow or jitter.
             Text(
-                formatDuration((scrub?.toLong() ?: snap.positionMs)),
+                formatDuration(scrubPositionMs?.toLong() ?: snapshot.positionMs),
                 style = MaterialTheme.typography.labelMedium.tabular,
-                fontWeight = if (scrub != null) FontWeight.Bold else FontWeight.Medium,
-                color = if (scrub != null) palette.text else palette.textMuted,
+                fontWeight = if (scrubPositionMs != null) FontWeight.Bold else FontWeight.Medium,
+                color = if (scrubPositionMs != null) palette.text else palette.textMuted,
                 maxLines = 1,
                 softWrap = false,
             )
             Spacer(Modifier.weight(1f))
             Text(
-                formatDuration(duration),
+                formatDuration(durationMs),
                 style = MaterialTheme.typography.labelMedium.tabular,
                 color = palette.textMuted,
                 maxLines = 1,
@@ -536,99 +530,97 @@ private fun PlayerProgress(vm: AppViewModel, fallbackDurationMs: Long, onJump: (
         PulseIconButton(onClick = { onJump() }) {
             Icon(
                 Icons.Outlined.Timer,
-                contentDescription = vm.t("jumpToTime"),
+                contentDescription = viewModel.translate("jumpToTime"),
                 tint = palette.textSecondary,
             )
         }
     }
 }
 
-private fun trimSpeed(s: Float): String =
-    if (s == s.toLong().toFloat()) s.toLong().toString() + ".0" else s.toString()
+internal fun formatSpeedLabel(speed: Float): String =
+    if (speed == speed.toLong().toFloat()) speed.toLong().toString() + ".0" else speed.toString()
 
 @Composable
-private fun SpeedDialog(vm: AppViewModel, speed: Float, onClose: () -> Unit) {
+private fun SpeedDialog(viewModel: AppViewModel, speed: Float, onClose: () -> Unit) {
     val haptics = rememberPulseHaptics()
-    val draftState = remember { mutableStateOf<Float?>(null) }
-    var draft by draftState
-    var draftCommitted by remember { mutableStateOf(false) }
-    LaunchedEffect(speed, draft, draftCommitted) {
-        val pending = draft
-        if (pending != null) {
-            if (pending == speed) {
-                draft = null; draftCommitted = false
-            } else if (draftCommitted) {
-                // If the committed value never flows back (e.g. clamped
-                // elsewhere), don't leave a stuck draft masking reality.
-                kotlinx.coroutines.delay(600L)
-                if (draftState.value == pending) draft = null
+    val draftSpeedState = remember { mutableStateOf<Float?>(null) }
+    var draftSpeed by draftSpeedState
+    var isDraftCommitted by remember { mutableStateOf(false) }
+    LaunchedEffect(speed, draftSpeed, isDraftCommitted) {
+        val pendingSpeed = draftSpeed
+        if (pendingSpeed != null) {
+            if (pendingSpeed == speed) {
+                draftSpeed = null; isDraftCommitted = false
+            } else if (isDraftCommitted) {
+                // A committed value that never flows back must not mask reality.
+                delay(DRAFT_SETTLE_TIMEOUT_MS)
+                if (draftSpeedState.value == pendingSpeed) draftSpeed = null
             }
         }
     }
-    val speedState = androidx.compose.runtime.rememberUpdatedState(speed)
-    val shown = draft ?: speed
+    val speedState = rememberUpdatedState(speed)
+    val displayedSpeed = draftSpeed ?: speed
     AlertDialog(
         onDismissRequest = { haptics.tap(); onClose() },
         containerColor = pulsePalette.elevated,
         shape = RoundedCornerShape(PulseTokens.RadiusDialog),
-        title = { Text(vm.t("playbackSpeed"), color = pulsePalette.text) },
+        title = { Text(viewModel.translate("playbackSpeed"), color = pulsePalette.text) },
         text = {
             Column {
                 Text(
-                    "${trimSpeed(shown)}x",
+                    "${formatSpeedLabel(displayedSpeed)}x",
                     style = MaterialTheme.typography.headlineSmall.tabular,
                     color = pulsePalette.text,
                 )
-                // Ticks happen inside shared components — none here.
                 PulseSlider(
-                    value = shown,
-                    onValueChange = { draftCommitted = false; draft = (Math.round(it * 20) / 20f) },
+                    value = displayedSpeed,
+                    onValueChange = { isDraftCommitted = false; draftSpeed = Math.round(it * SPEED_STEP_DIVISOR) / SPEED_STEP_DIVISOR },
                     onValueChangeFinished = {
-                        val committed = draftState.value
-                        if (committed != null && committed != speedState.value) {
-                            draftCommitted = true
-                            vm.setSpeed(committed)
-                            vm.commitSpeed()
+                        val committedSpeed = draftSpeedState.value
+                        if (committedSpeed != null && committedSpeed != speedState.value) {
+                            isDraftCommitted = true
+                            viewModel.setSpeed(committedSpeed)
+                            viewModel.commitSpeed()
                         } else {
-                            draft = null; draftCommitted = false
+                            draftSpeed = null; isDraftCommitted = false
                         }
                     },
-                    onValueChangeCancelled = { draft = null; draftCommitted = false },
+                    onValueChangeCancelled = { draftSpeed = null; isDraftCommitted = false },
                     valueRange = 0.5f..2f,
-                    contentDescription = vm.t("playbackSpeed"),
+                    contentDescription = viewModel.translate("playbackSpeed"),
                 )
                 PulseSpeedChips(
                     presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f),
-                    selected = shown,
-                    label = { trimSpeed(it) },
-                    onSelect = { draft = null; draftCommitted = false; vm.setSpeed(it); vm.commitSpeed() },
+                    selected = displayedSpeed,
+                    label = { formatSpeedLabel(it) },
+                    onSelect = { draftSpeed = null; isDraftCommitted = false; viewModel.setSpeed(it); viewModel.commitSpeed() },
                 )
             }
         },
-        confirmButton = { PulseTextButton(onClick = { onClose() }) { Text(vm.t("close")) } },
+        confirmButton = { PulseTextButton(onClick = { onClose() }) { Text(viewModel.translate("close")) } },
     )
 }
 
-/** Sleep countdown label, display only — timer runs in the service (AGENTS.md); 1s tick stays in this leaf. */
+/** Sleep countdown label only; the timer runs in the service, the 1s tick stays in this leaf. */
 @Composable
 private fun SleepRemainingText(
-    vm: AppViewModel,
+    viewModel: AppViewModel,
     deadlineMs: Long,
     style: TextStyle,
     color: Color,
-    withPrefix: Boolean = true,
+    showPrefix: Boolean = true,
 ) {
     var nowMs by remember(deadlineMs) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(deadlineMs) {
         while (deadlineMs > 0L) {
             nowMs = System.currentTimeMillis()
             if (nowMs >= deadlineMs) break
-            kotlinx.coroutines.delay(1_000L)
+            delay(1_000L)
         }
     }
     val remaining = SleepRemaining.format(deadlineMs, nowMs) ?: return
     Text(
-        if (withPrefix) vm.t("timerRemaining", remaining) else remaining,
+        if (showPrefix) viewModel.translate("timerRemaining", remaining) else remaining,
         style = style.tabular,
         color = color,
     )
@@ -636,26 +628,25 @@ private fun SleepRemainingText(
 
 /** Sleep timer dialog. Selection applies on Start, not on tap. */
 @Composable
-private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
+private fun SleepDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     val haptics = rememberPulseHaptics()
     val palette = pulsePalette
-    val sleepDeadline by vm.sleepDeadline.collectAsStateWithLifecycle()
-    val sleepEndOfTrack by vm.sleepEndOfTrack.collectAsStateWithLifecycle()
-    val active = sleepDeadline > 0L || sleepEndOfTrack
+    val sleepDeadline by viewModel.sleepDeadline.collectAsStateWithLifecycle()
+    val sleepEndOfTrack by viewModel.sleepEndOfTrack.collectAsStateWithLifecycle()
+    val isSleepTimerActive = sleepDeadline > 0L || sleepEndOfTrack
 
-    // Presets: minutes to label value; -1 = end of track.
-    val presets = listOf(15, 30, 45, 60, 120, -1)
+    // Preset minutes; -1 means end of track.
+    val presetMinutes = listOf(15, 30, 45, 60, 120, -1)
     var selectedPreset by remember { mutableStateOf<Int?>(null) }
-    var isCustom by remember { mutableStateOf(false) }
-    var customH by remember { mutableStateOf(0) }
-    var customM by remember { mutableStateOf(30) }
-    var customS by remember { mutableStateOf(0) }
-    val customMs = TimeSeek.fromHms(customH, customM, customS)
-    val canStart = if (isCustom) customMs > 0L else selectedPreset != null
+    var isCustomTimeSelected by remember { mutableStateOf(false) }
+    var customHours by remember { mutableStateOf(0) }
+    var customMinutes by remember { mutableStateOf(30) }
+    var customSeconds by remember { mutableStateOf(0) }
+    val customDurationMs = TimeSeek.fromHms(customHours, customMinutes, customSeconds)
+    val canStart = if (isCustomTimeSelected) customDurationMs > 0L else selectedPreset != null
 
     Dialog(onDismissRequest = { haptics.tap(); onClose() }) {
-        // Scrollable surface: custom-time wheels must not push the
-        // buttons off a short/landscape screen.
+        // Scrollable so the wheels cannot push buttons off a short screen.
         PulseDialogSurface {
         Column(
             Modifier.fillMaxWidth(),
@@ -671,23 +662,23 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                 Icon(Icons.Filled.Bedtime, contentDescription = null, tint = PulseTokens.Accent, modifier = Modifier.size(28.dp))
             }
             Spacer(Modifier.height(PulseTokens.Space3))
-            Text(vm.t("sleepTimer"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = palette.text)
+            Text(viewModel.translate("sleepTimer"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = palette.text)
             Spacer(Modifier.height(PulseTokens.Space1))
             when {
                 sleepDeadline > 0L -> SleepRemainingText(
-                    vm,
+                    viewModel,
                     sleepDeadline,
                     MaterialTheme.typography.bodySmall,
                     palette.accentLight,
                 )
                 sleepEndOfTrack -> Text(
-                    vm.t("sleepEndOfTrack"),
+                    viewModel.translate("sleepEndOfTrack"),
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.accentLight,
                     textAlign = TextAlign.Center,
                 )
                 else -> Text(
-                    vm.t("sleepTimerSetTime"),
+                    viewModel.translate("sleepTimerSetTime"),
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                     textAlign = TextAlign.Center,
@@ -695,48 +686,48 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(PulseTokens.Space5))
 
-            for (row in presets.chunked(3)) {
+            for (row in presetMinutes.chunked(3)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space3)) {
-                    for (preset in row) {
-                        val selected = !isCustom && selectedPreset == preset
-                        val (value, unit) = when (preset) {
-                            -1 -> "" to vm.t("sleepEndOfTrack")
-                            60 -> "1" to vm.t("hourLabel")
-                            120 -> "2" to vm.t("hourLabel")
-                            else -> preset.toString() to vm.t("minuteLabel")
+                    for (presetMinutesValue in row) {
+                        val isSelected = !isCustomTimeSelected && selectedPreset == presetMinutesValue
+                        val (labelValue, labelUnit) = when (presetMinutesValue) {
+                            -1 -> "" to viewModel.translate("sleepEndOfTrack")
+                            60 -> "1" to viewModel.translate("hourLabel")
+                            120 -> "2" to viewModel.translate("hourLabel")
+                            else -> presetMinutesValue.toString() to viewModel.translate("minuteLabel")
                         }
                         Column(
                             Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(PulseTokens.Radius2))
-                                .background(if (selected) palette.elevated else palette.interactive)
+                                .background(if (isSelected) palette.elevated else palette.interactive)
                                 .border(
                                     1.dp,
-                                    if (selected) PulseTokens.Accent else palette.border,
+                                    if (isSelected) PulseTokens.Accent else palette.border,
                                     RoundedCornerShape(PulseTokens.Radius2),
                                 )
-                                .pulseClickable { selectedPreset = preset; isCustom = false }
+                                .pulseClickable { selectedPreset = presetMinutesValue; isCustomTimeSelected = false }
                                 .padding(vertical = PulseTokens.Space3),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            if (preset == -1) {
+                            if (presetMinutesValue == -1) {
                                 Icon(
                                     Icons.Filled.MusicNote,
                                     contentDescription = null,
-                                    tint = if (selected) PulseTokens.Accent else palette.text,
+                                    tint = if (isSelected) PulseTokens.Accent else palette.text,
                                 )
                             } else {
                                 Text(
-                                    value,
+                                    labelValue,
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (selected) palette.accentLight else palette.text,
+                                    color = if (isSelected) palette.accentLight else palette.text,
                                 )
                             }
                             Text(
-                                unit,
+                                labelUnit,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) palette.accentLight else palette.textSecondary,
+                                color = if (isSelected) palette.accentLight else palette.textSecondary,
                             )
                         }
                     }
@@ -748,8 +739,8 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(PulseTokens.Radius2))
-                    .background(if (isCustom) PulseTokens.Accent.copy(alpha = 0.12f) else Color.Transparent)
-                    .pulseClickable { isCustom = true; selectedPreset = null }
+                    .background(if (isCustomTimeSelected) PulseTokens.Accent.copy(alpha = 0.12f) else Color.Transparent)
+                    .pulseClickable { isCustomTimeSelected = true; selectedPreset = null }
                     .padding(vertical = PulseTokens.Space3),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
@@ -757,18 +748,18 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                 Icon(
                     Icons.Filled.Speed,
                     contentDescription = null,
-                    tint = if (isCustom) PulseTokens.Accent else palette.textSecondary,
+                    tint = if (isCustomTimeSelected) PulseTokens.Accent else palette.textSecondary,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.size(PulseTokens.Space2))
                 Text(
-                    if (isCustom) TimeSeek.format(customMs) else vm.t("customTime"),
+                    if (isCustomTimeSelected) TimeSeek.format(customDurationMs) else viewModel.translate("customTime"),
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isCustom) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isCustom) palette.accentLight else palette.textSecondary,
+                    fontWeight = if (isCustomTimeSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isCustomTimeSelected) palette.accentLight else palette.textSecondary,
                 )
             }
-            if (isCustom) {
+            if (isCustomTimeSelected) {
                 Spacer(Modifier.height(PulseTokens.Space3))
                 Row(
                     Modifier
@@ -778,39 +769,39 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
                         .padding(PulseTokens.Space3),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    WheelPicker(customH, 23, vm.t("hourLabel"), { customH = it }, Modifier.weight(1f))
+                    WheelPicker(customHours, 23, viewModel.translate("hourLabel"), { customHours = it }, Modifier.weight(1f))
                     Text(":", style = MaterialTheme.typography.titleLarge, color = palette.textMuted)
-                    WheelPicker(customM, 59, vm.t("minuteLabel"), { customM = it }, Modifier.weight(1f))
+                    WheelPicker(customMinutes, 59, viewModel.translate("minuteLabel"), { customMinutes = it }, Modifier.weight(1f))
                     Text(":", style = MaterialTheme.typography.titleLarge, color = palette.textMuted)
-                    WheelPicker(customS, 59, vm.t("secondLabel"), { customS = it }, Modifier.weight(1f))
+                    WheelPicker(customSeconds, 59, viewModel.translate("secondLabel"), { customSeconds = it }, Modifier.weight(1f))
                 }
             }
             Spacer(Modifier.height(PulseTokens.Space5))
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space3)) {
-                if (active) {
+                if (isSleepTimerActive) {
                     PulseButton(
-                        onClick = { vm.stopSleep(); onClose() },
+                        onClick = { viewModel.stopSleep(); onClose() },
                         modifier = Modifier.weight(1f),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error,
                         ),
-                    ) { Text(vm.t("stopTimer")) }
+                    ) { Text(viewModel.translate("stopTimer")) }
                 }
-                PulseTextButton(onClick = { onClose() }, modifier = Modifier.weight(1f)) { Text(vm.t("cancel")) }
+                PulseTextButton(onClick = { onClose() }, modifier = Modifier.weight(1f)) { Text(viewModel.translate("cancel")) }
                 PulseButton(
                     kind = HapticKind.CONFIRM,
                     onClick = {
                         when {
-                            isCustom -> vm.startSleepTimed(customMs)
-                            selectedPreset == -1 -> vm.startSleepEndOfTrack()
-                            selectedPreset != null -> vm.startSleepTimed(selectedPreset!! * 60_000L)
+                            isCustomTimeSelected -> viewModel.startSleepTimed(customDurationMs)
+                            selectedPreset == -1 -> viewModel.startSleepEndOfTrack()
+                            selectedPreset != null -> viewModel.startSleepTimed(selectedPreset!! * 60_000L)
                         }
                         onClose()
                     },
                     enabled = canStart,
                     modifier = Modifier.weight(1f),
-                ) { Text(if (active) vm.t("update") else vm.t("start")) }
+                ) { Text(if (isSleepTimerActive) viewModel.translate("update") else viewModel.translate("start")) }
             }
         }
         }
@@ -819,49 +810,49 @@ private fun SleepDialog(vm: AppViewModel, onClose: () -> Unit) {
 
 /** Precise-seek dialog (h:m:s wheels). Jump clamps into the track. */
 @Composable
-private fun TimeJumpDialog(vm: AppViewModel, onClose: () -> Unit) {
+private fun TimeJumpDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     val haptics = rememberPulseHaptics()
     val palette = pulsePalette
-    val snap by vm.snapshot.collectAsStateWithLifecycle()
-    val durationMs = snap.durationMs
-    val initial = remember { TimeSeek.toHms(snap.positionMs) }
-    var hours by remember { mutableStateOf(initial.first) }
-    var minutes by remember { mutableStateOf(initial.second) }
-    var seconds by remember { mutableStateOf(initial.third) }
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val durationMs = snapshot.durationMs
+    val initialPosition = remember { TimeSeek.toHms(snapshot.positionMs) }
+    var hours by remember { mutableStateOf(initialPosition.first) }
+    var minutes by remember { mutableStateOf(initialPosition.second) }
+    var seconds by remember { mutableStateOf(initialPosition.third) }
     val selectedMs = TimeSeek.fromHms(hours, minutes, seconds)
-    val valid = TimeSeek.isValid(selectedMs, durationMs)
+    val isSelectionValid = TimeSeek.isValid(selectedMs, durationMs)
     val maxHours = (durationMs / 3_600_000L).toInt().coerceAtLeast(0)
 
     Dialog(onDismissRequest = { haptics.tap(); onClose() }) {
         PulseDialogSurface {
         Column(Modifier.fillMaxWidth()) {
-            Text(vm.t("jumpToTime"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = palette.text)
+            Text(viewModel.translate("jumpToTime"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = palette.text)
             Spacer(Modifier.height(PulseTokens.Space1))
             Text(
-                vm.t("totalDuration", TimeSeek.format(durationMs)),
+                viewModel.translate("totalDuration", TimeSeek.format(durationMs)),
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary,
             )
             Spacer(Modifier.height(PulseTokens.Space4))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                WheelPicker(hours, maxHours, vm.t("hourLabel"), { hours = it }, Modifier.weight(1f))
+                WheelPicker(hours, maxHours, viewModel.translate("hourLabel"), { hours = it }, Modifier.weight(1f))
                 Text(":", style = MaterialTheme.typography.headlineSmall, color = palette.textMuted)
-                WheelPicker(minutes, 59, vm.t("minuteLabel"), { minutes = it }, Modifier.weight(1f))
+                WheelPicker(minutes, 59, viewModel.translate("minuteLabel"), { minutes = it }, Modifier.weight(1f))
                 Text(":", style = MaterialTheme.typography.headlineSmall, color = palette.textMuted)
-                WheelPicker(seconds, 59, vm.t("secondLabel"), { seconds = it }, Modifier.weight(1f))
+                WheelPicker(seconds, 59, viewModel.translate("secondLabel"), { seconds = it }, Modifier.weight(1f))
             }
             Spacer(Modifier.height(PulseTokens.Space3))
             Text(
                 TimeSeek.format(selectedMs),
                 style = MaterialTheme.typography.headlineMedium.tabular,
-                color = if (valid) palette.text else MaterialTheme.colorScheme.error,
+                color = if (isSelectionValid) palette.text else MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (!valid) {
+            if (!isSelectionValid) {
                 Spacer(Modifier.height(PulseTokens.Space2))
                 Text(
-                    vm.t("timeExceedsDuration"),
+                    viewModel.translate("timeExceedsDuration"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center,
@@ -870,18 +861,35 @@ private fun TimeJumpDialog(vm: AppViewModel, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(PulseTokens.Space5))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                PulseTextButton(onClick = { onClose() }) { Text(vm.t("cancel")) }
+                PulseTextButton(onClick = { onClose() }) { Text(viewModel.translate("cancel")) }
                 Spacer(Modifier.size(PulseTokens.Space3))
                 PulseButton(
                     kind = HapticKind.CONFIRM,
                     onClick = {
-                        vm.seekTo(TimeSeek.clamp(selectedMs, durationMs))
+                        viewModel.seekTo(TimeSeek.clamp(selectedMs, durationMs))
                         onClose()
                     },
-                    enabled = valid,
-                ) { Text(vm.t("jump")) }
+                    enabled = isSelectionValid,
+                ) { Text(viewModel.translate("jump")) }
             }
         }
         }
+    }
+}
+
+private const val AMBIENT_EXTRA_DELAY_MS = 60L
+private const val SCRUB_SETTLE_TOLERANCE_MS = 2_000L
+private const val SCRUB_TARGET_HOLD_MS = 1_500L
+private const val DRAFT_SETTLE_TIMEOUT_MS = 600L
+private const val SPEED_STEP_DIVISOR = 20f
+
+@Composable
+private fun DisabledTransportButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+) {
+    PulseIconButton(onClick = {}, enabled = false, modifier = Modifier.size(PulseTokens.MinTouchTarget)) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(26.dp))
     }
 }

@@ -3,8 +3,8 @@ package dev.pulse.kmp
 import dev.pulse.kmp.data.Playlist
 import dev.pulse.kmp.data.PlaylistSort
 import dev.pulse.kmp.data.VersionCompare
-import dev.pulse.kmp.ui.UpdateChecker
 import dev.pulse.kmp.ui.ReleaseAsset
+import dev.pulse.kmp.ui.UpdateChecker
 import dev.pulse.kmp.ui.Updater
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -35,12 +35,12 @@ class UpdaterAndPlaylistSortTest {
     }
 
     @Test
-    fun selectAssetNullWhenNoApk() {
+    fun selectAssetReturnsNullWhenNoApk() {
         assertNull(Updater.selectAsset(listOf(asset("pulse-android-release.aab"))))
     }
 
     @Test
-    fun downloadSourcesDirectFirstThenMirrors() {
+    fun downloadSourcesPutDirectUrlBeforeMirrors() {
         val url = "https://github.com/sky1218-labs/pulse-kmp/releases/download/v1.0.15/pulse-android-arm64-v8a.apk"
         assertEquals(
             listOf(url, "https://gh-proxy.com/$url", "https://ghfast.top/$url"),
@@ -83,7 +83,7 @@ class UpdaterAndPlaylistSortTest {
     }
 
     @Test
-    fun versionCompareEdges() {
+    fun versionCompareHandlesShortAndEqualVersions() {
         assertEquals(0, VersionCompare.compare("1.0.2", "1.0.2"))
         assertEquals(0, VersionCompare.compare("v1.0.2", "1.0.2"))
         assertTrue(VersionCompare.compare("1.0.2", "1.0.1") > 0)
@@ -93,7 +93,7 @@ class UpdaterAndPlaylistSortTest {
     }
 
     @Test
-    fun hintVersionSingleReleaseNoFalseUpdate() {
+    fun hintVersionNeverReportsUpdateWithoutNewerRelease() {
         assertNull(UpdateChecker.hintVersion(UpdateChecker.CURRENT_VERSION, null))
         assertNull(UpdateChecker.hintVersion(null, null))
         assertNull(UpdateChecker.hintVersion("0.0.1", null))
@@ -105,20 +105,20 @@ class UpdaterAndPlaylistSortTest {
         assertNull(Updater.parseRelease("{}"))
     }
 
-    private fun pl(name: String, created: Long, updated: Long, count: Int) =
-        Playlist(id = name, name = name, trackIds = List(count) { "t$it" }, createdAt = created, updatedAt = updated)
+    private fun playlist(name: String, createdAt: Long, updatedAt: Long, trackCount: Int) =
+        Playlist(id = name, name = name, trackIds = List(trackCount) { "t$it" }, createdAt = createdAt, updatedAt = updatedAt)
 
     @Test
-    fun playlistSortRecentNameCreatedCount() {
-        val lists = listOf(
-            pl("Beta", created = 100, updated = 300, count = 2),
-            pl("alpha", created = 300, updated = 100, count = 5),
-            pl("Gamma", created = 200, updated = 200, count = 1),
+    fun playlistSortSupportsRecentNameCreatedAndCount() {
+        val playlists = listOf(
+            playlist("Beta", createdAt = 100, updatedAt = 300, trackCount = 2),
+            playlist("alpha", createdAt = 300, updatedAt = 100, trackCount = 5),
+            playlist("Gamma", createdAt = 200, updatedAt = 200, trackCount = 1),
         )
-        assertEquals(listOf("Beta", "Gamma", "alpha"), PlaylistSort.sort(lists, "recent", "desc").map { it.name })
-        assertEquals(listOf("alpha", "Beta", "Gamma"), PlaylistSort.sort(lists, "name", "asc").map { it.name })
-        assertEquals(listOf("alpha", "Gamma", "Beta"), PlaylistSort.sort(lists, "created", "desc").map { it.name })
-        assertEquals(listOf("alpha", "Beta", "Gamma"), PlaylistSort.sort(lists, "count", "desc").map { it.name })
-        assertEquals(listOf("Gamma", "Beta", "alpha"), PlaylistSort.sort(lists, "count", "asc").map { it.name })
+        assertEquals(listOf("Beta", "Gamma", "alpha"), PlaylistSort.sort(playlists, "recent", "desc").map { it.name })
+        assertEquals(listOf("alpha", "Beta", "Gamma"), PlaylistSort.sort(playlists, "name", "asc").map { it.name })
+        assertEquals(listOf("alpha", "Gamma", "Beta"), PlaylistSort.sort(playlists, "created", "desc").map { it.name })
+        assertEquals(listOf("alpha", "Beta", "Gamma"), PlaylistSort.sort(playlists, "count", "desc").map { it.name })
+        assertEquals(listOf("Gamma", "Beta", "alpha"), PlaylistSort.sort(playlists, "count", "asc").map { it.name })
     }
 }

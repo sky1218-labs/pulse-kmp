@@ -6,42 +6,43 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /**
- * Playback resume positions in framework SQLite (docs/DECISIONS.md (m)):
- * zero added dependencies/APK growth. SQLite is the authority for positions;
- * playback-state.json keeps only session state. Upgrades are additive-only.
+ * Resume positions in framework SQLite (DECISIONS (m)): the position
+ * authority, zero added dependencies. Upgrades are additive-only.
  */
 class PositionStore(context: Context) :
     SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
-            "CREATE TABLE playback_position (" +
-                "track_id TEXT NOT NULL PRIMARY KEY, " +
-                "position_ms INTEGER NOT NULL, " +
-                "updated_at INTEGER NOT NULL)",
+            "CREATE TABLE $TABLE_NAME (" +
+                "$COLUMN_TRACK_ID TEXT NOT NULL PRIMARY KEY, " +
+                "$COLUMN_POSITION_MS INTEGER NOT NULL, " +
+                "$COLUMN_UPDATED_AT INTEGER NOT NULL)",
         )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Additive-only migrations: never drop user positions. Guard new statements with `if (oldVersion < N)`.
+        // Additive-only: never drop positions; guard new steps with oldVersion.
     }
 
-    /** Insert or replace one track's position (single-row write). */
     fun upsert(trackId: String, positionMs: Long, nowMs: Long = System.currentTimeMillis()) {
         if (trackId.isBlank() || positionMs <= 0L) return
-        val values = ContentValues().apply {
-            put("track_id", trackId)
-            put("position_ms", positionMs)
-            put("updated_at", nowMs)
-        }
         writableDatabase.insertWithOnConflict(
-            "playback_position", null, values, SQLiteDatabase.CONFLICT_REPLACE,
+            TABLE_NAME, null, positionValues(trackId, positionMs, nowMs),
+            SQLiteDatabase.CONFLICT_REPLACE,
         )
     }
 
+    private fun positionValues(trackId: String, positionMs: Long, updatedAtMs: Long) =
+        ContentValues().apply {
+            put(COLUMN_TRACK_ID, trackId)
+            put(COLUMN_POSITION_MS, positionMs)
+            put(COLUMN_UPDATED_AT, updatedAtMs)
+        }
+
     fun get(trackId: String): Long? {
         readableDatabase.query(
-            "playback_position", arrayOf("position_ms"), "track_id = ?",
+            TABLE_NAME, arrayOf(COLUMN_POSITION_MS), "$COLUMN_TRACK_ID = ?",
             arrayOf(trackId), null, null, null,
         ).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getLong(0) else null
@@ -49,110 +50,96 @@ class PositionStore(context: Context) :
     }
 
     fun getAll(): Map<String, Long> {
-        val out = mutableMapOf<String, Long>()
+        val positionsByTrackId = mutableMapOf<String, Long>()
         readableDatabase.query(
-            "playback_position", arrayOf("track_id", "position_ms"),
+            TABLE_NAME, arrayOf(COLUMN_TRACK_ID, COLUMN_POSITION_MS),
             null, null, null, null, null,
         ).use { cursor ->
-            while (cursor.moveToNext()) out[cursor.getString(0)] = cursor.getLong(1)
+            while (cursor.moveToNext()) positionsByTrackId[cursor.getString(0)] = cursor.getLong(1)
         }
-        return out
+        return positionsByTrackId
     }
 
-    /** Near-end / finished: the row is deleted (next tap starts at 0). */
     fun delete(trackId: String) {
-        writableDatabase.delete("playback_position", "track_id = ?", arrayOf(trackId))
+        writableDatabase.delete(TABLE_NAME, "$COLUMN_TRACK_ID = ?", arrayOf(trackId))
     }
 
-    fun count(): Int {
-        readableDatabase.rawQuery("SELECT COUNT(*) FROM playback_position", null).use { cursor ->
-            return if (cursor.moveToFirst()) cursor.getInt(0) else 0
-        }
-    }
-
-    /**
-     * Delete positions whose track left the library (rescan reconciliation,
-     * DECISIONS (bb)). Chunked NOT IN so large libraries stay under
-     * SQLite's bound-variable limit. Returns rows deleted.
-     */
-    fun deleteOrphans(liveIds: Set<String>): Int {
-        val db = writableDatabase
-        if (liveIds.isEmpty()) return db.delete("playback_position", null, null)
-        var deleted = 0
-        db.beginTransaction()
+    // Rescan reconciliation (DECISIONS (bb)); returns rows deleted.
+    // Chunked to stay under SQLite's bound-variable limit.
+    fun deleteOrphans(liveTrackIds: Set<String>): Int {
+        val database = writableDatabase
+        if (liveTrackIds.isEmpty()) return database.delete(TABLE_NAME, null, null)
+        var deletedCount = 0
+        database.beginTransaction()
         try {
-            // Materialize orphan ids first: deleting chunk by chunk with
-            // NOT IN (chunk) would erase rows live in later chunks.
-            val orphans = mutableListOf<String>()
-            db.query(
-                "playback_position", arrayOf("track_id"), null, null, null, null, null,
+            // Materialize orphans first: chunked NOT IN would erase rows
+            // that are live in later chunks.
+            val orphanTrackIds = mutableListOf<String>()
+            database.query(
+                TABLE_NAME, arrayOf(COLUMN_TRACK_ID), null, null, null, null, null,
             ).use { cursor ->
                 while (cursor.moveToNext()) {
-                    val id = cursor.getString(0)
-                    if (id !in liveIds) orphans += id
+                    val trackId = cursor.getString(0)
+                    if (trackId !in liveTrackIds) orphanTrackIds += trackId
                 }
             }
-            for (chunk in orphans.chunked(400)) {
+            for (chunk in orphanTrackIds.chunked(DELETE_CHUNK_SIZE)) {
                 val placeholders = chunk.joinToString(",") { "?" }
-                deleted += db.delete(
-                    "playback_position", "track_id IN ($placeholders)", chunk.toTypedArray(),
+                deletedCount += database.delete(
+                    TABLE_NAME, "$COLUMN_TRACK_ID IN ($placeholders)", chunk.toTypedArray(),
                 )
             }
-            db.setTransactionSuccessful()
+            database.setTransactionSuccessful()
         } finally {
-            db.endTransaction()
+            database.endTransaction()
         }
-        return deleted
+        return deletedCount
     }
 
-    /** Remove every saved position (clear-library / clear-all-data). */
     fun clearAll() {
-        writableDatabase.delete("playback_position", null, null)
+        writableDatabase.delete(TABLE_NAME, null, null)
     }
 
-    /**
-     * Merge JSON positions into SQLite, keeping the larger value per track.
-     * Runs on every launch: the table may already hold a row written by the
-     * playback service before the UI ever migrated, and skipping then would
-     * strand every other JSON position forever. Returns rows changed.
-     */
-    fun migratePositions(merged: Map<String, Long>): Int {
-        if (merged.isEmpty()) return 0
-        val existing = getAll()
-        var changed = 0
-        val db = writableDatabase
-        db.beginTransaction()
+    // Merge JSON positions in, keeping the larger per track. Runs every
+    // launch: the service may write rows before the UI migrates, and
+    // skipping then would strand the remaining JSON positions.
+    fun migratePositions(jsonPositions: Map<String, Long>): Int {
+        if (jsonPositions.isEmpty()) return 0
+        val existingPositions = getAll()
+        var changedCount = 0
+        val database = writableDatabase
+        database.beginTransaction()
         try {
-            val now = System.currentTimeMillis()
-            for ((id, pos) in merged) {
-                if (id.isBlank() || pos <= 0L) continue
-                if ((existing[id] ?: 0L) >= pos) continue
-                val values = ContentValues().apply {
-                    put("track_id", id)
-                    put("position_ms", pos)
-                    put("updated_at", now)
-                }
-                db.insertWithOnConflict("playback_position", null, values, SQLiteDatabase.CONFLICT_REPLACE)
-                changed++
+            val nowMs = System.currentTimeMillis()
+            for ((trackId, positionMs) in jsonPositions) {
+                if (trackId.isBlank() || positionMs <= 0L) continue
+                if ((existingPositions[trackId] ?: 0L) >= positionMs) continue
+                database.insertWithOnConflict(
+                    TABLE_NAME, null, positionValues(trackId, positionMs, nowMs),
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+                changedCount++
             }
-            db.setTransactionSuccessful()
+            database.setTransactionSuccessful()
         } finally {
-            db.endTransaction()
+            database.endTransaction()
         }
-        return changed
+        return changedCount
     }
-
-    /** Kept for callers written against the old name; now merges unconditionally. */
-    fun migrateIfEmpty(merged: Map<String, Long>): Int = migratePositions(merged)
 
     companion object {
-        const val DB_NAME = "pulse.db"
-        const val DB_VERSION = 1
+        private const val DB_NAME = "pulse.db"
+        private const val DB_VERSION = 1
+        private const val TABLE_NAME = "playback_position"
+        private const val COLUMN_TRACK_ID = "track_id"
+        private const val COLUMN_POSITION_MS = "position_ms"
+        private const val COLUMN_UPDATED_AT = "updated_at"
+        private const val DELETE_CHUNK_SIZE = 400
 
         @Volatile
         private var instance: PositionStore? = null
 
-        /** One helper per process: repeated helpers leak connections and lock each other out. */
+        // One helper per process: extras leak connections and lock each other out.
         fun getInstance(context: Context): PositionStore =
             instance ?: synchronized(this) {
                 instance ?: PositionStore(context.applicationContext).also { instance = it }

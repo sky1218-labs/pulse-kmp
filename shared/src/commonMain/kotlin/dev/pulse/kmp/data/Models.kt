@@ -13,17 +13,15 @@ data class Track(
     val fileSizeBytes: Long = 0L,
     val addedAt: Long = 0L,
     val favorite: Boolean = false,
-    /** MediaStore content URI captured at scan time; preferred over [path] — scoped storage can deny raw paths (docs/DECISIONS.md (i)). */
+    /** MediaStore content URI from scan time; preferred over [path], which scoped storage can deny (DECISIONS (i)). */
     val contentUri: String = "",
-    /** Current file name from MediaStore DISPLAY_NAME (additive field; blank in older library files). */
+    /** Current file name from MediaStore DISPLAY_NAME; blank in older library files. */
     val fileName: String = "",
 ) {
     /**
-     * What the UI shows: the current file name, not the MediaStore TITLE.
-     * TITLE is an embedded tag (or a stale scan-derived value) and does not
-     * follow an external rename, so a renamed download kept showing its old
-     * name even after a rescan (docs/DECISIONS.md (ap)). The tag stays in
-     * [title] for search.
+     * What the UI shows: the current file name, not the MediaStore TITLE
+     * tag, which does not follow an external rename (DECISIONS (ap)).
+     * The tag stays in [title] for search.
      */
     val displayTitle: String
         get() = fileNameStem(fileName).ifBlank { fileNameStem(path) }.ifBlank { title }
@@ -47,7 +45,7 @@ data class Playlist(
     val trackIds: List<String> = emptyList(),
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
-    /** Non-blank = auto folder playlist for this parent folder; blank = user playlist. Additive field. */
+    /** Non-blank = auto folder playlist for this parent folder; blank = user playlist. */
     val folderPath: String = "",
 )
 
@@ -75,11 +73,9 @@ data class Settings(
     val resumePlaybackOnTrackTap: Boolean = true,
     /**
      * Playback-position mode (DECISIONS (as)): "off" never records or
-     * resumes, "ask" records and prompts jump-or-restart on landing,
-     * "auto" records and jumps straight to the saved position (the
-     * default, matching pre-mode behaviour). Empty = unset in a
-     * pre-mode file; [dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored]
-     * then maps the legacy resume-on-tap preference. Additive field.
+     * resumes, "ask" prompts jump-or-restart, "auto" jumps straight to
+     * the saved position. Empty = unset in a pre-mode file;
+     * [ResumeLogic.PositionMode.fromStored] maps the legacy preference.
      */
     val playbackPositionMode: String = "",
     val navigateToPlayerOnResume: Boolean = false,
@@ -100,11 +96,11 @@ data class LibraryData(
     val lastQueueIds: List<String> = emptyList(),
     val lastCurrentId: String = "",
     val lastPositionMs: Long = 0L,
-    /** Folder paths whose auto playlist the user deleted; scans must not recreate them. Additive field. */
+    /** Folder paths whose auto playlist the user deleted; scans must not recreate them. */
     val deletedFolderPaths: List<String> = emptyList(),
 )
 
-/** Session state in `playback-state.json` (docs/DECISIONS.md (f)); overlays [LibraryData] copies on load. */
+/** Session state in `playback-state.json` (DECISIONS (f)); overlays [LibraryData] on load. */
 @Serializable
 data class PlaybackStateData(
     val schemaVersion: Int = 1,

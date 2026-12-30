@@ -1,29 +1,32 @@
 package dev.pulse.kmp.ui
 
-/** Minimal dependency-free Markdown subset for release notes (docs/DECISIONS.md (y)). Unrecognised input stays literal. */
-sealed interface MdBlock {
-    data class Heading(val level: Int, val inlines: List<MdInline>) : MdBlock
-    data class Paragraph(val inlines: List<MdInline>) : MdBlock
-    data class BulletList(val items: List<List<MdInline>>) : MdBlock
-    data class OrderedList(val items: List<List<MdInline>>) : MdBlock
-    data class CodeBlock(val code: String) : MdBlock
-    data class Quote(val inlines: List<MdInline>) : MdBlock
-    data object Rule : MdBlock
+/** Minimal dependency-free Markdown subset for release notes (docs/DECISIONS.md (y)). Unrecognized input stays literal. */
+sealed interface MarkdownBlock {
+    data class Heading(val level: Int, val inlines: List<MarkdownInline>) : MarkdownBlock
+    data class Paragraph(val inlines: List<MarkdownInline>) : MarkdownBlock
+    data class BulletList(val items: List<List<MarkdownInline>>) : MarkdownBlock
+    data class OrderedList(val items: List<List<MarkdownInline>>) : MarkdownBlock
+    data class CodeBlock(val code: String) : MarkdownBlock
+    data class Quote(val inlines: List<MarkdownInline>) : MarkdownBlock
+    data object Rule : MarkdownBlock
 }
 
-sealed interface MdInline {
-    data class Text(val text: String) : MdInline
-    data class Bold(val inlines: List<MdInline>) : MdInline
-    data class Italic(val inlines: List<MdInline>) : MdInline
-    data class Strike(val inlines: List<MdInline>) : MdInline
-    data class Code(val text: String) : MdInline
-    data class Link(val inlines: List<MdInline>, val url: String) : MdInline
+sealed interface MarkdownInline {
+    data class Text(val text: String) : MarkdownInline
+    data class Bold(val inlines: List<MarkdownInline>) : MarkdownInline
+    data class Italic(val inlines: List<MarkdownInline>) : MarkdownInline
+    data class Strike(val inlines: List<MarkdownInline>) : MarkdownInline
+    data class Code(val text: String) : MarkdownInline
+    data class Link(val inlines: List<MarkdownInline>, val url: String) : MarkdownInline
 }
 
 object Markdown {
 
-    fun parse(text: String): List<MdBlock> {
-        val blocks = mutableListOf<MdBlock>()
+    private const val MAX_HEADING_LEVEL = 6
+    private const val MAX_ORDERED_ITEM_DIGITS = 9
+
+    fun parse(text: String): List<MarkdownBlock> {
+        val blocks = mutableListOf<MarkdownBlock>()
         val lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         var i = 0
         while (i < lines.size) {
@@ -39,12 +42,12 @@ object Markdown {
                         code.append(lines[i]).append("\n")
                         i++
                     }
-                    i++ // closing fence (or EOF)
-                    blocks += MdBlock.CodeBlock(code.toString().trimEnd('\n'))
+                    i++
+                    blocks += MarkdownBlock.CodeBlock(code.toString().trimEnd('\n'))
                 }
 
                 isRule(trimmed) -> {
-                    blocks += MdBlock.Rule
+                    blocks += MarkdownBlock.Rule
                     i++
                 }
 
@@ -54,7 +57,7 @@ object Markdown {
                     // "## C#" keeps its trailing hash.
                     val content = trimmed.drop(level).trim()
                         .replace(Regex("\\s+#+\\s*$"), "").trim()
-                    blocks += MdBlock.Heading(level, parseInlines(content))
+                    blocks += MarkdownBlock.Heading(level, parseInlines(content))
                     i++
                 }
 
@@ -65,39 +68,41 @@ object Markdown {
                         quote.append(lines[i].trim().removePrefix(">").trim())
                         i++
                     }
-                    blocks += MdBlock.Quote(parseInlines(quote.toString()))
+                    blocks += MarkdownBlock.Quote(parseInlines(quote.toString()))
                 }
 
                 bulletItem(trimmed) != null -> {
-                    val items = mutableListOf<List<MdInline>>()
+                    val items = mutableListOf<List<MarkdownInline>>()
                     while (i < lines.size) {
                         val item = bulletItem(lines[i].trim()) ?: break
                         items += parseInlines(item)
                         i++
                     }
-                    blocks += MdBlock.BulletList(items)
+                    blocks += MarkdownBlock.BulletList(items)
                 }
 
                 orderedItem(trimmed) != null -> {
-                    val items = mutableListOf<List<MdInline>>()
+                    val items = mutableListOf<List<MarkdownInline>>()
                     while (i < lines.size) {
                         val item = orderedItem(lines[i].trim()) ?: break
                         items += parseInlines(item)
                         i++
                     }
-                    blocks += MdBlock.OrderedList(items)
+                    blocks += MarkdownBlock.OrderedList(items)
                 }
 
                 else -> {
-                    val para = StringBuilder()
+                    val paragraph = StringBuilder()
                     while (i < lines.size) {
-                        val l = lines[i].trim()
-                        if (l.isEmpty() || startsBlock(l)) break
-                        if (para.isNotEmpty()) para.append(" ")
-                        para.append(l)
+                        val paragraphLine = lines[i].trim()
+                        if (paragraphLine.isEmpty() || startsBlock(paragraphLine)) break
+                        if (paragraph.isNotEmpty()) paragraph.append(" ")
+                        paragraph.append(paragraphLine)
                         i++
                     }
-                    if (para.isNotEmpty()) blocks += MdBlock.Paragraph(parseInlines(para.toString()))
+                    if (paragraph.isNotEmpty()) {
+                        blocks += MarkdownBlock.Paragraph(parseInlines(paragraph.toString()))
+                    }
                 }
             }
         }
@@ -109,17 +114,18 @@ object Markdown {
             trimmed.startsWith(">") || bulletItem(trimmed) != null || orderedItem(trimmed) != null
 
     private fun isRule(trimmed: String): Boolean {
-        if (trimmed.length < 3) return false
-        val chars = trimmed.filter { it != ' ' }
-        return chars.all { it == '-' } && chars.length >= 3 ||
-            chars.all { it == '*' } && chars.length >= 3 ||
-            chars.all { it == '_' } && chars.length >= 3
+        val nonSpaceChars = trimmed.filter { it != ' ' }
+        return nonSpaceChars.length >= 3 &&
+            nonSpaceChars[0] in "-*_" &&
+            nonSpaceChars.all { it == nonSpaceChars[0] }
     }
 
     private fun headingLevel(trimmed: String): Int {
-        var n = 0
-        while (n < trimmed.length && trimmed[n] == '#') n++
-        return if (n in 1..6 && n < trimmed.length && trimmed[n] == ' ') n else 0
+        var hashCount = 0
+        while (hashCount < trimmed.length && trimmed[hashCount] == '#') hashCount++
+        return if (hashCount in 1..MAX_HEADING_LEVEL &&
+            hashCount < trimmed.length && trimmed[hashCount] == ' '
+        ) hashCount else 0
     }
 
     private fun bulletItem(trimmed: String): String? {
@@ -132,127 +138,127 @@ object Markdown {
     }
 
     private fun orderedItem(trimmed: String): String? {
-        var n = 0
-        while (n < trimmed.length && trimmed[n].isDigit()) n++
-        if (n in 1..9 && n + 1 < trimmed.length &&
-            (trimmed[n] == '.' || trimmed[n] == ')') && trimmed[n + 1] == ' '
+        var digitCount = 0
+        while (digitCount < trimmed.length && trimmed[digitCount].isDigit()) digitCount++
+        if (digitCount in 1..MAX_ORDERED_ITEM_DIGITS && digitCount + 1 < trimmed.length &&
+            (trimmed[digitCount] == '.' || trimmed[digitCount] == ')') &&
+            trimmed[digitCount + 1] == ' '
         ) {
-            return trimmed.substring(n + 2).trim()
+            return trimmed.substring(digitCount + 2).trim()
         }
         return null
     }
 
     /** Inline parsing; unmatched markers stay literal. */
-    fun parseInlines(text: String): List<MdInline> {
-        val out = mutableListOf<MdInline>()
-        val buf = StringBuilder()
-        fun flush() {
-            if (buf.isNotEmpty()) {
-                out += MdInline.Text(buf.toString())
-                buf.clear()
+    private fun parseInlines(text: String): List<MarkdownInline> {
+        val inlines = mutableListOf<MarkdownInline>()
+        val textBuffer = StringBuilder()
+        fun flushTextBuffer() {
+            if (textBuffer.isNotEmpty()) {
+                inlines += MarkdownInline.Text(textBuffer.toString())
+                textBuffer.clear()
             }
         }
         var i = 0
         while (i < text.length) {
-            val rest = text.substring(i)
+            val remaining = text.substring(i)
             when {
-                rest.startsWith("**") ||
-                    (rest.startsWith("__") && !isIntrawordUnderscore(text, i)) -> {
-                    val marker = rest.substring(0, 2)
+                remaining.startsWith("**") ||
+                    (remaining.startsWith("__") && !isIntrawordUnderscore(text, i)) -> {
+                    val marker = remaining.substring(0, 2)
                     val end = findClosingMarker(text, marker, i + 2)
                     if (end > i + 2) {
-                        flush()
-                        out += MdInline.Bold(parseInlines(text.substring(i + 2, end)))
+                        flushTextBuffer()
+                        inlines += MarkdownInline.Bold(parseInlines(text.substring(i + 2, end)))
                         i = end + 2
                     } else {
-                        buf.append(marker)
+                        textBuffer.append(marker)
                         i += 2
                     }
                 }
 
-                rest.startsWith("~~") -> {
+                remaining.startsWith("~~") -> {
                     val end = text.indexOf("~~", i + 2)
                     if (end > i + 2) {
-                        flush()
-                        out += MdInline.Strike(parseInlines(text.substring(i + 2, end)))
+                        flushTextBuffer()
+                        inlines += MarkdownInline.Strike(parseInlines(text.substring(i + 2, end)))
                         i = end + 2
                     } else {
-                        buf.append("~~")
+                        textBuffer.append("~~")
                         i += 2
                     }
                 }
 
-                rest.startsWith("`") -> {
+                remaining.startsWith("`") -> {
                     val end = text.indexOf('`', i + 1)
                     if (end > i + 1) {
-                        flush()
-                        out += MdInline.Code(text.substring(i + 1, end))
+                        flushTextBuffer()
+                        inlines += MarkdownInline.Code(text.substring(i + 1, end))
                         i = end + 1
                     } else {
-                        buf.append('`')
+                        textBuffer.append('`')
                         i++
                     }
                 }
 
-                rest.startsWith("![") || rest.startsWith("[") -> {
-                    val labelStart = if (rest.startsWith("![")) i + 2 else i + 1
-                    val close = text.indexOf("](", labelStart)
-                    // Balanced parens: Wikipedia-style URLs contain "(...)" and
-                    // must not truncate at the first ')'. Optional "title" after
-                    // whitespace is dropped, not folded into the URL.
+                remaining.startsWith("![") || remaining.startsWith("[") -> {
+                    val labelStart = if (remaining.startsWith("![")) i + 2 else i + 1
+                    val labelEnd = text.indexOf("](", labelStart)
+                    // Balanced parens: URLs may contain "(...)", so the first
+                    // ')' is not always the end; an optional "title" is dropped.
                     var urlEnd = -1
-                    if (close >= 0) {
-                        var depth = 0
-                        var j = close + 2
-                        while (j < text.length) {
-                            when (text[j]) {
-                                '(' -> depth++
-                                ')' -> if (depth == 0) {
-                                    urlEnd = j
+                    if (labelEnd >= 0) {
+                        var parenDepth = 0
+                        var scanIndex = labelEnd + 2
+                        while (scanIndex < text.length) {
+                            when (text[scanIndex]) {
+                                '(' -> parenDepth++
+                                ')' -> if (parenDepth == 0) {
+                                    urlEnd = scanIndex
                                     break
                                 } else {
-                                    depth--
+                                    parenDepth--
                                 }
                             }
-                            j++
+                            scanIndex++
                         }
                     }
-                    if (close >= 0 && urlEnd > close + 2) {
-                        flush()
-                        val label = text.substring(labelStart, close)
-                        val rawUrl = text.substring(close + 2, urlEnd).trim()
+                    if (labelEnd >= 0 && urlEnd > labelEnd + 2) {
+                        flushTextBuffer()
+                        val label = text.substring(labelStart, labelEnd)
+                        val rawUrl = text.substring(labelEnd + 2, urlEnd).trim()
                         val url = rawUrl.substringBefore(' ').substringBefore('\t')
                             .removeSurrounding("<", ">")
-                        out += MdInline.Link(parseInlines(label), url)
+                        inlines += MarkdownInline.Link(parseInlines(label), url)
                         i = urlEnd + 1
                     } else {
-                        buf.append(text[i])
+                        textBuffer.append(text[i])
                         i++
                     }
                 }
 
-                rest.startsWith("*") ||
-                    (rest.startsWith("_") && !isIntrawordUnderscore(text, i)) -> {
+                remaining.startsWith("*") ||
+                    (remaining.startsWith("_") && !isIntrawordUnderscore(text, i)) -> {
                     val marker = text[i]
                     val end = findClosingMarker(text, marker.toString(), i + 1)
                     if (end > i + 1) {
-                        flush()
-                        out += MdInline.Italic(parseInlines(text.substring(i + 1, end)))
+                        flushTextBuffer()
+                        inlines += MarkdownInline.Italic(parseInlines(text.substring(i + 1, end)))
                         i = end + 1
                     } else {
-                        buf.append(marker)
+                        textBuffer.append(marker)
                         i++
                     }
                 }
 
                 else -> {
-                    buf.append(text[i])
+                    textBuffer.append(text[i])
                     i++
                 }
             }
         }
-        flush()
-        return out
+        flushTextBuffer()
+        return inlines
     }
 
     /** Underscore flanked by word characters (snake_case) is literal, not emphasis. */
@@ -263,12 +269,13 @@ object Markdown {
             after != null && (after.isLetterOrDigit() || after == '_')
     }
 
-    /** Closing marker search that skips intraword underscores. */
     private fun findClosingMarker(text: String, marker: String, from: Int): Int {
-        var idx = text.indexOf(marker, from)
-        while (idx >= 0 && marker.startsWith("_") && isIntrawordUnderscore(text, idx)) {
-            idx = text.indexOf(marker, idx + 1)
+        var candidateIndex = text.indexOf(marker, from)
+        while (candidateIndex >= 0 && marker.startsWith("_") &&
+            isIntrawordUnderscore(text, candidateIndex)
+        ) {
+            candidateIndex = text.indexOf(marker, candidateIndex + 1)
         }
-        return idx
+        return candidateIndex
     }
 }

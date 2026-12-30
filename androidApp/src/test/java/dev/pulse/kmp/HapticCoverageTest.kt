@@ -1,50 +1,57 @@
 package dev.pulse.kmp
 
+import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
-import java.io.File
 
-/**
- * Haptic coverage guard (docs/DECISIONS.md (ai)): every tappable element must
- * vibrate via the Pulse wrappers, so raw Material3 buttons / Modifier.clickable
- * are banned outside PulseControls.kt, and dialog/menu dismissal must carry a
- * haptic. Source-scan architecture test — zero dependencies, runs in the
- * normal unit-test job so a forgotten vibration fails CI, not code review.
- */
+/** Source-scan guard (DECISIONS (ai)): tappables must vibrate via the Pulse
+ * wrappers and dismissal must carry a haptic, so violations fail CI. */
 class HapticCoverageTest {
 
-    private fun uiSources(): List<File> {
-        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+    private fun uiSourceFiles(): List<File> {
+        var directory: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(5) {
             val candidates = listOf(
-                File(dir, "src/main/java/dev/pulse/kmp/ui"),
-                File(dir, "androidApp/src/main/java/dev/pulse/kmp/ui"),
+                File(directory, "src/main/java/dev/pulse/kmp/ui"),
+                File(directory, "androidApp/src/main/java/dev/pulse/kmp/ui"),
             )
-            candidates.firstOrNull { it.isDirectory }?.let { root ->
-                return root.listFiles { f -> f.extension == "kt" }!!.sortedBy { it.name }
+            candidates.firstOrNull { it.isDirectory }?.let { uiDirectory ->
+                return uiDirectory.listFiles { file -> file.extension == "kt" }!!.sortedBy { it.name }
             }
-            dir = dir?.parentFile
+            directory = directory?.parentFile
         }
         fail("ui source dir not found from ${System.getProperty("user.dir")}")
         return emptyList()
     }
 
-    @Test
-    fun noRawTappableControlsOutsidePulseControls() {
-        val banned = Regex(
-            """(?<![A-Za-z])(Button|OutlinedButton|TextButton|IconButton|FloatingActionButton|DropdownMenuItem)\s*\(|\.clickable\s*[({]"""
-        )
+    private fun findViolations(
+        skippedFileName: String? = null,
+        stripLineComments: Boolean = false,
+        isViolation: (String) -> Boolean,
+    ): List<String> {
         val violations = mutableListOf<String>()
-        for (file in uiSources()) {
-            if (file.name == "PulseControls.kt") continue
-            file.readLines().forEachIndexed { i, line ->
-                val code = line.substringBefore("//")
-                if (banned.containsMatchIn(code)) {
-                    violations += "${file.name}:${i + 1}: ${line.trim()}"
+        for (file in uiSourceFiles()) {
+            if (file.name == skippedFileName) continue
+            file.readLines().forEachIndexed { lineIndex, line ->
+                val code = if (stripLineComments) line.substringBefore("//") else line
+                if (isViolation(code)) {
+                    violations += "${file.name}:${lineIndex + 1}: ${line.trim()}"
                 }
             }
         }
+        return violations
+    }
+
+    @Test
+    fun noRawTappableControlsOutsidePulseControls() {
+        val bannedControls = Regex(
+            """(?<![A-Za-z])(Button|OutlinedButton|TextButton|IconButton|FloatingActionButton|DropdownMenuItem)\s*\(|\.clickable\s*[({]"""
+        )
+        val violations = findViolations(
+            skippedFileName = "PulseControls.kt",
+            stripLineComments = true,
+        ) { code -> bannedControls.containsMatchIn(code) }
         assertTrue(
             "Use PulseButton/PulseIconButton/pulseClickable etc. (haptic by default):\n" +
                 violations.joinToString("\n"),
@@ -53,18 +60,12 @@ class HapticCoverageTest {
     }
 
     @Test
-    fun everyDismissCarriesHaptic() {
-        val violations = mutableListOf<String>()
-        for (file in uiSources()) {
-            file.readLines().forEachIndexed { i, line ->
-                if ("onDismissRequest" in line &&
-                    "haptics.tap()" !in line &&
-                    // Non-dismissible progress dialog (update downloading) is the one exception.
-                    "onDismissRequest = { }" !in line
-                ) {
-                    violations += "${file.name}:${i + 1}: ${line.trim()}"
-                }
-            }
+    fun everyDismissalCarriesHaptic() {
+        // The non-dismissible progress dialog is the one exception.
+        val violations = findViolations { line ->
+            "onDismissRequest" in line &&
+                "haptics.tap()" !in line &&
+                "onDismissRequest = { }" !in line
         }
         assertTrue(
             "Outside-tap/back dismissal is a user interaction and must vibrate:\n" +
@@ -74,15 +75,9 @@ class HapticCoverageTest {
     }
 
     @Test
-    fun hapticsOnlyThroughPulseHaptics() {
-        val violations = mutableListOf<String>()
-        for (file in uiSources()) {
-            if (file.name == "PulseHaptics.kt") continue
-            file.readLines().forEachIndexed { i, line ->
-                if ("performHapticFeedback" in line || "Vibrator" in line) {
-                    violations += "${file.name}:${i + 1}: ${line.trim()}"
-                }
-            }
+    fun vibrationsOnlyGoThroughPulseHaptics() {
+        val violations = findViolations(skippedFileName = "PulseHaptics.kt") { line ->
+            "performHapticFeedback" in line || "Vibrator" in line
         }
         assertTrue(
             "Route every vibration through PulseHaptics (Settings switch + semantics):\n" +

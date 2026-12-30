@@ -5,29 +5,32 @@ object PlaylistSort {
 
     val KEYS = listOf("recent", "name", "created", "count")
 
-    fun defaultDir(key: String): String = if (key == "name") "asc" else "desc"
+    fun defaultDirection(key: String): String = if (key == "name") "asc" else "desc"
 
     fun sort(playlists: List<Playlist>, key: String, dir: String): List<Playlist> {
         val primary: Comparator<Playlist> = when (key) {
-            "name" -> Comparator { x, y -> SortTracks.naturalCompare(x.name, y.name) }
-            "created" -> Comparator { x, y ->
-                val c = x.createdAt.compareTo(y.createdAt)
-                if (c != 0) c else SortTracks.naturalCompare(x.name, y.name)
+            "name" -> Comparator { left, right -> SortTracks.naturalCompare(left.name, right.name) }
+            "created" -> Comparator { left, right ->
+                val byCreatedAt = left.createdAt.compareTo(right.createdAt)
+                if (byCreatedAt != 0) byCreatedAt
+                else SortTracks.naturalCompare(left.name, right.name)
             }
-            "count" -> Comparator { x, y ->
-                val c = x.trackIds.size.compareTo(y.trackIds.size)
-                if (c != 0) c else SortTracks.naturalCompare(x.name, y.name)
+            "count" -> Comparator { left, right ->
+                val byTrackCount = left.trackIds.size.compareTo(right.trackIds.size)
+                if (byTrackCount != 0) byTrackCount
+                else SortTracks.naturalCompare(left.name, right.name)
             }
-            else -> Comparator { x, y ->
-                val c = x.updatedAt.compareTo(y.updatedAt)
-                if (c != 0) c else SortTracks.naturalCompare(x.name, y.name)
+            else -> Comparator { left, right ->
+                val byUpdatedAt = left.updatedAt.compareTo(right.updatedAt)
+                if (byUpdatedAt != 0) byUpdatedAt
+                else SortTracks.naturalCompare(left.name, right.name)
             }
         }
-        // Total order (id tie-breaker) + comparator reversal for desc,
-        // same rule as SortTracks: equal-key rows are deterministic.
-        val total = Comparator<Playlist> { x, y ->
-            val c = primary.compare(x, y)
-            if (c != 0) c else x.id.compareTo(y.id)
+        // Total order (id tie-breaker); desc reverses the comparator,
+        // same rule as SortTracks.
+        val total = Comparator<Playlist> { left, right ->
+            val byPrimary = primary.compare(left, right)
+            if (byPrimary != 0) byPrimary else left.id.compareTo(right.id)
         }
         return playlists.sortedWith(if (dir == "desc") total.reversed() else total)
     }

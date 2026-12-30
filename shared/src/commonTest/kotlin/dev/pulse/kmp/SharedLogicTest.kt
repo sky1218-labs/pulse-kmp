@@ -19,10 +19,34 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 
-class SharedLogicTest {
+internal fun testTrack(
+    id: String,
+    path: String = "/music/$id.mp3",
+    title: String = id,
+    artist: String = "",
+    album: String = "",
+    durationMs: Long = 0L,
+    addedAt: Long = 0L,
+    favorite: Boolean = false,
+) = Track(
+    id = id, path = path, title = title, artist = artist, album = album,
+    durationMs = durationMs, addedAt = addedAt, favorite = favorite,
+)
 
-    private fun tr(title: String, artist: String = "", album: String = "", durationMs: Long = 0L, addedAt: Long = 0L, path: String = "/m/$title.mp3") =
-        Track(id = title, path = path, title = title, artist = artist, album = album, durationMs = durationMs, addedAt = addedAt)
+internal fun trackByTitle(
+    title: String,
+    artist: String = "",
+    album: String = "",
+    durationMs: Long = 0L,
+    addedAt: Long = 0L,
+) = testTrack(
+    id = title, path = "/m/$title.mp3", title = title, artist = artist,
+    album = album, durationMs = durationMs, addedAt = addedAt,
+)
+
+internal val testJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+class SharedLogicTest {
 
     @Test
     fun naturalCompareOrdersDigitRunsNumerically() {
@@ -32,14 +56,14 @@ class SharedLogicTest {
     }
 
     @Test
-    fun sortByTitleNaturalAndReversible() {
-        val tracks = listOf(tr("Track 10"), tr("Track 2"), tr("Track 1"))
+    fun titleSortIsNaturalAndReversible() {
+        val tracks = listOf(trackByTitle("Track 10"), trackByTitle("Track 2"), trackByTitle("Track 1"))
         assertEquals(listOf("Track 1", "Track 2", "Track 10"), SortTracks.sort(tracks, "title", "asc").map { it.title })
         assertEquals(listOf("Track 10", "Track 2", "Track 1"), SortTracks.sort(tracks, "title", "desc").map { it.title })
     }
 
     @Test
-    fun versionCompareSemver() {
+    fun versionCompareOrdersSemanticVersions() {
         assertTrue(VersionCompare.compare("1.1.0", "1.0.5") > 0)
         assertTrue(VersionCompare.compare("1.0.5", "1.1.0") < 0)
         assertEquals(0, VersionCompare.compare("v1.1.0", "1.1.0"))
@@ -47,22 +71,17 @@ class SharedLogicTest {
 
     @Test
     fun updatePromptRespectsIgnoredVersion() {
-        // Newer version prompts on automatic check.
         assertTrue(UpdatePromptPolicy.shouldPrompt("1.0.12", "1.0.11", null, interactive = false))
-        // Ignored version stays silent automatically...
         assertFalse(UpdatePromptPolicy.shouldPrompt("1.0.12", "1.0.11", "1.0.12", interactive = false))
-        // ...but the next version prompts again.
         assertTrue(UpdatePromptPolicy.shouldPrompt("1.0.13", "1.0.11", "1.0.12", interactive = false))
-        // Manual check always shows, even for an ignored version.
         assertTrue(UpdatePromptPolicy.shouldPrompt("1.0.12", "1.0.11", "1.0.12", interactive = true))
-        // Same/older/missing never prompts.
         assertFalse(UpdatePromptPolicy.shouldPrompt("1.0.11", "1.0.11", null, interactive = true))
         assertFalse(UpdatePromptPolicy.shouldPrompt("1.0.10", "1.0.11", null, interactive = false))
         assertFalse(UpdatePromptPolicy.shouldPrompt(null, "1.0.11", null, interactive = false))
     }
 
     @Test
-    fun playlistSortByCountDesc() {
+    fun playlistSortByCountDescending() {
         val playlists = listOf(
             Playlist(id = "a", name = "small", trackIds = listOf("1")),
             Playlist(id = "b", name = "big", trackIds = listOf("1", "2", "3")),
@@ -71,7 +90,7 @@ class SharedLogicTest {
     }
 
     @Test
-    fun timeSeekParseClampFormat() {
+    fun timeSeekParsesClampsAndFormats() {
         assertEquals(45_000L, TimeSeek.parse("45"))
         assertEquals(90_000L, TimeSeek.parse("1:30"))
         assertEquals(3_723_000L, TimeSeek.parse("1:02:03"))
@@ -93,21 +112,18 @@ class SharedLogicTest {
         assertEquals("01:30", TimeSeek.format(90_000L))
         assertEquals("01:02:03", TimeSeek.format(3_723_000L))
         assertEquals("00:00", TimeSeek.format(0L))
-        // 17h file (field report): display/seek round-trip is exact.
+        // Long files: display/seek round-trip must stay exact.
         assertEquals(61_200_000L, TimeSeek.parse("17:00:00"))
         assertEquals("17:00:00", TimeSeek.format(61_200_000L))
         assertEquals("12:34:56", TimeSeek.format(45_296_000L))
         assertEquals(45_296_000L, TimeSeek.parse(TimeSeek.format(45_296_000L)))
-        // Scrub slider carries milliseconds as Float: at 17h the
-        // Float step is 4ms, so drag target/display/seek agree to
-        // well under a second; the coarse part is pixels (about a
-        // minute per pixel on a phone-width bar), shown live while
-        // dragging so the user sees the exact target time.
+        // The scrub slider carries milliseconds as Float; at 17h its
+        // step is 4ms, well under the one-second display precision.
         val scrubTarget = 45_296_000L
         assertTrue(kotlin.math.abs(scrubTarget.toFloat().toLong() - scrubTarget) <= 4L)
         val fraction = scrubTarget.toFloat() / 61_200_000f
         assertTrue(kotlin.math.abs((fraction * 61_200_000f).toLong() - scrubTarget) <= 8L)
-        // Ultra-long (40-50h): must not overflow/wrap at 24h.
+        // Ultra-long files must not wrap at 24h.
         val fiftyHoursMs = 180_000_000L
         assertEquals(fiftyHoursMs, TimeSeek.fromHms(50, 0, 0))
         assertEquals(fiftyHoursMs, TimeSeek.parse("50:00:00"))
@@ -119,7 +135,7 @@ class SharedLogicTest {
     }
 
     @Test
-    fun canonicalizeAndIsUnder() {
+    fun canonicalizeNormalizesPathAndIsUnderChecksFolder() {
         assertEquals("/a/b.mp3", MediaPaths.canonicalize("/a//./b.mp3"))
         assertEquals("/a/b.mp3", MediaPaths.canonicalize("/a/x/../b.mp3"))
         assertTrue(MediaPaths.isUnder("/music/a.mp3", "/music"))
@@ -130,12 +146,12 @@ class SharedLogicTest {
 
     @Test
     fun mediaUriEscapesSpacesAndFragments() {
-        val spaced = MediaPaths.mediaUri("/storage/emulated/0/My Song.mp3")
-        assertTrue(spaced.startsWith("file:///storage/emulated/0/"))
-        assertTrue(spaced.contains("%20"))
-        assertFalse(spaced.contains(" "))
-        val hash = MediaPaths.mediaUri("/storage/emulated/0/a#b.mp3")
-        assertTrue(hash.contains("%23"))
+        val spacedUri = MediaPaths.mediaUri("/storage/emulated/0/My Song.mp3")
+        assertTrue(spacedUri.startsWith("file:///storage/emulated/0/"))
+        assertTrue(spacedUri.contains("%20"))
+        assertFalse(spacedUri.contains(" "))
+        val fragmentUri = MediaPaths.mediaUri("/storage/emulated/0/a#b.mp3")
+        assertTrue(fragmentUri.contains("%23"))
     }
 
     @Test
@@ -154,69 +170,66 @@ class SharedLogicTest {
             existingPlaylists = listOf(Playlist(id = "p", name = "mine", trackIds = listOf("old", "gone"))),
             found = found,
             successfulFolders = listOf("/music"),
-            now = 50L,
+            nowMs = 50L,
         )
         val ids = merged.tracks.map { it.id }
         assertTrue(ids.contains("old"))
         assertTrue(ids.contains("fresh-new"))
         assertTrue(ids.contains("other"))
         assertFalse(ids.contains("gone"))
-        assertEquals(true, merged.tracks.first { it.id == "old" }.favorite)
+        assertTrue(merged.tracks.first { it.id == "old" }.favorite)
         assertEquals(5L, merged.tracks.first { it.id == "old" }.addedAt)
     }
 
     @Test
-    fun libraryDataJsonRoundTripKeepsShape() {
+    fun libraryDataJsonRoundTripsAndKeepsShape() {
         val data = LibraryData(
-            tracks = listOf(tr("Song", path = "/music/song.mp3")),
+            tracks = listOf(testTrack("Song", path = "/music/song.mp3")),
             playlists = listOf(Playlist(id = "p1", name = "mine", trackIds = listOf("Song"))),
             positions = mapOf("Song" to 12345L),
         )
-        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-        val text = json.encodeToString(LibraryData.serializer(), data)
-        val back = json.decodeFromString(LibraryData.serializer(), text)
-        assertEquals(data, back)
-        assertTrue(text.contains("\"tracks\""))
-        assertTrue(text.contains("\"playlists\""))
-        assertTrue(text.contains("\"positions\""))
+        val encoded = testJson.encodeToString(LibraryData.serializer(), data)
+        val decoded = testJson.decodeFromString(LibraryData.serializer(), encoded)
+        assertEquals(data, decoded)
+        assertTrue(encoded.contains("\"tracks\""))
+        assertTrue(encoded.contains("\"playlists\""))
+        assertTrue(encoded.contains("\"positions\""))
     }
 
     @Test
     fun libraryDataDecodesFileWithoutSchemaVersion() {
         val text = """{"tracks":[],"playlists":[],"settings":{},"positions":{"a":7},"lastQueueIds":["a"],"lastCurrentId":"a","lastPositionMs":42}"""
-        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-        val back = json.decodeFromString(LibraryData.serializer(), text)
-        assertEquals(1, back.schemaVersion)
-        assertEquals(7L, back.positions["a"])
-        assertEquals("a", back.lastCurrentId)
-        assertEquals(42L, back.lastPositionMs)
+        val decoded = testJson.decodeFromString(LibraryData.serializer(), text)
+        assertEquals(1, decoded.schemaVersion)
+        assertEquals(7L, decoded.positions["a"])
+        assertEquals("a", decoded.lastCurrentId)
+        assertEquals(42L, decoded.lastPositionMs)
     }
 
     @Test
-    fun playbackStateJsonRoundTrip() {
+    fun playbackStateJsonRoundTrips() {
         val state = PlaybackStateData(
             positions = mapOf("x" to 99L),
             lastQueueIds = listOf("x", "y"),
             lastCurrentId = "y",
             lastPositionMs = 1234L,
         )
-        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-        val back = json.decodeFromString(
+        val decoded = testJson.decodeFromString(
             PlaybackStateData.serializer(),
-            json.encodeToString(PlaybackStateData.serializer(), state),
+            testJson.encodeToString(PlaybackStateData.serializer(), state),
         )
-        assertEquals(state, back)
+        assertEquals(state, decoded)
     }
 
     @Test
     fun stringsSubstitutePlaceholdersInOrder() {
-        assertEquals("3 首", Strings.t("zh-TW", "songsAdded", 3).replace("已加入 ", "").replace(" 首", " 首"))
-        assertTrue(Strings.t("en", "songsAdded", 2).contains("2"))
-        assertEquals("Pulse", Strings.t("en", "appName"))
+        assertEquals("3 首", Strings.translate("zh-TW", "songsAdded", 3).replace("已加入 ", "").replace(" 首", " 首"))
+        assertTrue(Strings.translate("en", "songsAdded", 2).contains("2"))
+        assertEquals("Pulse", Strings.translate("en", "appName"))
     }
 
     @Test
-    fun versionCompareBuildMetadataPrereleaseAndOverflow() {
+    fun versionCompareHandlesBuildMetadataPrereleaseAndOverflow() {
         assertTrue(VersionCompare.compare("1.0.13+build", "1.0.12") > 0)
         assertEquals(0, VersionCompare.compare("1.0.13+build.5", "1.0.13"))
         assertTrue(VersionCompare.compare("1.0.0-beta", "1.0.0") < 0)
@@ -231,7 +244,7 @@ class SharedLogicTest {
     }
 
     @Test
-    fun timeSeekOverflowIsNullAndSleepCeils() {
+    fun timeSeekOverflowParsesToNullAndSleepFormatCeils() {
         assertEquals(null, TimeSeek.parse("9999999999999999:00:00"))
         assertEquals(null, TimeSeek.parse("9999999999999999999"))
         assertEquals(null, TimeSeek.parse("+5"))
@@ -259,7 +272,7 @@ class SharedLogicTest {
         val found = listOf(
             Track(id = "fresh", path = "/music/keep.mp3", title = "", addedAt = 99L),
         )
-        val merged = ScanMerge.merge(existing, emptyList(), found, emptyList(), now = 50L)
+        val merged = ScanMerge.merge(existing, emptyList(), found, emptyList(), nowMs = 50L)
         val track = merged.tracks.single()
         assertEquals("keep", track.id)
         assertEquals("Keep", track.title)
@@ -270,7 +283,7 @@ class SharedLogicTest {
     }
 
     @Test
-    fun movedFileMatchesByContentUriNotDuplicate() {
+    fun movedFileMatchesByContentUriWithoutDuplicating() {
         val existing = listOf(
             Track(
                 id = "keep", path = "/music/old.mp3", title = "Keep", addedAt = 5L,
@@ -286,7 +299,7 @@ class SharedLogicTest {
         val merged = ScanMerge.merge(
             existing,
             listOf(Playlist(id = "p", name = "mine", trackIds = listOf("keep"))),
-            found, emptyList(), now = 50L,
+            found, emptyList(), nowMs = 50L,
         )
         assertEquals(1, merged.tracks.size)
         assertEquals("keep", merged.tracks[0].id)
@@ -296,7 +309,7 @@ class SharedLogicTest {
     }
 
     @Test
-    fun duplicateExistingRowsFoldAndRemapPlaylistRefs() {
+    fun duplicateExistingRowsFoldAndRemapPlaylistReferences() {
         val existing = listOf(
             Track(id = "a", path = "/music/x.mp3", title = "X"),
             Track(id = "b", path = "/music/x.mp3", title = "X dup"),
@@ -305,43 +318,40 @@ class SharedLogicTest {
         val merged = ScanMerge.merge(
             existing,
             listOf(Playlist(id = "p", name = "mine", trackIds = listOf("b", "a"))),
-            emptyList(), emptyList(), now = 50L,
+            emptyList(), emptyList(), nowMs = 50L,
         )
         assertEquals(2, merged.tracks.size)
         assertEquals(merged.tracks.map { it.id }.distinct().size, 2)
-        val mine = merged.playlists.first { it.name == "mine" }
-        assertEquals(listOf("a"), mine.trackIds)
+        val userPlaylist = merged.playlists.first { it.name == "mine" }
+        assertEquals(listOf("a"), userPlaylist.trackIds)
     }
 
     @Test
-    fun folderPlaylistsMarkerTombstoneAndDeparted() {
+    fun folderPlaylistsAreMarkedTombstonedAndPrunedWhenTracksDepart() {
         val tracks = listOf(
             Track(id = "a", path = "/music/a.mp3", title = "A"),
             Track(id = "b", path = "/other/music/b.mp3", title = "B"),
             Track(id = "c", path = "/podcasts/c.mp3", title = "C"),
         )
-        val user = Playlist(id = "u", name = "music", trackIds = listOf("c"))
+        val userPlaylist = Playlist(id = "u", name = "music", trackIds = listOf("c"))
         val merged = ScanMerge.merge(
-            tracks, listOf(user), tracks, emptyList(), now = 50L,
+            tracks, listOf(userPlaylist), tracks, emptyList(), nowMs = 50L,
         )
-        // User playlist untouched; two marked folder playlists (same leaf).
         assertEquals(listOf("c"), merged.playlists.first { it.id == "u" }.trackIds)
         assertEquals("", merged.playlists.first { it.id == "u" }.folderPath)
-        val marked = merged.playlists.filter { it.folderPath.isNotBlank() }
-        assertEquals(setOf("/music", "/other/music", "/podcasts"), marked.map { it.folderPath }.toSet())
-        // Deleted folder playlist is not recreated.
+        val folderPlaylists = merged.playlists.filter { it.folderPath.isNotBlank() }
+        assertEquals(setOf("/music", "/other/music", "/podcasts"), folderPlaylists.map { it.folderPath }.toSet())
         val afterDelete = ScanMerge.merge(
-            tracks, listOf(user), tracks, emptyList(), now = 60L,
+            tracks, listOf(userPlaylist), tracks, emptyList(), nowMs = 60L,
             deletedFolderPaths = listOf("/music"),
         )
         assertFalse(afterDelete.playlists.any { it.folderPath == "/music" })
-        // Departed track leaves its folder playlist.
         val moved = listOf(
             Track(id = "a", path = "/podcasts/a.mp3", title = "A"),
             Track(id = "b", path = "/other/music/b.mp3", title = "B"),
         )
         val afterMove = ScanMerge.merge(
-            merged.tracks, merged.playlists, moved, emptyList(), now = 70L,
+            merged.tracks, merged.playlists, moved, emptyList(), nowMs = 70L,
         )
         assertEquals(
             emptyList(),

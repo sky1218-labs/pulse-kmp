@@ -4,30 +4,31 @@ import dev.pulse.kmp.ui.Strings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class StringsTest {
 
     @Test
     fun escapedPercentRendersOnce() {
         for (locale in listOf("zh-TW", "en", "zh-CN")) {
-            val text = Strings.t(locale, "updateDownloading", 42)
+            val text = Strings.translate(locale, "updateDownloading", 42)
             assertFalse(text.contains("%%"), "$locale: $text")
-            assertEquals(true, text.contains("42%"), "$locale: $text")
+            assertTrue(text.contains("42%"), "$locale: $text")
         }
     }
 
     @Test
-    fun stringArgSubstituted() {
-        assertEquals(true, Strings.t("en", "updateHint", "v9").contains("v9"))
+    fun stringArgumentIsSubstituted() {
+        assertTrue(Strings.translate("en", "updateHint", "v9").contains("v9"))
     }
 
     @Test
     fun missingKeyFallsBackToKey() {
-        assertEquals("noSuchKey", Strings.t("en", "noSuchKey"))
+        assertEquals("noSuchKey", Strings.translate("en", "noSuchKey"))
     }
 
     @Test
-    fun localeNormalization() {
+    fun localeTagsNormalizeToSupportedLocales() {
         assertEquals("en", Strings.normalizeLocale("en-US"))
         assertEquals("en", Strings.normalizeLocale("EN_gb"))
         assertEquals("zh-CN", Strings.normalizeLocale("zh-cn"))
@@ -35,34 +36,33 @@ class StringsTest {
         assertEquals("zh-CN", Strings.normalizeLocale("zh-Hans-CN"))
         assertEquals("zh-TW", Strings.normalizeLocale("zh-Hant"))
         assertEquals("zh-TW", Strings.normalizeLocale("zh-TW"))
-        // End to end: variant tags pick the right table.
-        assertEquals(Strings.t("en", "settings"), Strings.t("en-US", "settings"))
-        assertEquals(Strings.t("zh-CN", "settings"), Strings.t("zh-Hans", "settings"))
+        assertEquals(Strings.translate("en", "settings"), Strings.translate("en-US", "settings"))
+        assertEquals(Strings.translate("zh-CN", "settings"), Strings.translate("zh-Hans", "settings"))
     }
 
     @Test
     fun allLocalesShareKeysAndFormatSpecifiers() {
         val tables = Strings.localeTables()
         val reference = tables.getValue("zh-TW")
-        fun specifiers(value: String): List<String> {
-            val out = mutableListOf<String>()
-            var i = 0
-            while (i < value.length) {
-                if (value[i] == '%' && i + 1 < value.length) {
-                    out += value.substring(i, i + 2)
-                    i += 2
+        fun formatSpecifiers(value: String): List<String> {
+            val found = mutableListOf<String>()
+            var index = 0
+            while (index < value.length) {
+                if (value[index] == '%' && index + 1 < value.length) {
+                    found += value.substring(index, index + 2)
+                    index += 2
                 } else {
-                    i++
+                    index++
                 }
             }
-            return out
+            return found
         }
         for ((locale, table) in tables) {
             assertEquals(reference.keys, table.keys, locale)
             for (key in reference.keys) {
                 assertEquals(
-                    specifiers(reference.getValue(key)),
-                    specifiers(table.getValue(key)),
+                    formatSpecifiers(reference.getValue(key)),
+                    formatSpecifiers(table.getValue(key)),
                     "$locale/$key",
                 )
             }

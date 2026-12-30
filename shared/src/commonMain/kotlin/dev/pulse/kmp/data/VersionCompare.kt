@@ -5,65 +5,73 @@ object VersionCompare {
 
     private class Parsed(val core: List<String>, val prerelease: List<String>?)
 
-    private fun parse(raw: String): Parsed {
-        var v = raw.trim()
-        if (v.startsWith("v") || v.startsWith("V")) v = v.substring(1)
+    private fun parse(rawVersion: String): Parsed {
+        var version = rawVersion.trim()
+        if (version.startsWith("v") || version.startsWith("V")) {
+            version = version.substring(1)
+        }
         // Build metadata never affects precedence.
-        v = v.substringBefore('+')
-        val dash = v.indexOf('-')
-        val corePart = if (dash >= 0) v.substring(0, dash) else v
-        val prePart = if (dash >= 0) v.substring(dash + 1) else null
+        version = version.substringBefore('+')
+        val dashIndex = version.indexOf('-')
+        val corePart = if (dashIndex >= 0) version.substring(0, dashIndex) else version
+        val prereleasePart =
+            if (dashIndex >= 0) version.substring(dashIndex + 1) else null
         return Parsed(
             core = corePart.split('.'),
-            prerelease = prePart?.split('.')?.filter { it.isNotEmpty() },
+            prerelease = prereleasePart?.split('.')?.filter { it.isNotEmpty() },
         )
     }
 
     /** Numeric identifiers compare by value without overflow (length, then lexically). */
-    private fun compareNumeric(a: String, b: String): Int {
-        val na = a.trimStart('0').ifEmpty { "0" }
-        val nb = b.trimStart('0').ifEmpty { "0" }
-        if (na.length != nb.length) return na.length.compareTo(nb.length)
-        return na.compareTo(nb)
+    private fun compareNumeric(left: String, right: String): Int {
+        val leftDigits = left.trimStart('0').ifEmpty { "0" }
+        val rightDigits = right.trimStart('0').ifEmpty { "0" }
+        if (leftDigits.length != rightDigits.length) {
+            return leftDigits.length.compareTo(rightDigits.length)
+        }
+        return leftDigits.compareTo(rightDigits)
     }
 
-    private fun isNumeric(s: String): Boolean = s.isNotEmpty() && s.all { it.isDigit() }
+    private fun isNumeric(identifier: String): Boolean =
+        identifier.isNotEmpty() && identifier.all { it.isDigit() }
 
-    fun compare(a: String, b: String): Int {
-        val pa = parse(a)
-        val pb = parse(b)
-        val n = maxOf(pa.core.size, pb.core.size)
-        for (i in 0 until n) {
-            val x = pa.core.getOrElse(i) { "0" }
-            val y = pb.core.getOrElse(i) { "0" }
-            val c = when {
-                isNumeric(x) && isNumeric(y) -> compareNumeric(x, y)
-                isNumeric(x) -> 1
-                isNumeric(y) -> -1
-                else -> x.compareTo(y)
+    fun compare(leftVersion: String, rightVersion: String): Int {
+        val left = parse(leftVersion)
+        val right = parse(rightVersion)
+        val coreSize = maxOf(left.core.size, right.core.size)
+        for (index in 0 until coreSize) {
+            val leftPart = left.core.getOrElse(index) { "0" }
+            val rightPart = right.core.getOrElse(index) { "0" }
+            val comparison = when {
+                isNumeric(leftPart) && isNumeric(rightPart) ->
+                    compareNumeric(leftPart, rightPart)
+                isNumeric(leftPart) -> 1
+                isNumeric(rightPart) -> -1
+                else -> leftPart.compareTo(rightPart)
             }
-            if (c != 0) return c
+            if (comparison != 0) return comparison
         }
         // A prerelease precedes the release itself: 1.0.0-beta < 1.0.0.
-        val preA = pa.prerelease
-        val preB = pb.prerelease
-        if (preA == null && preB == null) return 0
-        if (preA == null) return 1
-        if (preB == null) return -1
-        val m = maxOf(preA.size, preB.size)
-        for (i in 0 until m) {
+        val leftPrerelease = left.prerelease
+        val rightPrerelease = right.prerelease
+        if (leftPrerelease == null && rightPrerelease == null) return 0
+        if (leftPrerelease == null) return 1
+        if (rightPrerelease == null) return -1
+        val prereleaseSize = maxOf(leftPrerelease.size, rightPrerelease.size)
+        for (index in 0 until prereleaseSize) {
             // Shorter prerelease list precedes the longer when all equal so far.
-            if (i >= preA.size) return -1
-            if (i >= preB.size) return 1
-            val x = preA[i]
-            val y = preB[i]
-            val c = when {
-                isNumeric(x) && isNumeric(y) -> compareNumeric(x, y)
-                isNumeric(x) -> -1 // numeric identifiers precede alphanumeric
-                isNumeric(y) -> 1
-                else -> x.compareTo(y)
+            if (index >= leftPrerelease.size) return -1
+            if (index >= rightPrerelease.size) return 1
+            val leftPart = leftPrerelease[index]
+            val rightPart = rightPrerelease[index]
+            val comparison = when {
+                isNumeric(leftPart) && isNumeric(rightPart) ->
+                    compareNumeric(leftPart, rightPart)
+                isNumeric(leftPart) -> -1 // numeric identifiers precede alphanumeric
+                isNumeric(rightPart) -> 1
+                else -> leftPart.compareTo(rightPart)
             }
-            if (c != 0) return c
+            if (comparison != 0) return comparison
         }
         return 0
     }

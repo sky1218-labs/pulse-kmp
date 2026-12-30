@@ -1,10 +1,9 @@
 package dev.pulse.kmp.data
 
 /**
- * When an available update may prompt (docs/DECISIONS.md (aj)).
- * Automatic checks stay silent for a version the user chose to ignore;
- * a manual check always shows the result because the user asked.
- * The next newer version prompts again.
+ * When an available update may prompt (DECISIONS (aj)): automatic checks
+ * stay silent for an ignored version, a manual check always shows, and
+ * the next newer version prompts again.
  */
 object UpdatePromptPolicy {
 

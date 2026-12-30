@@ -15,53 +15,42 @@ import com.google.common.util.concurrent.SettableFuture
 import java.util.concurrent.Executors
 
 /**
- * BitmapLoader for the media session: extracts embedded cover art via
- * [MediaMetadataRetriever] (same source as in-app artwork). The artwork
- * URI is the audio file itself, so there is deliberately no generic
- * image-loader fallback: when a track has no embedded picture that
- * fallback would read the whole audio file into memory trying to
- * decode it as an image. No embedded picture means no artwork.
- * Decoding capped at ~512px so huge embedded images cannot blow up
- * service memory.
+ * Media-session artwork from embedded pictures only. The artwork URI is
+ * the audio file itself, so a generic image fallback would read the whole
+ * file into memory trying to decode it; no embedded picture, no artwork.
  */
 @OptIn(UnstableApi::class)
 class EmbeddedArtworkBitmapLoader(context: Context) : BitmapLoader {
 
     private val appContext = context.applicationContext
-    private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "pulse-artwork-loader").apply { isDaemon = true }
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "pulse-artwork-loader").apply { isDaemon = true }
     }
 
     override fun supportsMimeType(mimeType: String): Boolean =
         mimeType.startsWith("image/")
 
-    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
-        val future = SettableFuture.create<Bitmap>()
-        executor.execute { future.set(decodeCapped(data)) }
-        return future
-    }
+    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> =
+        loadAsync { decodeCapped(data) }
 
     override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap> {
         val data = metadata.artworkData
-        if (data != null) {
-            val future = SettableFuture.create<Bitmap>()
-            executor.execute { future.set(decodeCapped(data)) }
-            return future
-        }
+        if (data != null) return loadAsync { decodeCapped(data) }
         val uri = metadata.artworkUri ?: return Futures.immediateFuture(null)
         return loadBitmap(uri)
     }
 
-    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
-        val future = SettableFuture.create<Bitmap>()
-        executor.execute {
-            val bitmap = try {
-                extractEmbedded(uri)
-            } catch (t: Throwable) {
-                null
-            }
-            future.set(bitmap)
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = loadAsync {
+        try {
+            extractEmbedded(uri)
+        } catch (ignored: Throwable) {
+            null
         }
+    }
+
+    private fun loadAsync(load: () -> Bitmap?): ListenableFuture<Bitmap> {
+        val future = SettableFuture.create<Bitmap>()
+        executor.execute { future.set(load()) }
         return future
     }
 
@@ -72,22 +61,29 @@ class EmbeddedArtworkBitmapLoader(context: Context) : BitmapLoader {
             val bytes = retriever.embeddedPicture ?: return null
             return decodeCapped(bytes)
         } finally {
-            try { retriever.release() } catch (t: Throwable) { /* ignore */ }
+            try {
+                retriever.release()
+            } catch (ignored: Throwable) {
+                // Nothing useful to do if release fails.
+            }
         }
     }
 
+    // Cap dimensions so huge embedded images cannot blow up service memory.
     private fun decodeCapped(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        while (bounds.outWidth / sample > MAX_PX || bounds.outHeight / sample > MAX_PX) {
-            sample *= 2
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > MAX_DIMENSION_PX ||
+            bounds.outHeight / sampleSize > MAX_DIMENSION_PX
+        ) {
+            sampleSize *= 2
         }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
     private companion object {
-        const val MAX_PX = 512
+        const val MAX_DIMENSION_PX = 512
     }
 }

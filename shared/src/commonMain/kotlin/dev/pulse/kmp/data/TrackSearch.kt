@@ -17,12 +17,11 @@ object TrackSearch {
             track.fileName,
             track.path.substringAfterLast('/'),
         ).map { ChineseFold.fold(it.lowercase()) }
-        return keywords.all { kw -> fields.any { it.contains(kw) } }
+        return keywords.all { keyword -> fields.any { it.contains(keyword) } }
     }
 
     fun filter(tracks: List<Track>, query: String): List<Track> {
         if (query.isBlank()) return tracks
-        // Keywords (and the split) are computed once per query, not per track.
         val keywords = keywords(query)
         return tracks.filter { matches(it, keywords) }
     }
@@ -30,8 +29,8 @@ object TrackSearch {
     fun matchesName(name: String, query: String): Boolean {
         val keywords = keywords(query)
         if (keywords.isEmpty()) return true
-        val n = ChineseFold.fold(name.lowercase())
-        return keywords.all { n.contains(it) }
+        val foldedName = ChineseFold.fold(name.lowercase())
+        return keywords.all { foldedName.contains(it) }
     }
 
     /** Shared with [TrackIndex] so both paths split/fold identically. */

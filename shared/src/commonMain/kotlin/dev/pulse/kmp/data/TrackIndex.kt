@@ -1,18 +1,13 @@
 package dev.pulse.kmp.data
 
 /**
- * Precomputed search/sort index over one track list. Building it costs
- * one pass over the tracks; after that each query is a linear scan of
- * pre-folded haystacks and each sort order is computed once and
- * cached, instead of re-folding six fields per track per keystroke
- * and re-deriving display titles inside every sort comparison on the
- * main thread.
- *
- * Semantics mirror [TrackSearch.filter] + [SortTracks.sort] exactly:
- * keywords are whitespace-split, so none can contain the '\n' field
- * separator, which makes "any field contains keyword" equivalent to
- * "haystack contains keyword". Sorting the full list once and then
- * filtering gives the same order as filtering then stable-sorting.
+ * Precomputed search/sort index over one track list: one pass builds
+ * pre-folded haystacks and cached sort orders, instead of re-folding
+ * fields per keystroke on the main thread. Semantics mirror
+ * [TrackSearch.filter] + [SortTracks.sort] exactly — whitespace-split
+ * keywords cannot contain the '\n' field separator, so "haystack
+ * contains keyword" equals "any field contains keyword", and sorting
+ * before filtering matches filtering then stable-sorting.
  */
 class TrackIndex(tracks: List<Track>) {
 
@@ -39,7 +34,7 @@ class TrackIndex(tracks: List<Track>) {
             titleKey = track.displayTitle.lowercase(),
             artistKey = track.artist.lowercase(),
             albumKey = track.album.lowercase(),
-            fileNameKey = baseName(track).lowercase(),
+            fileNameKey = SortTracks.fileNameOf(track).lowercase(),
         )
     }
 
@@ -47,65 +42,62 @@ class TrackIndex(tracks: List<Track>) {
 
     fun visible(
         query: String,
-        favOnly: Boolean,
+        favoritesOnly: Boolean,
         sortKey: String,
-        sortDir: String,
+        sortDirection: String,
     ): List<Track> {
         val keywords = TrackSearch.keywords(query)
-        return sorted(sortKey, sortDir)
+        return sorted(sortKey, sortDirection)
             .filter { entry ->
-                (!favOnly || entry.track.favorite) &&
+                (!favoritesOnly || entry.track.favorite) &&
                     keywords.all { it in entry.haystack }
             }
             .map { it.track }
     }
 
-    private fun sorted(sortKey: String, sortDir: String): List<Entry> =
-        sortedCache.getOrPut(sortKey to sortDir) {
-            val byTitle = Comparator<Entry> { x, y ->
-                val c = SortTracks.naturalCompare(x.titleKey, y.titleKey)
-                if (c != 0) c else SortTracks.naturalCompare(x.artistKey, y.artistKey)
+    private fun sorted(sortKey: String, sortDirection: String): List<Entry> =
+        sortedCache.getOrPut(sortKey to sortDirection) {
+            val byTitle = Comparator<Entry> { left, right ->
+                val byDisplayTitle = SortTracks.naturalCompare(left.titleKey, right.titleKey)
+                if (byDisplayTitle != 0) byDisplayTitle
+                else SortTracks.naturalCompare(left.artistKey, right.artistKey)
             }
             val primary: Comparator<Entry> = when (sortKey) {
-                "artist" -> Comparator { x, y ->
-                    val c = SortTracks.naturalCompare(x.artistKey, y.artistKey)
-                    if (c != 0) c else {
-                        val a = SortTracks.naturalCompare(x.albumKey, y.albumKey)
-                        if (a != 0) a else byTitle.compare(x, y)
+                "artist" -> Comparator { left, right ->
+                    val byArtist = SortTracks.naturalCompare(left.artistKey, right.artistKey)
+                    if (byArtist != 0) byArtist else {
+                        val byAlbum = SortTracks.naturalCompare(left.albumKey, right.albumKey)
+                        if (byAlbum != 0) byAlbum else byTitle.compare(left, right)
                     }
                 }
-                "album" -> Comparator { x, y ->
-                    val c = SortTracks.naturalCompare(x.albumKey, y.albumKey)
-                    if (c != 0) c else byTitle.compare(x, y)
+                "album" -> Comparator { left, right ->
+                    val byAlbum = SortTracks.naturalCompare(left.albumKey, right.albumKey)
+                    if (byAlbum != 0) byAlbum else byTitle.compare(left, right)
                 }
-                "dateAdded" -> Comparator { x, y ->
-                    val c = x.track.addedAt.compareTo(y.track.addedAt)
-                    if (c != 0) c else byTitle.compare(x, y)
+                "dateAdded" -> Comparator { left, right ->
+                    val byAddedAt = left.track.addedAt.compareTo(right.track.addedAt)
+                    if (byAddedAt != 0) byAddedAt else byTitle.compare(left, right)
                 }
-                "duration" -> Comparator { x, y ->
-                    val c = x.track.durationMs.compareTo(y.track.durationMs)
-                    if (c != 0) c else byTitle.compare(x, y)
+                "duration" -> Comparator { left, right ->
+                    val byDuration = left.track.durationMs.compareTo(right.track.durationMs)
+                    if (byDuration != 0) byDuration else byTitle.compare(left, right)
                 }
-                "fileName" -> Comparator { x, y ->
-                    val c = SortTracks.naturalCompare(x.fileNameKey, y.fileNameKey)
-                    if (c != 0) c else byTitle.compare(x, y)
+                "fileName" -> Comparator { left, right ->
+                    val byFileName = SortTracks.naturalCompare(left.fileNameKey, right.fileNameKey)
+                    if (byFileName != 0) byFileName else byTitle.compare(left, right)
                 }
                 else -> byTitle
             }
-            // Mirror SortTracks exactly: path/id tie-breakers, desc
-            // reverses the comparator instead of the finished list.
-            val total = Comparator<Entry> { x, y ->
-                val c = primary.compare(x, y)
-                if (c != 0) c else {
-                    val p = SortTracks.naturalCompare(x.track.path, y.track.path)
-                    if (p != 0) p else x.track.id.compareTo(y.track.id)
+            // Mirror SortTracks: path/id tie-breakers, desc reverses
+            // the comparator instead of the finished list.
+            val total = Comparator<Entry> { left, right ->
+                val byPrimary = primary.compare(left, right)
+                if (byPrimary != 0) byPrimary else {
+                    val byPath = SortTracks.naturalCompare(left.track.path, right.track.path)
+                    if (byPath != 0) byPath else left.track.id.compareTo(right.track.id)
                 }
             }
-            entries.sortedWith(if (sortDir == "desc") total.reversed() else total)
+            entries.sortedWith(if (sortDirection == "desc") total.reversed() else total)
         }
 
-    private companion object {
-        fun baseName(track: Track): String =
-            track.fileName.ifBlank { track.path.substringAfterLast('/').substringAfterLast('\\') }
-    }
 }

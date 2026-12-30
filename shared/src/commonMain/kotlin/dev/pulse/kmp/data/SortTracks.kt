@@ -5,80 +5,81 @@ object SortTracks {
 
     val KEYS = listOf("title", "artist", "album", "dateAdded", "duration", "fileName")
 
-    fun defaultDir(key: String): String = if (key == "dateAdded") "desc" else "asc"
+    fun defaultDirection(key: String): String = if (key == "dateAdded") "desc" else "asc"
 
     /** Natural string comparison: digit runs compare numerically. */
-    fun naturalCompare(a: String, b: String): Int {
-        var i = 0
-        var j = 0
-        while (i < a.length && j < b.length) {
-            val ca = a[i]
-            val cb = b[j]
-            if (ca.isDigit() && cb.isDigit()) {
-                var ei = i
-                while (ei < a.length && a[ei].isDigit()) ei++
-                var ej = j
-                while (ej < b.length && b[ej].isDigit()) ej++
-                val na = a.substring(i, ei).trimStart('0')
-                val nb = b.substring(j, ej).trimStart('0')
-                if (na.length != nb.length) return na.length - nb.length
-                val byDigits = na.compareTo(nb)
+    fun naturalCompare(left: String, right: String): Int {
+        var leftIndex = 0
+        var rightIndex = 0
+        while (leftIndex < left.length && rightIndex < right.length) {
+            val leftChar = left[leftIndex]
+            val rightChar = right[rightIndex]
+            if (leftChar.isDigit() && rightChar.isDigit()) {
+                var leftRunEnd = leftIndex
+                while (leftRunEnd < left.length && left[leftRunEnd].isDigit()) leftRunEnd++
+                var rightRunEnd = rightIndex
+                while (rightRunEnd < right.length && right[rightRunEnd].isDigit()) rightRunEnd++
+                val leftDigits = left.substring(leftIndex, leftRunEnd).trimStart('0')
+                val rightDigits = right.substring(rightIndex, rightRunEnd).trimStart('0')
+                if (leftDigits.length != rightDigits.length) {
+                    return leftDigits.length - rightDigits.length
+                }
+                val byDigits = leftDigits.compareTo(rightDigits)
                 if (byDigits != 0) return byDigits
-                i = ei
-                j = ej
+                leftIndex = leftRunEnd
+                rightIndex = rightRunEnd
             } else {
-                val byChar = ca.lowercaseChar().compareTo(cb.lowercaseChar())
+                val byChar = leftChar.lowercaseChar().compareTo(rightChar.lowercaseChar())
                 if (byChar != 0) return byChar
-                i++
-                j++
+                leftIndex++
+                rightIndex++
             }
         }
-        return (a.length - i) - (b.length - j)
+        return (left.length - leftIndex) - (right.length - rightIndex)
     }
 
-    private fun baseName(track: Track): String =
+    /** Display file name, falling back to the path's last segment. Shared with [TrackIndex]. */
+    internal fun fileNameOf(track: Track): String =
         track.fileName.ifBlank { track.path.substringAfterLast('/').substringAfterLast('\\') }
 
     fun sort(tracks: List<Track>, key: String, dir: String): List<Track> {
-        val byTitle = Comparator<Track> { x, y ->
-            val c = naturalCompare(x.displayTitle, y.displayTitle)
-            if (c != 0) c else naturalCompare(x.artist, y.artist)
+        val byTitle = Comparator<Track> { left, right ->
+            val byDisplayTitle = naturalCompare(left.displayTitle, right.displayTitle)
+            if (byDisplayTitle != 0) byDisplayTitle else naturalCompare(left.artist, right.artist)
         }
         val primary: Comparator<Track> = when (key) {
-            "artist" -> Comparator { x, y ->
-                val c = naturalCompare(x.artist, y.artist)
-                if (c != 0) c else {
-                    val a = naturalCompare(x.album, y.album)
-                    if (a != 0) a else byTitle.compare(x, y)
+            "artist" -> Comparator { left, right ->
+                val byArtist = naturalCompare(left.artist, right.artist)
+                if (byArtist != 0) byArtist else {
+                    val byAlbum = naturalCompare(left.album, right.album)
+                    if (byAlbum != 0) byAlbum else byTitle.compare(left, right)
                 }
             }
-            "album" -> Comparator { x, y ->
-                val c = naturalCompare(x.album, y.album)
-                if (c != 0) c else byTitle.compare(x, y)
+            "album" -> Comparator { left, right ->
+                val byAlbum = naturalCompare(left.album, right.album)
+                if (byAlbum != 0) byAlbum else byTitle.compare(left, right)
             }
-            "dateAdded" -> Comparator { x, y ->
-                val c = x.addedAt.compareTo(y.addedAt)
-                if (c != 0) c else byTitle.compare(x, y)
+            "dateAdded" -> Comparator { left, right ->
+                val byAddedAt = left.addedAt.compareTo(right.addedAt)
+                if (byAddedAt != 0) byAddedAt else byTitle.compare(left, right)
             }
-            "duration" -> Comparator { x, y ->
-                val c = x.durationMs.compareTo(y.durationMs)
-                if (c != 0) c else byTitle.compare(x, y)
+            "duration" -> Comparator { left, right ->
+                val byDuration = left.durationMs.compareTo(right.durationMs)
+                if (byDuration != 0) byDuration else byTitle.compare(left, right)
             }
-            "fileName" -> Comparator { x, y ->
-                val c = naturalCompare(baseName(x), baseName(y))
-                if (c != 0) c else byTitle.compare(x, y)
+            "fileName" -> Comparator { left, right ->
+                val byFileName = naturalCompare(fileNameOf(left), fileNameOf(right))
+                if (byFileName != 0) byFileName else byTitle.compare(left, right)
             }
             else -> byTitle
         }
-        // Total order: path/id tie-breakers make equal-key rows sort
-        // deterministically instead of depending on input order, and
-        // desc reverses the comparator (not the finished list) so
-        // ties flip with the direction instead of staying put.
-        val total = Comparator<Track> { x, y ->
-            val c = primary.compare(x, y)
-            if (c != 0) c else {
-                val p = naturalCompare(x.path, y.path)
-                if (p != 0) p else x.id.compareTo(y.id)
+        // Total order (path/id tie-breakers); desc reverses the
+        // comparator, not the finished list, so ties flip too.
+        val total = Comparator<Track> { left, right ->
+            val byPrimary = primary.compare(left, right)
+            if (byPrimary != 0) byPrimary else {
+                val byPath = naturalCompare(left.path, right.path)
+                if (byPath != 0) byPath else left.id.compareTo(right.id)
             }
         }
         return tracks.sortedWith(if (dir == "desc") total.reversed() else total)

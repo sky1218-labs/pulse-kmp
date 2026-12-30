@@ -11,20 +11,20 @@ class HapticPolicyTest {
     @Test
     fun disabledResolvesEveryKindToNull() {
         for (kind in HapticKind.entries) {
-            assertNull(HapticPolicy.resolve(kind, enabled = false), "kind=$kind")
+            assertNull(HapticPolicy.resolveIfEnabled(kind, isEnabled = false), "kind=$kind")
         }
     }
 
     @Test
     fun enabledResolvesKindUnchanged() {
         for (kind in HapticKind.entries) {
-            assertEquals(kind, HapticPolicy.resolve(kind, enabled = true), "kind=$kind")
+            assertEquals(kind, HapticPolicy.resolveIfEnabled(kind, isEnabled = true), "kind=$kind")
         }
     }
 
     @Test
-    fun toggleKindFollowsNewState() {
-        assertEquals(HapticKind.TOGGLE_ON, HapticPolicy.toggleKind(nowOn = true))
-        assertEquals(HapticKind.TOGGLE_OFF, HapticPolicy.toggleKind(nowOn = false))
+    fun kindForToggleStateFollowsNewState() {
+        assertEquals(HapticKind.TOGGLE_ON, HapticPolicy.kindForToggleState(isNowOn = true))
+        assertEquals(HapticKind.TOGGLE_OFF, HapticPolicy.kindForToggleState(isNowOn = false))
     }
 }

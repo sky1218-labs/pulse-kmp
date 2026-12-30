@@ -1,33 +1,31 @@
 package dev.pulse.kmp
 
-/** Pure decision logic for runtime-permission auto-requests (docs/DECISIONS.md (t)). */
+/** Pure runtime-permission auto-request decisions (DECISIONS (t)). */
 object PermissionPolicy {
 
-    /** Asked before + no rationale left = the system dialog will not show again. */
-    fun isPermanentlyDenied(askedBefore: Boolean, shouldShowRationale: Boolean): Boolean =
-        askedBefore && !shouldShowRationale
+    fun isPermanentlyDenied(hasAskedBefore: Boolean, shouldShowRationale: Boolean): Boolean =
+        hasAskedBefore && !shouldShowRationale
 
-    /** Auto-ask audio on launch while missing, unless permanently denied (dialog would never appear). */
+    // Permanently denied means the dialog would never appear.
     fun shouldAutoRequestAudio(
-        granted: Boolean,
-        askedBefore: Boolean,
+        isGranted: Boolean,
+        hasAskedBefore: Boolean,
         shouldShowRationale: Boolean,
-    ): Boolean = !granted && !isPermanentlyDenied(askedBefore, shouldShowRationale)
+    ): Boolean = !isGranted && !isPermanentlyDenied(hasAskedBefore, shouldShowRationale)
 
-    /** Notifications: auto-ask exactly once; after a denial only the Settings row re-requests. */
+    // Auto-ask once; after a denial only the Settings row re-requests.
     fun shouldAutoRequestNotification(
         sdkInt: Int,
-        granted: Boolean,
-        askedBefore: Boolean,
-    ): Boolean = sdkInt >= 33 && !granted && !askedBefore
+        isGranted: Boolean,
+        hasAskedBefore: Boolean,
+    ): Boolean = sdkInt >= 33 && !isGranted && !hasAskedBefore
 
     enum class SettingsAction { REQUEST_DIALOG, OPEN_SYSTEM_SETTINGS }
 
-    /** Settings-row action: dialog while still possible, otherwise system settings. */
     fun settingsAction(
-        askedBefore: Boolean,
+        hasAskedBefore: Boolean,
         shouldShowRationale: Boolean,
     ): SettingsAction =
-        if (!askedBefore || shouldShowRationale) SettingsAction.REQUEST_DIALOG
+        if (!hasAskedBefore || shouldShowRationale) SettingsAction.REQUEST_DIALOG
         else SettingsAction.OPEN_SYSTEM_SETTINGS
 }

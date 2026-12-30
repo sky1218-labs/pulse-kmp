@@ -29,7 +29,6 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.LinkInteractionListener
-import androidx.compose.ui.unit.dp
 
 /** Renders the shared [Markdown] block model (docs/DECISIONS.md (y)). Full text always rendered; callers scroll. */
 @Composable
@@ -44,7 +43,7 @@ fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
                 haptics.tap()
                 try {
                     uriHandler.openUri(link.url)
-                } catch (t: Throwable) {
+                } catch (error: Throwable) {
                     // Malformed or unhandled URL in release notes: ignore.
                 }
             }
@@ -54,7 +53,7 @@ fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
         blocks.forEachIndexed { index, block ->
             if (index > 0) Spacer(Modifier.height(PulseTokens.Space2))
             when (block) {
-                is MdBlock.Heading -> Text(
+                is MarkdownBlock.Heading -> Text(
                     text = inlinesToAnnotated(block.inlines, palette, linkListener),
                     style = when (block.level) {
                         1 -> MaterialTheme.typography.titleLarge
@@ -65,20 +64,20 @@ fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
                     color = palette.text,
                 )
 
-                is MdBlock.Paragraph -> Text(
+                is MarkdownBlock.Paragraph -> Text(
                     text = inlinesToAnnotated(block.inlines, palette, linkListener),
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textSecondary,
                 )
 
-                is MdBlock.BulletList -> Column {
+                is MarkdownBlock.BulletList -> Column {
                     for (item in block.items) {
                         Row(Modifier.fillMaxWidth()) {
                             Text(
                                 "•",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textSecondary,
-                                modifier = Modifier.width(16.dp),
+                                modifier = Modifier.width(PulseTokens.Space4),
                             )
                             Text(
                                 text = inlinesToAnnotated(item, palette, linkListener),
@@ -90,14 +89,14 @@ fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
                     }
                 }
 
-                is MdBlock.OrderedList -> Column {
-                    block.items.forEachIndexed { n, item ->
+                is MarkdownBlock.OrderedList -> Column {
+                    block.items.forEachIndexed { index, item ->
                         Row(Modifier.fillMaxWidth()) {
                             Text(
-                                "${n + 1}.",
+                                "${index + 1}.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textSecondary,
-                                modifier = Modifier.width(24.dp),
+                                modifier = Modifier.width(PulseTokens.Space5),
                             )
                             Text(
                                 text = inlinesToAnnotated(item, palette, linkListener),
@@ -109,7 +108,7 @@ fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
                     }
                 }
 
-                is MdBlock.CodeBlock -> Text(
+                is MarkdownBlock.CodeBlock -> Text(
                     text = block.code,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = palette.text,
@@ -120,47 +119,47 @@ fun MarkdownView(markdown: String, modifier: Modifier = Modifier) {
                         .padding(PulseTokens.Space3),
                 )
 
-                is MdBlock.Quote -> Text(
+                is MarkdownBlock.Quote -> Text(
                     text = inlinesToAnnotated(block.inlines, palette, linkListener),
                     style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                     color = palette.textMuted,
                     modifier = Modifier.padding(start = PulseTokens.Space3),
                 )
 
-                MdBlock.Rule -> HorizontalDivider(color = palette.border)
+                MarkdownBlock.Rule -> HorizontalDivider(color = palette.border)
             }
         }
     }
 }
 
 private fun inlinesToAnnotated(
-    inlines: List<MdInline>,
+    inlines: List<MarkdownInline>,
     palette: PulseTokens.Palette,
     linkListener: LinkInteractionListener,
 ): AnnotatedString =
     buildAnnotatedString { appendInlines(inlines, palette, linkListener) }
 
 private fun AnnotatedString.Builder.appendInlines(
-    inlines: List<MdInline>,
+    inlines: List<MarkdownInline>,
     palette: PulseTokens.Palette,
     linkListener: LinkInteractionListener,
 ) {
     for (inline in inlines) {
         when (inline) {
-            is MdInline.Text -> append(inline.text)
-            is MdInline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+            is MarkdownInline.Text -> append(inline.text)
+            is MarkdownInline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
                 appendInlines(inline.inlines, palette, linkListener)
             }
-            is MdInline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+            is MarkdownInline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
                 appendInlines(inline.inlines, palette, linkListener)
             }
-            is MdInline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
+            is MarkdownInline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
                 appendInlines(inline.inlines, palette, linkListener)
             }
-            is MdInline.Code -> withStyle(
+            is MarkdownInline.Code -> withStyle(
                 SpanStyle(fontFamily = FontFamily.Monospace, background = palette.interactive),
             ) { append(inline.text) }
-            is MdInline.Link -> withLink(
+            is MarkdownInline.Link -> withLink(
                 LinkAnnotation.Url(
                     inline.url,
                     TextLinkStyles(

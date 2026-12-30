@@ -14,12 +14,11 @@ enum class HapticKind {
     DRAG_END,
 }
 
-/** Gating: haptics off in Settings resolves every kind to null. */
 object HapticPolicy {
 
-    fun resolve(kind: HapticKind, enabled: Boolean): HapticKind? =
-        if (enabled) kind else null
+    fun resolveIfEnabled(kind: HapticKind, isEnabled: Boolean): HapticKind? =
+        if (isEnabled) kind else null
 
-    fun toggleKind(nowOn: Boolean): HapticKind =
-        if (nowOn) HapticKind.TOGGLE_ON else HapticKind.TOGGLE_OFF
+    fun kindForToggleState(isNowOn: Boolean): HapticKind =
+        if (isNowOn) HapticKind.TOGGLE_ON else HapticKind.TOGGLE_OFF
 }

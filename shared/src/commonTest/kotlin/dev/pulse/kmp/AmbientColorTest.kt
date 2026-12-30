@@ -9,18 +9,18 @@ import kotlin.test.assertTrue
 class AmbientColorTest {
 
     @Test
-    fun luminanceExtremes() {
+    fun luminanceIsOneForWhiteAndZeroForBlack() {
         assertEquals(1.0, AmbientColor.relativeLuminance(Rgb(255, 255, 255)), 0.0001)
         assertEquals(0.0, AmbientColor.relativeLuminance(Rgb(0, 0, 0)), 0.0001)
     }
 
     @Test
-    fun contrastWhiteBlackIs21() {
+    fun whiteOnBlackContrastIs21() {
         assertEquals(21.0, AmbientColor.contrastRatio(Rgb(255, 255, 255), Rgb(0, 0, 0)), 0.01)
     }
 
     @Test
-    fun darkenedColourKeepsWhiteTextReadable() {
+    fun darkenedColorKeepsWhiteTextReadable() {
         val samples = listOf(
             Rgb(255, 255, 255),
             Rgb(255, 200, 40),
@@ -31,16 +31,16 @@ class AmbientColorTest {
         )
         for (sample in samples) {
             val darkened = AmbientColor.darkenForAmbient(sample)
-            val ratio = AmbientColor.contrastRatio(AmbientColor.WHITE, darkened)
-            assertTrue(ratio >= 4.5, "contrast $ratio < 4.5 for $sample -> $darkened")
+            val contrastRatio = AmbientColor.contrastRatio(AmbientColor.WHITE, darkened)
+            assertTrue(contrastRatio >= 4.5, "contrast $contrastRatio < 4.5 for $sample -> $darkened")
         }
     }
 
     @Test
-    fun darkenedColourIsDarkerAndDesaturated() {
+    fun darkenedColorIsDarkerAndDesaturated() {
         val darkened = AmbientColor.darkenForAmbient(Rgb(255, 0, 0))
-        assertTrue(darkened.r < 255)
-        assertTrue(darkened.g > 0 && darkened.b > 0)
+        assertTrue(darkened.red < 255)
+        assertTrue(darkened.green > 0 && darkened.blue > 0)
     }
 
     @Test

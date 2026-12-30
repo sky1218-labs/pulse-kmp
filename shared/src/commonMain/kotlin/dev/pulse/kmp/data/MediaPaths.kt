@@ -5,7 +5,7 @@ object MediaPaths {
 
     fun canonicalize(path: String): String {
         val normalized = path.replace('\\', '/').trim()
-        val absolute = normalized.startsWith("/")
+        val isAbsolute = normalized.startsWith("/")
         val parts = ArrayDeque<String>()
         for (segment in normalized.split('/')) {
             when (segment) {
@@ -15,16 +15,19 @@ object MediaPaths {
             }
         }
         val joined = parts.joinToString("/")
-        return if (absolute) "/$joined" else joined
+        return if (isAbsolute) "/$joined" else joined
     }
 
     fun isUnder(path: String, folder: String): Boolean {
-        val p = canonicalize(path)
-        val f = canonicalize(folder).trimEnd('/')
-        // Only "/" is root; an empty folder matches nothing (else a blank
-        // successfulFolders entry would prune the whole library).
-        if (f.isEmpty()) return folder.trim() == "/" && p.startsWith("/")
-        return p == f || p.startsWith("$f/")
+        val canonicalPath = canonicalize(path)
+        val canonicalFolder = canonicalize(folder).trimEnd('/')
+        // Only "/" is root; a blank folder matches nothing, else a blank
+        // successfulFolders entry would prune the whole library.
+        if (canonicalFolder.isEmpty()) {
+            return folder.trim() == "/" && canonicalPath.startsWith("/")
+        }
+        return canonicalPath == canonicalFolder ||
+            canonicalPath.startsWith("$canonicalFolder/")
     }
 
     /** File URI ExoPlayer can open. Raw unescaped paths break on `#`/spaces. */

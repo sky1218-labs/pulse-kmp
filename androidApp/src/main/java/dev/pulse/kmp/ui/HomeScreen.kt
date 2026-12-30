@@ -2,9 +2,11 @@ package dev.pulse.kmp.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,23 +24,22 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -48,99 +49,93 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import dev.pulse.kmp.data.SortTracks
 import dev.pulse.kmp.data.Track
-import java.text.DateFormat
-import java.util.Date
+import dev.pulse.kmp.data.TrackIndex
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
-    vm: AppViewModel,
-    goScanner: () -> Unit,
-    goPlaylists: () -> Unit,
-    goSettings: () -> Unit,
-    openPlayer: () -> Unit,
+    viewModel: AppViewModel,
+    onNavigateToScanner: () -> Unit,
+    onNavigateToPlaylists: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onOpenPlayer: () -> Unit,
 ) {
     val haptics = rememberPulseHaptics()
-    val tracks by vm.tracks.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     // Only current/playing: position ticks must not recompose the list.
-    val playback by vm.currentPlaying.collectAsStateWithLifecycle()
-    val updateHint by vm.updateHint.collectAsStateWithLifecycle()
-    val scanState by vm.scanState.collectAsStateWithLifecycle()
-    val isPlayingNow by vm.isPlayingNow.collectAsStateWithLifecycle()
+    val currentPlayback by viewModel.currentPlaying.collectAsStateWithLifecycle()
+    val updateHint by viewModel.updateHint.collectAsStateWithLifecycle()
+    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
+    val isPlayingNow by viewModel.isPlayingNow.collectAsStateWithLifecycle()
 
     var query by rememberSaveable { mutableStateOf("") }
-    var favOnly by rememberSaveable { mutableStateOf(false) }
-    // Debounce the expensive filter+sort; the text field stays instant.
+    var isFavoritesOnly by rememberSaveable { mutableStateOf(false) }
+    // Debounced so typing stays instant while filter+sort lags behind.
     var debouncedQuery by rememberSaveable { mutableStateOf(query) }
     LaunchedEffect(query) {
-        kotlinx.coroutines.delay(150L)
+        delay(SEARCH_DEBOUNCE_MS)
         debouncedQuery = query
     }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
-    var confirmClearLibrary by remember { mutableStateOf(false) }
-    var showSort by remember { mutableStateOf(false) }
-    var showHomeMenu by remember { mutableStateOf(false) }
+    var isClearLibraryConfirmationVisible by remember { mutableStateOf(false) }
+    var isSortDialogVisible by remember { mutableStateOf(false) }
+    var isHomeMenuVisible by remember { mutableStateOf(false) }
 
     val sortKey = settings.librarySortKey
-    val sortDir = settings.librarySortDir
+    val sortDirection = settings.librarySortDir
 
-    // Precomputed index: keystrokes scan folded haystacks and reuse
-    // cached sort orders instead of re-folding/re-sorting per query.
-    val trackIndex = remember(tracks) { dev.pulse.kmp.data.TrackIndex(tracks) }
-    val visible = remember(trackIndex, debouncedQuery, favOnly, sortKey, sortDir) {
-        trackIndex.visible(debouncedQuery, favOnly, sortKey, sortDir)
+    // Precomputed index avoids re-folding/re-sorting on every keystroke.
+    val trackIndex = remember(tracks) { TrackIndex(tracks) }
+    val visibleTracks = remember(trackIndex, debouncedQuery, isFavoritesOnly, sortKey, sortDirection) {
+        trackIndex.visible(debouncedQuery, isFavoritesOnly, sortKey, sortDirection)
     }
-    val recent = remember(tracks) {
+    val recentTracks = remember(tracks) {
         val stamped = tracks.filter { it.addedAt > 0 }
         if (stamped.size < 4) emptyList()
         else stamped.sortedByDescending { it.addedAt }.take(8)
     }
 
-    // One scrolling list: the header block (title, actions, search, recent)
-    // scrolls away with the tracks so the visible list grows; scrolling
-    // back up brings it back. Only the slim count/sort row sticks
+    // Header scrolls away with the tracks; only the count/sort row sticks
     // (docs/DECISIONS.md (ae)).
     LazyColumn(
-        // Keyboard must not cover the last rows while searching.
         Modifier.fillMaxSize().imePadding(),
         contentPadding = PaddingValues(bottom = PulseTokens.MiniPlayerClearance),
     ) {
         item(key = "header-title") {
             Row(
-                Modifier.fillMaxWidth().padding(16.dp),
+                Modifier.fillMaxWidth().padding(PulseTokens.Space4),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(vm.t("musicLibrary"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text(vm.t("exploreYourMusic"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(viewModel.translate("musicLibrary"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text(viewModel.translate("exploreYourMusic"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                PulseIconButton(onClick = { goSettings() }) { Icon(Icons.Filled.Settings, contentDescription = vm.t("settings")) }
+                PulseIconButton(onClick = { onNavigateToSettings() }) { Icon(Icons.Filled.Settings, contentDescription = viewModel.translate("settings")) }
                 Box {
-                    PulseIconButton(onClick = { showHomeMenu = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = vm.t("menu")) }
+                    PulseIconButton(onClick = { isHomeMenuVisible = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = viewModel.translate("menu")) }
                     DropdownMenu(
-                        expanded = showHomeMenu,
-                        onDismissRequest = { haptics.tap(); showHomeMenu = false },
+                        expanded = isHomeMenuVisible,
+                        onDismissRequest = { haptics.tap(); isHomeMenuVisible = false },
                         containerColor = pulsePalette.elevated,
                     ) {
                         PulseDropdownMenuItem(
-                            text = { Text(vm.t("rescan"), color = pulsePalette.text) },
+                            text = { Text(viewModel.translate("rescan"), color = pulsePalette.text) },
                             leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = pulsePalette.textSecondary) },
-                            onClick = { showHomeMenu = false; vm.autoScan(force = true) },
+                            onClick = { isHomeMenuVisible = false; viewModel.autoScan(force = true) },
                         )
                         PulseDropdownMenuItem(
-                            text = { Text(vm.t("sortBy"), color = pulsePalette.text) },
+                            text = { Text(viewModel.translate("sortBy"), color = pulsePalette.text) },
                             leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = null, tint = pulsePalette.textSecondary) },
-                            onClick = { showHomeMenu = false; showSort = true },
+                            onClick = { isHomeMenuVisible = false; isSortDialogVisible = true },
                         )
                         PulseDropdownMenuItem(
-                            text = { Text(vm.t("clearLibrary"), color = MaterialTheme.colorScheme.error) },
+                            text = { Text(viewModel.translate("clearLibrary"), color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                            onClick = { showHomeMenu = false; confirmClearLibrary = true },
+                            onClick = { isHomeMenuVisible = false; isClearLibraryConfirmationVisible = true },
                         )
                     }
                 }
@@ -150,73 +145,73 @@ fun HomeScreen(
         if (updateHint != null) {
             item(key = "header-update") {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = PulseTokens.Space4).padding(bottom = PulseTokens.Space2),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(PulseTokens.Space2))
                     Text(
-                        vm.t("updateHint", "v$updateHint"),
+                        viewModel.translate("updateHint", "v$updateHint"),
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
-                    PulseTextButton(onClick = { vm.checkForUpdateNow() }) { Text(vm.t("downloadUpdate")) }
-                    PulseIconButton(onClick = { vm.dismissUpdateHint() }) {
-                        Icon(Icons.Filled.Close, contentDescription = vm.t("dismiss"))
+                    PulseTextButton(onClick = { viewModel.checkForUpdateNow() }) { Text(viewModel.translate("downloadUpdate")) }
+                    PulseIconButton(onClick = { viewModel.dismissUpdateHint() }) {
+                        Icon(Icons.Filled.Close, contentDescription = viewModel.translate("dismiss"))
                     }
                 }
             }
         }
 
         item(key = "header-actions") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PulseButton(onClick = { goScanner() }, modifier = Modifier.weight(1f)) { Text(vm.t("scanMusic")) }
-                PulseOutlinedButton(onClick = { goPlaylists() }, modifier = Modifier.weight(1f)) { Text(vm.t("playlist")) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = PulseTokens.Space4), horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space3)) {
+                PulseButton(onClick = { onNavigateToScanner() }, modifier = Modifier.weight(1f)) { Text(viewModel.translate("scanMusic")) }
+                PulseOutlinedButton(onClick = { onNavigateToPlaylists() }, modifier = Modifier.weight(1f)) { Text(viewModel.translate("playlist")) }
             }
         }
 
         item(key = "header-search") {
             Column {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(PulseTokens.Space3))
                 PulseTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = vm.t("searchHint"),
+                    placeholder = viewModel.translate("searchHint"),
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     showClear = true,
-                    clearLabel = vm.t("clear"),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    clearLabel = viewModel.translate("clear"),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PulseTokens.Space4),
                 )
             }
         }
 
-        if (query.isBlank() && !favOnly && recent.isNotEmpty()) {
+        if (query.isBlank() && !isFavoritesOnly && recentTracks.isNotEmpty()) {
             item(key = "header-recent-title") {
                 Text(
-                    vm.t("recentlyAdded"),
+                    viewModel.translate("recentlyAdded"),
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
+                    modifier = Modifier.padding(start = PulseTokens.Space4, top = PulseTokens.Space4, bottom = PulseTokens.Space2),
                 )
             }
             item(key = "header-recent") {
                 LazyRow(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = PulseTokens.Space2),
+                    horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space1),
                 ) {
-                    items(recent, key = { it.id }) { tr ->
-                        val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    items(recentTracks, key = { it.id }) { track ->
+                        val interaction = remember { MutableInteractionSource() }
                         Column(
                             Modifier
                                 .width(112.dp)
                                 .pressScale(interaction, pressedScale = 0.97f)
                                 .pulseClickable(interactionSource = interaction, indication = null) {
-                                    vm.playTrack(tr, recent); openPlayer()
+                                    viewModel.playTrack(track, recentTracks); onOpenPlayer()
                                 }
-                                .padding(8.dp),
+                                .padding(PulseTokens.Space2),
                         ) {
-                            ArtworkImage(tr.playableUri, 88, cornerRadius = PulseTokens.RadiusArt)
-                            Text(tr.displayTitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(tr.artist, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            ArtworkImage(track.playableUri, PulseTokens.RecentArtSize.value.toInt(), cornerRadius = PulseTokens.RadiusArt)
+                            Text(track.displayTitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -228,130 +223,132 @@ fun HomeScreen(
                 Modifier
                     .fillMaxWidth()
                     .background(pulsePalette.bg)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = PulseTokens.Space4, vertical = PulseTokens.Space2),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    if (query.isBlank()) "${visible.size}" else "${vm.t("results")} · ${visible.size}",
+                    if (query.isBlank()) "${visibleTracks.size}" else "${viewModel.translate("results")} · ${visibleTracks.size}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                PulseIconButton(kind = HapticPolicy.toggleKind(!favOnly), onClick = { favOnly = !favOnly }) {
+                PulseIconButton(kind = HapticPolicy.kindForToggleState(!isFavoritesOnly), onClick = { isFavoritesOnly = !isFavoritesOnly }) {
                     Icon(
-                        if (favOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = vm.t("favorites"),
-                        tint = if (favOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (isFavoritesOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = viewModel.translate("favorites"),
+                        tint = if (isFavoritesOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                PulseTextButton(onClick = { showSort = true }) {
+                PulseTextButton(onClick = { isSortDialogVisible = true }) {
                     Icon(Icons.Filled.Sort, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(vm.t("sort" + sortKey.replaceFirstChar { it.uppercase() }))
-                    Text(if (sortDir == "asc") " ↑" else " ↓")
+                    Spacer(Modifier.width(PulseTokens.Space1))
+                    Text(viewModel.translate("sort" + sortKey.replaceFirstChar { it.uppercase() }))
+                    Text(if (sortDirection == "asc") " ↑" else " ↓")
                 }
             }
         }
 
         when {
             tracks.isEmpty() && scanState is ScanState.Scanning -> item(key = "scanning-library") {
-                // First scan in flight: loading, not an empty library.
-                Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            color = pulsePalette.textSecondary,
-                            trackColor = pulsePalette.sliderTrack,
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Text(vm.t("scanning"), style = MaterialTheme.typography.titleLarge)
-                    }
+                // First scan in flight is loading, not an empty library.
+                HomeEmptyState {
+                    CircularProgressIndicator(
+                        color = pulsePalette.textSecondary,
+                        trackColor = pulsePalette.sliderTrack,
+                    )
+                    Spacer(Modifier.height(PulseTokens.Space4))
+                    Text(viewModel.translate("scanning"), style = MaterialTheme.typography.titleLarge)
                 }
             }
             tracks.isEmpty() -> item(key = "empty-library") {
-                Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(vm.t("emptyLibrary"), style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(8.dp))
-                        Text(vm.t("emptyLibraryHint"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(16.dp))
-                        PulseButton(onClick = { goScanner() }) { Text(vm.t("scanMusic")) }
+                HomeEmptyState {
+                    Text(viewModel.translate("emptyLibrary"), style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(PulseTokens.Space2))
+                    Text(viewModel.translate("emptyLibraryHint"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(PulseTokens.Space4))
+                    PulseButton(onClick = { onNavigateToScanner() }) { Text(viewModel.translate("scanMusic")) }
+                }
+            }
+            visibleTracks.isEmpty() -> item(key = "no-results") {
+                HomeEmptyState {
+                    if (isFavoritesOnly && query.isBlank()) {
+                        Text(viewModel.translate("favoritesEmpty"), style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(PulseTokens.Space2))
+                        Text(
+                            viewModel.translate("favoritesEmptyHint"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(viewModel.translate("noResults"), style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(PulseTokens.Space2))
+                        Text(
+                            if (query.isBlank()) viewModel.translate("tryOtherKeywords") else viewModel.translate("noResultsFor", query.trim()),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
-            visible.isEmpty() -> item(key = "no-results") {
-                Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (favOnly && query.isBlank()) {
-                            Text(vm.t("favoritesEmpty"), style = MaterialTheme.typography.titleLarge)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                vm.t("favoritesEmptyHint"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            Text(vm.t("noResults"), style = MaterialTheme.typography.titleLarge)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                if (query.isBlank()) vm.t("tryOtherKeywords") else vm.t("noResultsFor", query.trim()),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-            else -> items(visible, key = { it.id }) { tr ->
+            else -> items(visibleTracks, key = { it.id }) { track ->
                 TrackRow(
-                    track = tr,
-                    isCurrent = playback.first == tr.id,
-                    isPlaying = isPlayingNow && playback.first == tr.id,
-                    menuLabel = vm.t("menu"),
-                    // Removal slides/fades instead of the list jumping (flash).
+                    track = track,
+                    isCurrent = currentPlayback.first == track.id,
+                    isPlaying = isPlayingNow && currentPlayback.first == track.id,
+                    menuLabel = viewModel.translate("menu"),
                     modifier = Modifier.animateItem(),
-                    onClick = { vm.playTrack(tr, visible); openPlayer() },
-                    onMenu = { menuTrack = tr },
+                    onClick = { viewModel.playTrack(track, visibleTracks); onOpenPlayer() },
+                    onMenu = { menuTrack = track },
                 )
             }
         }
     }
 
-    if (showSort) {
+    if (isSortDialogVisible) {
         PulseSortDialog(
-            vm = vm,
-            title = vm.t("sortBy"),
-            options = SortTracks.KEYS.map { it to vm.t("sort" + it.replaceFirstChar { c -> c.uppercase() }) },
+            viewModel = viewModel,
+            title = viewModel.translate("sortBy"),
+            options = SortTracks.KEYS.map { it to viewModel.translate("sort" + it.replaceFirstChar { c -> c.uppercase() }) },
             selectedKey = sortKey,
-            ascending = sortDir == "asc",
-            showDirectionButtons = true,
+            isAscending = sortDirection == "asc",
+            shouldShowDirectionButtons = true,
             onSelect = { key ->
                 if (key == sortKey) {
-                    vm.updateSettings { it.copy(librarySortDir = if (sortDir == "asc") "desc" else "asc") }
+                    viewModel.updateSettings { it.copy(librarySortDir = if (sortDirection == "asc") "desc" else "asc") }
                 } else {
-                    vm.updateSettings { it.copy(librarySortKey = key, librarySortDir = SortTracks.defaultDir(key)) }
+                    viewModel.updateSettings { it.copy(librarySortKey = key, librarySortDir = SortTracks.defaultDirection(key)) }
                 }
-                showSort = false
+                isSortDialogVisible = false
             },
-            onDirection = { asc ->
-                vm.updateSettings { it.copy(librarySortDir = if (asc) "asc" else "desc") }
+            onDirection = { isAscending ->
+                viewModel.updateSettings { it.copy(librarySortDir = if (isAscending) "asc" else "desc") }
             },
-            onDismiss = { showSort = false },
+            onDismiss = { isSortDialogVisible = false },
         )
     }
 
-    menuTrack?.let { tr ->
-        androidx.compose.runtime.key(tr.id) { TrackMenuHost(vm = vm, track = tr, playlistId = null, onDismiss = { menuTrack = null }) }
+    menuTrack?.let { track ->
+        key(track.id) { TrackMenuHost(viewModel = viewModel, track = track, playlistId = null, onDismiss = { menuTrack = null }) }
     }
 
-    if (confirmClearLibrary) {
+    if (isClearLibraryConfirmationVisible) {
         AlertDialog(
-            onDismissRequest = { haptics.tap(); confirmClearLibrary = false },
-            title = { Text(vm.t("clearLibrary")) },
-            text = { Text(vm.t("clearLibraryConfirm")) },
+            onDismissRequest = { haptics.tap(); isClearLibraryConfirmationVisible = false },
+            title = { Text(viewModel.translate("clearLibrary")) },
+            text = { Text(viewModel.translate("clearLibraryConfirm")) },
             confirmButton = {
-                PulseTextButton(kind = HapticKind.REJECT, onClick = { vm.clearLibrary(); confirmClearLibrary = false; vm.showToast(vm.t("libraryCleared")) }) {
-                    Text(vm.t("delete"))
+                PulseTextButton(kind = HapticKind.REJECT, onClick = { viewModel.clearLibrary(); isClearLibraryConfirmationVisible = false; viewModel.showToast(viewModel.translate("libraryCleared")) }) {
+                    Text(viewModel.translate("delete"))
                 }
             },
-            dismissButton = { PulseTextButton(onClick = { confirmClearLibrary = false }) { Text(vm.t("cancel")) } },
+            dismissButton = { PulseTextButton(onClick = { isClearLibraryConfirmationVisible = false }) { Text(viewModel.translate("cancel")) } },
         )
+    }
+}
+
+private const val SEARCH_DEBOUNCE_MS = 150L
+
+@Composable
+private fun HomeEmptyState(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, content = content)
     }
 }

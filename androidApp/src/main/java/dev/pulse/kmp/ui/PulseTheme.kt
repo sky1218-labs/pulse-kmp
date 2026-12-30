@@ -16,31 +16,31 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** Material 3 theme built exclusively from [PulseTokens]. Platform sans at the tokens.css type scale (no bundled font). */
+/** Material 3 theme built exclusively from [PulseTokens]; platform sans, no bundled font. */
 val LocalPulsePalette = staticCompositionLocalOf { PulseTokens.DarkPalette }
 
 val pulsePalette: PulseTokens.Palette
     @Composable get() = LocalPulsePalette.current
 
-private fun pulseColorScheme(p: PulseTokens.Palette, dark: Boolean) = if (dark) {
+private fun pulseColorScheme(palette: PulseTokens.Palette, isDarkTheme: Boolean) = if (isDarkTheme) {
     darkColorScheme(
         primary = PulseTokens.Accent,
         onPrimary = Color.White,
-        primaryContainer = p.interactive,
-        onPrimaryContainer = p.text,
-        secondary = p.accentLight,
+        primaryContainer = palette.interactive,
+        onPrimaryContainer = palette.text,
+        secondary = palette.accentLight,
         onSecondary = Color.White,
-        background = p.bg,
-        onBackground = p.text,
-        surface = p.surface,
-        onSurface = p.text,
-        surfaceVariant = p.interactive,
-        onSurfaceVariant = p.textSecondary,
-        surfaceContainer = p.surface,
-        surfaceContainerHigh = p.elevated,
-        surfaceContainerHighest = p.elevated,
-        outline = p.border,
-        outlineVariant = p.divider,
+        background = palette.bg,
+        onBackground = palette.text,
+        surface = palette.surface,
+        onSurface = palette.text,
+        surfaceVariant = palette.interactive,
+        onSurfaceVariant = palette.textSecondary,
+        surfaceContainer = palette.surface,
+        surfaceContainerHigh = palette.elevated,
+        surfaceContainerHighest = palette.elevated,
+        outline = palette.border,
+        outlineVariant = palette.divider,
         error = PulseTokens.ErrorDark,
         onError = Color(0xFF1A0505),
     )
@@ -48,75 +48,50 @@ private fun pulseColorScheme(p: PulseTokens.Palette, dark: Boolean) = if (dark) 
     lightColorScheme(
         primary = PulseTokens.Accent,
         onPrimary = Color.White,
-        primaryContainer = p.interactive,
-        onPrimaryContainer = p.text,
-        secondary = p.accentLight,
+        primaryContainer = palette.interactive,
+        onPrimaryContainer = palette.text,
+        secondary = palette.accentLight,
         onSecondary = Color.White,
-        background = p.bg,
-        onBackground = p.text,
-        surface = p.surface,
-        onSurface = p.text,
-        surfaceVariant = p.interactive,
-        onSurfaceVariant = p.textSecondary,
-        surfaceContainer = p.surface,
-        surfaceContainerHigh = p.elevated,
-        surfaceContainerHighest = p.elevated,
-        outline = p.border,
-        outlineVariant = p.divider,
+        background = palette.bg,
+        onBackground = palette.text,
+        surface = palette.surface,
+        onSurface = palette.text,
+        surfaceVariant = palette.interactive,
+        onSurfaceVariant = palette.textSecondary,
+        surfaceContainer = palette.surface,
+        surfaceContainerHigh = palette.elevated,
+        surfaceContainerHighest = palette.elevated,
+        outline = palette.border,
+        outlineVariant = palette.divider,
         error = PulseTokens.Error,
         onError = Color.White,
     )
 }
 
+private fun pulseTextStyle(
+    fontSizeSp: Float,
+    lineHeightSp: Float,
+    fontWeight: FontWeight = FontWeight.Normal,
+) = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontWeight = fontWeight,
+    fontSize = fontSizeSp.sp,
+    lineHeight = lineHeightSp.sp,
+)
+
 private val PulseTypography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
-        fontSize = 30.sp, lineHeight = 36.sp,
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
-        fontSize = 22.sp, lineHeight = 26.4.sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
-        fontSize = 22.sp, lineHeight = 26.4.sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp, lineHeight = 19.2.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp, lineHeight = 19.2.sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp, lineHeight = 15.6.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
-        fontSize = 15.sp, lineHeight = 21.75.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
-        fontSize = 15.sp, lineHeight = 21.75.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
-        fontSize = 13.sp, lineHeight = 18.85.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
-        fontSize = 13.sp, lineHeight = 15.6.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
-        fontSize = 13.sp, lineHeight = 15.6.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
-        fontSize = 12.sp, lineHeight = 14.4.sp,
-    ),
+    displayLarge = pulseTextStyle(30f, 36f, FontWeight.Bold),
+    headlineMedium = pulseTextStyle(22f, 26.4f, FontWeight.Bold),
+    headlineSmall = pulseTextStyle(22f, 26.4f, FontWeight.Bold),
+    titleLarge = pulseTextStyle(16f, 19.2f, FontWeight.SemiBold),
+    titleMedium = pulseTextStyle(16f, 19.2f, FontWeight.SemiBold),
+    titleSmall = pulseTextStyle(13f, 15.6f, FontWeight.SemiBold),
+    bodyLarge = pulseTextStyle(15f, 21.75f),
+    bodyMedium = pulseTextStyle(15f, 21.75f),
+    bodySmall = pulseTextStyle(13f, 18.85f),
+    labelLarge = pulseTextStyle(13f, 15.6f, FontWeight.Medium),
+    labelMedium = pulseTextStyle(13f, 15.6f, FontWeight.Medium),
+    labelSmall = pulseTextStyle(12f, 14.4f),
 )
 
 private val PulseShapes = Shapes(
@@ -143,5 +118,5 @@ fun PulseTheme(
     }
 }
 
-/** Tabular (monospace-digit) variant for time labels — tokens.css `tnum`. */
+/** Tabular (monospace-digit) variant for time labels. */
 val TextStyle.tabular: TextStyle get() = copy(fontFeatureSettings = "tnum")

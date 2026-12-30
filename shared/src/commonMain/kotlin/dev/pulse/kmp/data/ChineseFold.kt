@@ -1,36 +1,34 @@
 package dev.pulse.kmp.data
 
 /**
- * Folds Traditional Chinese characters to their Simplified equivalents so
- * search matches across scripts: typing 音乐 finds 音樂 and typing 音樂
- * finds 音乐. Both the query and the fields are folded, so neither side
- * needs to know which script the other used.
- *
- * The table is the character-level mapping from OpenCC's STCharacters
- * dictionary (Apache-2.0, https://github.com/BYVoid/OpenCC), inverted and
- * trimmed to the BMP. Character-level only: no phrase conversion, which is
- * the right trade for substring search (a wrong phrase choice would hide
- * matches; a folded character can only add them).
+ * Folds Traditional Chinese to Simplified so search matches across
+ * scripts (both query and fields are folded). Character-level table
+ * from OpenCC's STCharacters dictionary (Apache-2.0,
+ * https://github.com/BYVoid/OpenCC), inverted and trimmed to the BMP;
+ * no phrase conversion, which for substring search can only add
+ * matches, never hide them.
  */
 internal object ChineseFold {
 
-    private val map: Map<Char, Char> by lazy {
-        HashMap<Char, Char>(TRAD.length * 2).apply {
-            for (i in TRAD.indices) put(TRAD[i], SIMP[i])
+    private val simplifiedByTraditional: Map<Char, Char> by lazy {
+        HashMap<Char, Char>(TRADITIONAL.length * 2).apply {
+            for (index in TRADITIONAL.indices) {
+                put(TRADITIONAL[index], SIMPLIFIED[index])
+            }
         }
     }
 
     fun fold(text: String): String {
         // Fast path: most titles/queries have nothing to fold.
-        var needsFold = false
-        for (c in text) if (c in map) { needsFold = true; break }
-        if (!needsFold) return text
-        val out = StringBuilder(text.length)
-        for (c in text) out.append(map[c] ?: c)
-        return out.toString()
+        if (text.none { it in simplifiedByTraditional }) return text
+        val folded = StringBuilder(text.length)
+        for (character in text) {
+            folded.append(simplifiedByTraditional[character] ?: character)
+        }
+        return folded.toString()
     }
 
-    private const val TRAD: String =
+    private const val TRADITIONAL: String =
         "㑯㑳㑶㓨㘚㜄㜏㠏㥮㩜㩳㩵䁻䃮䊷䋙䋚䋹䋻䍦䎱䙡䜀䝼䥇䥑䥱䦛䦟䯀䰾䱷䱽䲁䲘䴉丟並乾亂亙亞伕佇佈佔併來侖侶侷俁係俔俠俥俬俱倀倆倈倉個們倖倫倲偉偑側偵傌傑傖傘備傢傭傯傳傴債傷傾僂僅僉像僑僕僞僥僨僱價儀儁儂億儈儉儎儐儔儕儘償優儲儷儸儺儻儼兇兌兒兗內兩" +
         "冊冑冪凍凜凱別刪剄則剋剎剗剛剝剮剴創剷劃劄劇劉劊劌劍劏劑劚勁動務勛勝勞勢勩勱勳勵勸勻匭匯匱區協卹卻厙厭厲厴參叄叢吒吳吶呂咼員哩唄唚唸問啓啞啢喎喚喪喫喬單喲嗆嗇嗊嗎嗚嗩嗶嘆嘍嘓嘔嘖嘗嘜嘩嘮嘯嘰嘵嘸嘽噁噓噚噝噠噥噦噯噲噴噸噹嚀嚇嚌嚐嚕嚙嚥嚦嚨嚮" +
         "嚲嚳嚴嚶囀囁囂囅囈囉囌囑囪圇國圍園圓圖團坏垻埡執堅堊堖堝堯報場塊塋塏塒塗塚塢塤塵塹墊墜墮墳墶墾壇壋壎壓壘壙壚壞壟壠壢壩壪壯壺壼壽夠夢夥夾奐奧奩奪奮奼妝姍姦娛婁婦婭媧媰媼媽嫋嫗嫵嫺嫻嫿嬀嬃嬈嬋嬌嬙嬡嬤嬪嬰嬸孃孋孌孫學孿宮寀寢實寧審寫寬寵寶將專" +
@@ -57,7 +55,7 @@ internal object ChineseFold {
         "鳧鳩鳲鳳鳴鳶鳾鴆鴇鴉鴒鴕鴛鴝鴞鴟鴣鴦鴨鴯鴰鴴鴷鴻鴿鵁鵂鵃鵐鵑鵒鵓鵜鵝鵠鵡鵪鵬鵮鵯鵰鵲鵷鵾鶄鶇鶉鶊鶓鶖鶘鶚鶡鶥鶩鶪鶬鶯鶲鶴鶹鶺鶻鶼鷀鷁鷂鷉鷊鷓鷖鷗鷙鷚鷥鷦鷫鷯鷲鷳鷴鷸鷹鷺鷽鸂鸇鸊鸌鸏鸕鸘鸚鸛鸝鸞鹵鹹鹺鹼鹽麗麥麩麪麴麼黃黌點黨黲黴黶黷黽黿鼂鼉鼕" +
         "鼴齊齋齎齏齒齔齕齗齙齜齟齠齡齣齦齧齪齬齲齶齷龍龎龐龑龔龕龜鿁鿓"
 
-    private const val SIMP: String =
+    private const val SIMPLIFIED: String =
         "㑔㑇㐹刾㘎㚯㛣㟆㤘㨫㧐擜䀥鿎䌶䌺䌻䌿䌾䍠䎬䙌䜧䞍䦂鿏䥾䦶䦷䯅鲃䲣䲝鳚鳤鹮丢并干乱亘亚夫伫布占并来仑侣局俣系伣侠伡私具伥俩俫仓个们幸伦㑈伟㐽侧侦㐷杰伧伞备家佣偬传伛债伤倾偻仅佥象侨仆伪侥偾雇价仪俊侬亿侩俭傤傧俦侪侭偿优储俪㑩傩傥俨凶兑儿兖内两" +
         "册胄幂冻凛凯别删刭则克刹刬刚剥剐剀创铲㓰札剧刘刽刿剑㓥剂㔉劲动务勋胜劳势勚劢勋励劝匀匦汇匮区协恤却厍厌厉厣参叁丛咤吴呐吕呙员里呗吣念问启哑唡㖞唤丧吃乔单哟呛啬唝吗呜唢哔叹喽啯呕啧尝唛哗唠啸叽哓呒啴恶嘘㖊咝哒哝哕嗳哙喷吨当咛吓哜尝噜啮咽呖咙向" +
         "亸喾严嘤啭嗫嚣冁呓啰苏嘱囱囵国围园圆图团坯坝垭执坚垩垴埚尧报场块茔垲埘涂冢坞埙尘堑垫坠堕坟垯垦坛垱埙压垒圹垆坏垄垅坜坝塆壮壶壸寿够梦伙夹奂奥奁夺奋姹妆姗奸娱娄妇娅娲㛀媪妈袅妪妩娴娴婳妫媭娆婵娇嫱嫒嬷嫔婴婶娘㛤娈孙学孪宫采寝实宁审写宽宠宝将专" +

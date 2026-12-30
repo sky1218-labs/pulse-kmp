@@ -1,11 +1,9 @@
 package dev.pulse.kmp.data
 
 /**
- * Pure queue diff: the smallest edit script that turns one queue into
- * another, so the player can apply remove/insert/move/replace to single
- * items instead of rebuilding the whole playlist (docs/DECISIONS.md (ap)).
- * Rebuilding via setMediaItems + seek + prepare audibly pauses the current
- * track and flashes the UI even when the deleted track was not playing.
+ * Smallest edit script between two queues, so the player applies
+ * single-item remove/insert/move/replace instead of rebuilding the
+ * playlist, which audibly pauses playback (DECISIONS (ap)).
  */
 object QueueDiff {
 
@@ -23,53 +21,53 @@ object QueueDiff {
      * becomes a [Op.Replace]; unchanged items produce no op at all.
      */
     fun <T> diff(old: List<T>, new: List<T>, idOf: (T) -> String): List<Op<T>> {
-        fun keys(items: List<T>): List<String> {
-            val seen = mutableMapOf<String, Int>()
+        fun occurrenceKeys(items: List<T>): List<String> {
+            val occurrenceCounts = mutableMapOf<String, Int>()
             return items.map { item ->
                 val id = idOf(item)
-                val occurrence = seen.getOrElse(id) { 0 }
-                seen[id] = occurrence + 1
+                val occurrence = occurrenceCounts.getOrElse(id) { 0 }
+                occurrenceCounts[id] = occurrence + 1
                 "$id#$occurrence"
             }
         }
-        val oldKeys = keys(old)
-        val newKeys = keys(new)
+        val oldKeys = occurrenceKeys(old)
+        val newKeys = occurrenceKeys(new)
         val newKeySet = newKeys.toSet()
         val ops = mutableListOf<Op<T>>()
         val working = old.toMutableList()
         val workingKeys = oldKeys.toMutableList()
 
         // Removals first, descending so earlier indices stay valid.
-        for (i in workingKeys.indices.reversed()) {
-            if (workingKeys[i] !in newKeySet) {
-                ops += Op.Remove(i)
-                working.removeAt(i)
-                workingKeys.removeAt(i)
+        for (index in workingKeys.indices.reversed()) {
+            if (workingKeys[index] !in newKeySet) {
+                ops += Op.Remove(index)
+                working.removeAt(index)
+                workingKeys.removeAt(index)
             }
         }
         // Walk the target order: move the wanted item here, or insert it.
-        for (i in new.indices) {
-            if (i >= working.size) {
-                ops += Op.Insert(i, new[i])
-                working.add(i, new[i])
-                workingKeys.add(i, newKeys[i])
+        for (index in new.indices) {
+            if (index >= working.size) {
+                ops += Op.Insert(index, new[index])
+                working.add(index, new[index])
+                workingKeys.add(index, newKeys[index])
                 continue
             }
-            if (workingKeys[i] != newKeys[i]) {
-                val from = workingKeys.indexOf(newKeys[i])
-                if (from > i) {
-                    ops += Op.Move(from, i)
-                    working.add(i, working.removeAt(from))
-                    workingKeys.add(i, workingKeys.removeAt(from))
+            if (workingKeys[index] != newKeys[index]) {
+                val fromIndex = workingKeys.indexOf(newKeys[index])
+                if (fromIndex > index) {
+                    ops += Op.Move(fromIndex, index)
+                    working.add(index, working.removeAt(fromIndex))
+                    workingKeys.add(index, workingKeys.removeAt(fromIndex))
                 } else {
-                    ops += Op.Insert(i, new[i])
-                    working.add(i, new[i])
-                    workingKeys.add(i, newKeys[i])
+                    ops += Op.Insert(index, new[index])
+                    working.add(index, new[index])
+                    workingKeys.add(index, newKeys[index])
                 }
             }
-            if (working[i] != new[i]) {
-                ops += Op.Replace(i, new[i])
-                working[i] = new[i]
+            if (working[index] != new[index]) {
+                ops += Op.Replace(index, new[index])
+                working[index] = new[index]
             }
         }
         return ops

@@ -7,28 +7,24 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 
-/**
- * App-wide haptic feedback (docs/DECISIONS.md (w), (ai)). Semantic methods map to platform
- * [HapticFeedbackType] via [LocalHapticFeedback], so the system touch-feedback setting
- * is respected. Gating rule lives in shared [HapticPolicy].
- */
+/** App-wide haptics (DECISIONS (w), (ai)); gating lives in shared [HapticPolicy]. */
 class PulseHaptics(
     private val feedback: HapticFeedback,
-    private val enabled: Boolean,
+    private val isEnabled: Boolean,
 ) {
     /** Perform [kind] unless off. [force] bypasses the toggle (confirming the toggle itself was just turned ON). */
     fun perform(kind: HapticKind, force: Boolean = false) {
-        if (!force && HapticPolicy.resolve(kind, enabled) == null) return
+        if (!force && HapticPolicy.resolveIfEnabled(kind, isEnabled) == null) return
         try {
             feedback.performHapticFeedback(typeFor(kind))
-        } catch (t: Throwable) {
+        } catch (error: Throwable) {
             // Haptics are best-effort; never crash a tap for them.
         }
     }
 
     fun tap() = perform(HapticKind.TAP)
 
-    fun toggle(nowOn: Boolean) = perform(HapticPolicy.toggleKind(nowOn))
+    fun toggle(isNowOn: Boolean) = perform(HapticPolicy.kindForToggleState(isNowOn))
 
     fun longPress() = perform(HapticKind.LONG_PRESS)
 
@@ -58,12 +54,12 @@ class PulseHaptics(
     }
 }
 
-/** The Settings "觸覺回饋" toggle, provided at the app root. */
+/** The Settings haptics toggle, provided at the app root. */
 val LocalPulseHapticsEnabled = compositionLocalOf { true }
 
 @Composable
 fun rememberPulseHaptics(): PulseHaptics {
     val feedback = LocalHapticFeedback.current
-    val enabled = LocalPulseHapticsEnabled.current
-    return remember(feedback, enabled) { PulseHaptics(feedback, enabled) }
+    val isEnabled = LocalPulseHapticsEnabled.current
+    return remember(feedback, isEnabled) { PulseHaptics(feedback, isEnabled) }
 }
