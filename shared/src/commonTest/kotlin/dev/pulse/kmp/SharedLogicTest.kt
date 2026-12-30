@@ -98,6 +98,15 @@ class SharedLogicTest {
         assertEquals("17:00:00", TimeSeek.format(61_200_000L))
         assertEquals("12:34:56", TimeSeek.format(45_296_000L))
         assertEquals(45_296_000L, TimeSeek.parse(TimeSeek.format(45_296_000L)))
+        // Scrub slider carries milliseconds as Float: at 17h the
+        // Float step is 4ms, so drag target/display/seek agree to
+        // well under a second; the coarse part is pixels (about a
+        // minute per pixel on a phone-width bar), shown live while
+        // dragging so the user sees the exact target time.
+        val scrubTarget = 45_296_000L
+        assertTrue(kotlin.math.abs(scrubTarget.toFloat().toLong() - scrubTarget) <= 4L)
+        val fraction = scrubTarget.toFloat() / 61_200_000f
+        assertTrue(kotlin.math.abs((fraction * 61_200_000f).toLong() - scrubTarget) <= 8L)
         // Ultra-long (40-50h): must not overflow/wrap at 24h.
         val fiftyHoursMs = 180_000_000L
         assertEquals(fiftyHoursMs, TimeSeek.fromHms(50, 0, 0))

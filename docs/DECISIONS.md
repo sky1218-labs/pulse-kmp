@@ -857,3 +857,8 @@ MediaStore 時長拉伸 seek map）只涵蓋無 Xing 情況且 MediaStore
 週期存檔（同 outgoing 規則，prompt 期間跳過），session 恢復
 改以 SQLite per-track 位置為準（session lastPositionMs 只作
 備援），回歸測試覆蓋恢復選擇與 17 小時算術。
+
+拉動進度條路徑同查：slider 以 Float 毫秒攜帶目標，17 小時
+處 Float 步進 4ms，拖曳顯示時間、放開 seek 目標、播放顯示
+三者一致；粗的是像素（手機寬度約 1 分鐘/px），拖曳時即時
+顯示目標時間供對準，精準跳轉用跳轉到時間對話框（Long 路徑）。
