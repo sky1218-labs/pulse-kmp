@@ -130,7 +130,7 @@ object ResumeLogic {
     const val PROMPT_MIN_MS: Long = 5_000L
 
     /** Seconds the jump-or-restart prompt waits before defaulting to restart. */
-    const val PROMPT_TIMEOUT_MS: Long = 5_000L
+    const val PROMPT_TIMEOUT_MS: Long = 10_000L
 
     /**
      * A playWhenReady=true event landing within this window after the

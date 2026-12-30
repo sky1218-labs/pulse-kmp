@@ -293,7 +293,7 @@ class ResumeLogicTest {
         // Near-end counts as finished: no prompt.
         assertEquals(null, ResumeLogic.promptTarget(179_500, 180_000, rememberEnabled = true))
         assertEquals(null, ResumeLogic.promptTarget(null, 180_000, rememberEnabled = true))
-        assertEquals(5_000L, ResumeLogic.PROMPT_TIMEOUT_MS)
+        assertEquals(10_000L, ResumeLogic.PROMPT_TIMEOUT_MS)
     }
 
     @Test

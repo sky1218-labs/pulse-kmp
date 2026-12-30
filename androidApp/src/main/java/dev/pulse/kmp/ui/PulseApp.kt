@@ -44,6 +44,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -279,6 +282,10 @@ private fun MiniPlayer(
     // Narrow flows only: position ticks must not recompose the whole
     // pill (blur included); the progress bar leaf collects them.
     val playback by vm.currentPlaying.collectAsStateWithLifecycle()
+    // Suspend blur while the resume prompt dialog is up, same as during
+    // screen transitions: Haze re-render behind the dialog janks its
+    // enter animation and countdown (DECISIONS (j)/(ay)).
+    val resumePrompt by vm.resumePrompt.collectAsStateWithLifecycle()
     val selected by vm.selectedTrack.collectAsStateWithLifecycle()
     val queue by vm.queue.collectAsStateWithLifecycle()
     val tracks by vm.tracks.collectAsStateWithLifecycle()
@@ -291,7 +298,7 @@ private fun MiniPlayer(
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(PulseTokens.RadiusMini)
     // Blur needs RenderEffect (API 31+); below that skip Haze, keep glass fill.
-    val blurModifier = if (blurEnabled && Build.VERSION.SDK_INT >= 31) {
+    val blurModifier = if (blurEnabled && resumePrompt == null && Build.VERSION.SDK_INT >= 31) {
         Modifier.hazeBlur(
             input = HazeInput.Sources(hazeState),
             style = HazeBlurStyle { blurRadius(20.dp) },
@@ -482,7 +489,7 @@ private fun UpdateFlowDialog(vm: AppViewModel) {
 /**
  * Jump-or-restart prompt (DECISIONS (as)): shown over any screen when a
  * track with a saved position becomes current. Default, dismiss and
- * the 5-second timeout all restart from the beginning; only the jump
+ * the 10-second timeout all restart from the beginning; only the jump
  * button seeks to the saved position. The countdown is visible as a
  * progress bar plus seconds on the default button.
  */
@@ -491,19 +498,22 @@ private fun ResumePromptDialog(vm: AppViewModel) {
     val prompt by vm.resumePrompt.collectAsStateWithLifecycle()
     val current = prompt ?: return
     val haptics = rememberPulseHaptics()
-    var remainingMs by remember(current.deadlineMs) {
-        mutableStateOf((current.deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L))
+    // Countdown state is read only by leaf composables below, so the
+    // 100ms tick never recomposes the whole dialog (DECISIONS (ay)).
+    val remainingMs = remember(current.deadlineMs) {
+        mutableLongStateOf(
+            (current.deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L),
+        )
     }
     LaunchedEffect(current.deadlineMs) {
         while (true) {
-            remainingMs =
+            remainingMs.longValue =
                 (current.deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
-            if (remainingMs <= 0L) break
+            if (remainingMs.longValue <= 0L) break
             delay(100L)
         }
     }
     val savedText = formatDuration(current.savedMs)
-    val secondsLeft = ((remainingMs + 999L) / 1000L).toInt()
     AlertDialog(
         onDismissRequest = { haptics.tap(); vm.answerResumePrompt(jump = false) },
         title = { Text(vm.t("resumePromptTitle")) },
@@ -514,21 +524,12 @@ private fun ResumePromptDialog(vm: AppViewModel) {
                     vm.t("resumePromptBody", savedText),
                     Modifier.padding(top = PulseTokens.Space2),
                 )
-                LinearProgressIndicator(
-                    progress = {
-                        (remainingMs.toFloat() /
-                            dev.pulse.kmp.data.ResumeLogic.PROMPT_TIMEOUT_MS.toFloat())
-                            .coerceIn(0f, 1f)
-                    },
-                    modifier = Modifier.fillMaxWidth().padding(top = PulseTokens.Space3),
-                    color = pulsePalette.sliderFill,
-                    trackColor = pulsePalette.sliderTrack,
-                )
+                ResumePromptCountdownBar(remainingMs)
             }
         },
         confirmButton = {
             PulseButton(onClick = { vm.answerResumePrompt(jump = false) }) {
-                Text(vm.t("resumePromptRestart") + " (" + secondsLeft + ")")
+                ResumePromptRestartLabel(vm, remainingMs)
             }
         },
         dismissButton = {
@@ -537,4 +538,28 @@ private fun ResumePromptDialog(vm: AppViewModel) {
             }
         },
     )
+}
+
+/** Countdown bar leaf: the only dialog part the 100ms tick recomposes. */
+@Composable
+private fun ResumePromptCountdownBar(remainingMs: State<Long>) {
+    LinearProgressIndicator(
+        progress = {
+            (remainingMs.value.toFloat() /
+                dev.pulse.kmp.data.ResumeLogic.PROMPT_TIMEOUT_MS.toFloat())
+                .coerceIn(0f, 1f)
+        },
+        modifier = Modifier.fillMaxWidth().padding(top = PulseTokens.Space3),
+        color = pulsePalette.sliderFill,
+        trackColor = pulsePalette.sliderTrack,
+    )
+}
+
+/** Restart label leaf: recomposes only when the displayed second changes. */
+@Composable
+private fun ResumePromptRestartLabel(vm: AppViewModel, remainingMs: State<Long>) {
+    val secondsLeft by remember {
+        derivedStateOf { ((remainingMs.value + 999L) / 1000L).toInt() }
+    }
+    Text(vm.t("resumePromptRestart") + " (" + secondsLeft + ")")
 }

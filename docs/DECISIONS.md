@@ -798,3 +798,19 @@ ResumeLogic.playDismissesPrompt grace 1 秒，prompt 升起後
 1 秒內的 play 事件視為 landing 回聲不 dismiss；之後使用者
 按播放仍是預設從頭。切到 OFF 且有紀錄時跳確認：刪除清
 SQLite+記憶體紀錄，保留則紀錄留著不用；無紀錄不問。
+
+## (ay) 詢問彈窗卡頓修復；倒數 5 秒改 10 秒（2026-12-30）
+
+sky 實機感覺跳轉詢問彈窗幀率低。程式碼證據：(1) 倒數
+remainingMs state 在 ResumePromptDialog 根部被讀（secondsLeft），
+每 100ms tick 整個 AlertDialog 重組 10 次/秒；(2) MiniPlayer
+Haze blur（20dp）只在切頁轉場暫停（(j)），彈窗期間沒暫停，
+彈窗升起正值切歌（新封面解碼、marquee 重啟、MiniPlayer 重組），
+blur 在 dialog dim 與進場動畫背後持續重算。修法：倒數 state
+只給葉子 composable 讀（進度條 progress lambda 只在 draw phase
+讀、秒數標籤 derivedStateOf 每秒才重組），彈窗根部不再讀；
+resume prompt 顯示期間暫停 MiniPlayer blur（glass fill 保可讀，
+同轉場做法）。倒數依 sky 指示 5 秒改 10 秒：
+PROMPT_TIMEOUT_MS=10_000，三語設定說明與 unit test 同步。
+邏輯不變：預設/dismiss/timeout 仍從頭，跳轉鈕才 seek。
+
