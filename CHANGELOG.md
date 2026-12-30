@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.25 — maintenance: codebase cleanup, no behavior change (2026-12-31)
+
+- **Internal cleanup only.** Comments, naming and duplicated code
+  were unified across the whole codebase so future fixes are
+  easier to make safely. Nothing about playback, the library or
+  the interface changes in this version; it exists so the cleaned
+  code can be verified on a real device.
+
 ## 1.0.24 — audit fixes: safer cleanup, steadier resume (2026-12-30)
 
 - **Cleanup can no longer wipe tracks on an unmounted SD card.**

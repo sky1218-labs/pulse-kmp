@@ -961,3 +961,20 @@ add-only（successfulFolders 傳空），自動/ContentObserver/手動重掃
 - 未修（列待議）：大效能重構、media session controller 限制、
   資料夾歌單語意、墓碑移除/清空、IS_MUSIC 放寬、深色三段
   選擇、平板雙欄。
+
+## (bd) 1.0.25 全專案整理：註解/命名/去重統一，行為零變更（2026-12-31）
+
+- sky 指示多 agent 並行整理：7 分區＋整合，69 個 .kt 檔、
+  15,747→15,424 行、註解 1,312→784 行（刪複述/版本標記/過時
+  說明，坑警告與決策理由縮至 1–3 行）、跨分區改名約 1,230 處
+  （全詞、boolean is/has/can、單位後綴、callback onX、
+  vm→viewModel、t()→translate()）、dead code 與重複邏輯移除、
+  magic number 命名常數/PulseTokens、測試檔與測試名統一。
+- 紅線守住：序列化欄位名、三語字串 key/譯文、Manifest 類名
+  不改；測試數與 assertion 不減、守衛不放寬。CI 抓修改名遺漏、
+  stopAtTrackEnd setter JVM 衝突、測試字串批次誤傷、震動守衛
+  誤報（callback 改名 onOutsideDismiss）。整理後 CI 全綠且 arm64
+  APK 與 1.0.24 同大小（2,536,183 bytes）。
+- 文件/build/CI 分區未產出可用結果，本條目於 1.0.25 發布時補；
+  未用 PulseTokens 因 COLOR_PALETTE 有記載保留，近重複測試保留。
+  sky 要求 build 1.0.25 實機確認功能與 1.0.24 一致。
