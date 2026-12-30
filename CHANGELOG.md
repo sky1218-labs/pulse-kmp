@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.21 — clearer resume prompt and settings (2026-12-30)
+
+- **Jump is now the main button.** In the "jump or restart" prompt,
+  jumping to your saved position is the highlighted button and
+  starting over is the quieter one, with the countdown still on it.
+  If you don't answer within 10 seconds it still starts over.
+- **Roomier playback-position settings.** The three options have
+  shorter descriptions and more breathing room, so they are easier
+  to read at a glance.
+
 ## 1.0.20 — smoother resume prompt, longer to answer (2026-12-30)
 
 - **The "jump or restart" prompt is smoother.** Its countdown no
