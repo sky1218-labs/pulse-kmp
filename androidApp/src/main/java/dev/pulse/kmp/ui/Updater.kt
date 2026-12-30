@@ -289,7 +289,7 @@ object Updater {
                             connection.disconnect()
                         }
                     } catch (error: Throwable) {
-                        if (t is kotlinx.coroutines.CancellationException) throw t
+                        if (error is kotlinx.coroutines.CancellationException) throw error
                         if (downloadExceeded(totalBytes, partial.length())) partial.delete()
                         // Fall through to the next source, keeping the partial.
                     }
@@ -312,7 +312,7 @@ object Updater {
                 }
                 target
             } catch (error: Throwable) {
-                if (t is kotlinx.coroutines.CancellationException) throw t
+                if (error is kotlinx.coroutines.CancellationException) throw error
                 null
             }
         }

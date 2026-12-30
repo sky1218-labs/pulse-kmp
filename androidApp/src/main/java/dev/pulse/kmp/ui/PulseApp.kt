@@ -397,7 +397,7 @@ private fun UpdateFlowDialog(viewModel: AppViewModel) {
         title = {
             Text(
                 viewModel.translate(
-                    when (st) {
+                    when (updateState) {
                         UpdateState.Checking, UpdateState.UpToDate -> "checkForUpdates"
                         else -> "updateAvailable"
                     },
@@ -405,7 +405,7 @@ private fun UpdateFlowDialog(viewModel: AppViewModel) {
             )
         },
         text = {
-            when (st) {
+            when (updateState) {
                 UpdateState.Checking -> Text(viewModel.translate("updateChecking"))
                 is UpdateState.Available -> Column {
                     Text("Pulse v" + updateState.info.version)
@@ -442,7 +442,7 @@ private fun UpdateFlowDialog(viewModel: AppViewModel) {
             }
         },
         confirmButton = {
-            when (st) {
+            when (updateState) {
                 UpdateState.Checking, UpdateState.UpToDate -> PulseTextButton(
                     onClick = { viewModel.resetUpdateState() },
                 ) { Text(viewModel.translate(if (updateState is UpdateState.UpToDate) "close" else "updateLater")) }
@@ -470,7 +470,7 @@ private fun UpdateFlowDialog(viewModel: AppViewModel) {
             }
         },
         dismissButton = {
-            when (st) {
+            when (updateState) {
                 is UpdateState.Available, is UpdateState.Failed, is UpdateState.Downloaded ->
                     PulseTextButton(onClick = { viewModel.resetUpdateState() }) {
                         Text(viewModel.translate("updateLater"))

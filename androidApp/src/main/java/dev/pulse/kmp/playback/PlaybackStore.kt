@@ -361,7 +361,7 @@ object PlaybackStore {
             }
             val currentIndex = player.currentMediaItemIndex
             val wasPlayerEmpty = player.mediaItemCount == 0
-            val operations = QueueDiff.diff(old, items) { it.id }
+            val operations = QueueDiff.diff(previousQueue, items) { it.id }
             for (operation in operations) {
                 when (operation) {
                     is QueueDiff.Op.Remove -> player.removeMediaItem(operation.index)
@@ -567,7 +567,7 @@ object PlaybackStore {
         if (kotlin.math.abs(player.playbackParameters.speed - targetSpeed) <= SPEED_TOLERANCE) return
         isEnforcingSpeed = true
         try {
-            player.setPlaybackSpeed(desiredItem)
+            player.setPlaybackSpeed(targetSpeed)
         } finally {
             isEnforcingSpeed = false
         }

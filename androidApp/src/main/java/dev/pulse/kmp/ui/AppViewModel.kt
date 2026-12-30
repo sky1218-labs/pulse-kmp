@@ -639,8 +639,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             guardPositionMs = 0L
         }
         val nowMs = System.currentTimeMillis()
-        if (!force && now - lastPositionSaveAt < POSITION_SAVE_THROTTLE_MS) return
-        lastPositionSaveAt = now
+        if (!force && nowMs - lastPositionSaveAt < POSITION_SAVE_THROTTLE_MS) return
+        lastPositionSaveAt = nowMs
         val queueIds = currentQueueIds()
         val clear = ResumeLogic.shouldClearOnSave(snap.positionMs, snap.durationMs, snap.hasEnded)
         // A zero report must never overwrite a saved resume point.
@@ -1046,10 +1046,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun createPlaylist(name: String) {
         val nowMs = System.currentTimeMillis()
         val playlist = Playlist(
-            id = "p_${now}_" + java.util.UUID.randomUUID().toString().take(8),
+            id = "p_${nowMs}_" + java.util.UUID.randomUUID().toString().take(8),
             name = name.ifBlank { "Playlist" },
-            createdAt = now,
-            updatedAt = now,
+            createdAt = nowMs,
+            updatedAt = nowMs,
         )
         updateData { d -> d.copy(playlists = d.playlists + playlist) }
     }
@@ -1258,7 +1258,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         context,
                         listOf("/storage/emulated/0/Music", "/storage/emulated/0/Download"),
                     )
-                    when (val result = Scanner.queryAllMediaStore(context, now)) {
+                    when (val result = Scanner.queryAllMediaStore(context, nowMs)) {
                         is Scanner.ScanResult.Failure -> ProtectedScan(result, emptySet())
                         is Scanner.ScanResult.Success -> {
                             if (!hasAudioPermission()) {
@@ -1298,18 +1298,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.Default) {
                         ScanMerge.merge(
                             base.tracks, base.playlists, found,
-                            authoritativeRoots, now, base.deletedFolderPaths,
+                            authoritativeRoots, nowMs, base.deletedFolderPaths,
                         )
                     }
                 } else {
-                    mergeScanResult(base, found, authoritativeRoots, now)
+                    mergeScanResult(base, found, authoritativeRoots, nowMs)
                 }
                 // Data may have changed again during the Default-dispatcher merge;
                 // re-merge against the newest copy in that case.
                 val finalMerged = if (_data.value.tracks !== base.tracks ||
                     _data.value.playlists !== base.playlists
                 ) {
-                    mergeScanResult(base, found, authoritativeRoots, now)
+                    mergeScanResult(base, found, authoritativeRoots, nowMs)
                 } else {
                     merged
                 }
@@ -1383,7 +1383,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _scanState.value = ScanState.Done(mergedTracks.size)
                 finishScan()
             } catch (error: Throwable) {
-                _scanState.value = ScanState.Failed(t.message ?: "scan failed")
+                _scanState.value = ScanState.Failed(error.message ?: "scan failed")
                 finishScan()
             }
         }

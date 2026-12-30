@@ -4,7 +4,7 @@ import dev.pulse.kmp.data.LibraryData
 import dev.pulse.kmp.data.PlaybackStateData
 import dev.pulse.kmp.data.Playlist
 import dev.pulse.kmp.data.ResumeLogic
-import Settings
+import dev.pulse.kmp.data.Settings
 import dev.pulse.kmp.data.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
