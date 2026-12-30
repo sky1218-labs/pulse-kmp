@@ -70,6 +70,41 @@ class PositionStore(context: Context) :
         }
     }
 
+    /**
+     * Delete positions whose track left the library (rescan reconciliation,
+     * DECISIONS (bb)). Chunked NOT IN so large libraries stay under
+     * SQLite's bound-variable limit. Returns rows deleted.
+     */
+    fun deleteOrphans(liveIds: Set<String>): Int {
+        val db = writableDatabase
+        if (liveIds.isEmpty()) return db.delete("playback_position", null, null)
+        var deleted = 0
+        db.beginTransaction()
+        try {
+            // Materialize orphan ids first: deleting chunk by chunk with
+            // NOT IN (chunk) would erase rows live in later chunks.
+            val orphans = mutableListOf<String>()
+            db.query(
+                "playback_position", arrayOf("track_id"), null, null, null, null, null,
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0)
+                    if (id !in liveIds) orphans += id
+                }
+            }
+            for (chunk in orphans.chunked(400)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                deleted += db.delete(
+                    "playback_position", "track_id IN ($placeholders)", chunk.toTypedArray(),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return deleted
+    }
+
     /** Remove every saved position (clear-library / clear-all-data). */
     fun clearAll() {
         writableDatabase.delete("playback_position", null, null)

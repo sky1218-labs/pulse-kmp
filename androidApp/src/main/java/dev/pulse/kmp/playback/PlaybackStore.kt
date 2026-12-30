@@ -778,6 +778,16 @@ object PlaybackStore {
     @Volatile var onToggleFavoriteRequest: ((String) -> Unit)? = null
     @Volatile var favoriteStateProvider: ((String) -> Boolean)? = null
 
+    /**
+     * Current track's file is gone (DECISIONS (bb)): UI removes the dead
+     * library row and advances the queue. Null without UI — the service
+     * then skips by itself and the next rescan deletes the row.
+     */
+    @Volatile var onTrackFileMissing: ((String) -> Unit)? = null
+
+    /** Play intent, including buffering/error states where isPlaying is false. */
+    fun playWhenReady(): Boolean = player?.playWhenReady == true
+
     /** Invoked after any favourite change so the service can refresh the heart icon. */
     @Volatile var onFavoriteStateChanged: (() -> Unit)? = null
 

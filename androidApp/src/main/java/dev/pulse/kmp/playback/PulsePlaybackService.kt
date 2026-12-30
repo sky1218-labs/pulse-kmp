@@ -26,10 +26,31 @@ class PulsePlaybackService : MediaSessionService() {
         const val ACTION_TOGGLE_FAVORITE = "dev.pulse.kmp.TOGGLE_FAVORITE"
         const val ACTION_SEEK_BACK = "dev.pulse.kmp.SEEK_BACK"
         const val ACTION_SEEK_FORWARD = "dev.pulse.kmp.SEEK_FORWARD"
+
+        /** Cap on consecutive error skips before stopping (all-dead queue). */
+        const val MAX_ERROR_SKIPS = 10
     }
 
     private var exoPlayer: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+
+    /** Error-driven skips since the player last reached STATE_READY. */
+    private var consecutiveErrorSkips = 0
+
+    /** Advance past an unplayable item, preserving play intent. */
+    private fun skipAfterError(p: ExoPlayer) {
+        if (consecutiveErrorSkips >= MAX_ERROR_SKIPS) return
+        consecutiveErrorSkips++
+        val playWhenReady = p.playWhenReady
+        if (p.hasNextMediaItem()) {
+            p.seekToNextMediaItem()
+            p.prepare()
+            p.playWhenReady = playWhenReady
+        } else {
+            p.pause()
+        }
+        PlaybackStore.notifyChanged()
+    }
 
     // Notification custom commands (MediaButtonPreferences + onConnectAsync + onCustomCommand).
     private val toggleFavoriteCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
@@ -154,12 +175,34 @@ class PulsePlaybackService : MediaSessionService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             android.util.Log.i("PulsePlaybackService", "playbackState=$playbackState")
+            if (playbackState == Player.STATE_READY) consecutiveErrorSkips = 0
             PlaybackStore.notifyChanged()
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             // Never fail silently: log + surface to the UI (DECISIONS (i)).
             PlaybackStore.reportError(error)
+            // A deleted file must not wedge the queue (DECISIONS (bb)):
+            // remove the dead row and advance, or skip source errors.
+            // Bounded so an all-dead queue stops instead of looping.
+            val p = exoPlayer ?: return
+            val currentId = p.currentMediaItem?.mediaId.orEmpty()
+            when (dev.pulse.kmp.data.PlaybackErrorLogic.actionFor(error.errorCode)) {
+                dev.pulse.kmp.data.PlaybackErrorLogic.Action.STAY -> Unit
+                dev.pulse.kmp.data.PlaybackErrorLogic.Action.SKIP ->
+                    skipAfterError(p)
+                dev.pulse.kmp.data.PlaybackErrorLogic.Action.REMOVE_AND_ADVANCE -> {
+                    val handler = PlaybackStore.onTrackFileMissing
+                    if (handler != null && currentId.isNotBlank() &&
+                        consecutiveErrorSkips < MAX_ERROR_SKIPS
+                    ) {
+                        consecutiveErrorSkips++
+                        handler(currentId)
+                    } else {
+                        skipAfterError(p)
+                    }
+                }
+            }
         }
     }
 

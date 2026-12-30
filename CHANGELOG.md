@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.23 — deleted files leave the library (2026-12-30)
+
+- **Fixed: songs deleted outside Pulse stayed in the list and failed
+  to play.** Rescanning now reconciles the whole library: entries
+  whose files are gone are removed, together with their playlist
+  rows, saved positions and queue references. A failed scan, a
+  missing permission or an unmounted SD card never deletes anything,
+  and files that still exist are never removed.
+- **Playing a missing file no longer gets stuck.** Pulse removes the
+  dead entry and moves on to the next track.
+- **More formats found.** Audiobooks (.m4b) and podcasts are now
+  picked up by the scan, and trashed/pending files are skipped.
+
 ## 1.0.22 — long-file jump landing check (2026-12-30)
 
 - **Fixed: jumping back could land at a stale place after a long

@@ -208,6 +208,38 @@ object ResumeLogic {
         )
 
     /**
+     * Drop every reference to tracks that are no longer in the library:
+     * saved positions, the persisted queue and the current-track pointer.
+     * Positions under a remapped duplicate id follow to the canonical id
+     * (larger value wins, as in [mergePositions]).
+     */
+    fun pruneOrphans(
+        data: LibraryData,
+        liveIds: Set<String>,
+        idRemap: Map<String, String> = emptyMap(),
+    ): LibraryData {
+        val remappedPositions = mergePositions(
+            data.positions.filterKeys { it in liveIds },
+            data.positions
+                .filterKeys { it in idRemap }
+                .mapKeys { (id, _) -> idRemap.getValue(id) }
+                .filterKeys { it in liveIds },
+        )
+        val queueIds = data.lastQueueIds
+            .map { idRemap[it] ?: it }
+            .filter { it in liveIds }
+            .distinct()
+        val currentId = (idRemap[data.lastCurrentId] ?: data.lastCurrentId)
+            .takeIf { it in liveIds } ?: ""
+        return data.copy(
+            positions = remappedPositions,
+            lastQueueIds = queueIds,
+            lastCurrentId = currentId,
+            lastPositionMs = if (currentId.isBlank()) 0L else data.lastPositionMs,
+        )
+    }
+
+    /**
      * Session restore decision: a bound player already holding the restored
      * current track (UI recreated while playback continued) must only sync
      * state — rebuilding its queue would interrupt playback.

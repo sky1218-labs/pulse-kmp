@@ -359,6 +359,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             PlaybackStore.updateSavedPositions(_data.value.positions)
             // Notification heart routes through the same toggle as the UI.
             PlaybackStore.onToggleFavoriteRequest = { id -> toggleFavorite(id) }
+            // File deleted under the player: drop the dead row, advance queue.
+            PlaybackStore.onTrackFileMissing = { id -> removeTrackFromLibrary(id) }
             PlaybackStore.favoriteStateProvider = { id ->
                 _data.value.tracks.find { it.id == id }?.favorite == true
             }
@@ -545,6 +547,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackStore.onAutoJump = null
         PlaybackStore.onExplicitSeek = null
         PlaybackStore.onToggleFavoriteRequest = null
+        PlaybackStore.onTrackFileMissing = null
         PlaybackStore.favoriteStateProvider = null
         observerHandler.removeCallbacks(observerScan)
         try {
@@ -1149,7 +1152,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             nextQueue.map { it.toQueueItem() },
             nextQueue.indexOfFirst { it.id == freshSuccessor.id },
             start,
-            autoplay = _snapshot.value.playing,
+            // isPlaying is false while buffering/erroring; play intent counts.
+            autoplay = _snapshot.value.playing || PlaybackStore.playWhenReady(),
             suppressPrompt = true,
         )
     }
@@ -1240,7 +1244,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // scanning
 
-    /** Auto-scan (docs/DECISIONS.md (g)): single MediaStore query, throttled; [force] bypasses. */
+    /**
+     * Auto-scan (docs/DECISIONS.md (g)/(bb)): single MediaStore query,
+     * throttled; [force] bypasses. A successful scan is authoritative:
+     * library rows under a mounted volume that the scan did not find —
+     * and whose file is verifiably gone — are deleted with all their
+     * references. Query failure, missing permission, an unmounted
+     * volume, or a file that still exists (index rebuilding) never
+     * deletes anything.
+     */
     fun autoScan(force: Boolean = false) {
         if (_scanState.value is ScanState.Scanning) {
             // A rename/delete during the scan must not be lost; run once more
@@ -1257,63 +1269,124 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val ctx = getApplication<Application>()
                 val base = _data.value
-                val found = withContext(Dispatchers.IO) {
+                val outcome = withContext(Dispatchers.IO) {
                     val now = System.currentTimeMillis()
-                    // Hint indexer so fresh files appear sooner.
+                    // Hint indexer so fresh files appear sooner. The query
+                    // below never relies on the hint having landed: stale
+                    // rows are filtered by existence, not by index state.
                     Scanner.kickMediaScan(
                         ctx,
                         listOf("/storage/emulated/0/Music", "/storage/emulated/0/Download"),
                     )
-                    Scanner.queryAllMediaStore(ctx, now)
+                    when (val result = Scanner.queryAllMediaStore(ctx, now)) {
+                        is Scanner.ScanResult.Failure -> ProtectedScan(result, emptySet())
+                        is Scanner.ScanResult.Success -> {
+                            if (!hasAudioPermission()) {
+                                ProtectedScan(
+                                    Scanner.ScanResult.Failure("audio permission lost during scan"),
+                                    emptySet(),
+                                )
+                            } else {
+                                // Rows the scan missed but whose file still
+                                // exists (index rebuilding, .nomedia, flag
+                                // flip) are protected: authoritative
+                                // deletion only takes verifiably-gone files.
+                                val (protectedRows, deadUriIds) =
+                                    protectedTracks(ctx, base.tracks, result)
+                                ProtectedScan(
+                                    result.copy(tracks = result.tracks + protectedRows),
+                                    deadUriIds,
+                                )
+                            }
+                        }
+                    }
                 }
-                if (found.isEmpty() && _data.value.tracks.isNotEmpty()) {
-                    // Empty result + non-empty library = failed query; never wipe library.
-                    _scanState.value = ScanState.Done(_data.value.tracks.size)
+                if (outcome.result is Scanner.ScanResult.Failure) {
+                    // Failed query: library untouched, error visible.
+                    android.util.Log.e("PulseAppViewModel", "scan failed: ${outcome.result.message}")
+                    _scanState.value = ScanState.Failed(outcome.result.message)
                     finishScan()
                     return@launch
                 }
+                val success = outcome.result as Scanner.ScanResult.Success
+                val found = success.tracks
+                // Degraded (some rows unverifiable) or no mounted root
+                // known: add/update only this pass.
+                val authoritativeRoots =
+                    if (success.degraded) emptyList() else success.authoritativeRoots
                 val now = System.currentTimeMillis()
-                // Add/update only: a partial MediaStore result (SD unmounted,
-                // index rebuilding, IS_MUSIC flip) must never delete tracks,
-                // favourites or playlist rows. Deletion is cleanupMissing's job.
                 // Merge against current data so edits made during the scan survive.
                 val merged = if (_data.value.tracks === base.tracks &&
                     _data.value.playlists === base.playlists
                 ) {
                     withContext(Dispatchers.Default) {
-                        ScanMerge.merge(base.tracks, base.playlists, found, emptyList(), now, base.deletedFolderPaths)
+                        ScanMerge.merge(
+                            base.tracks, base.playlists, found,
+                            authoritativeRoots, now, base.deletedFolderPaths,
+                        )
                     }
                 } else {
-                    mergeScanResult(base, found, now)
+                    mergeScanResult(base, found, authoritativeRoots, now)
                 }
                 // Data may have changed again during the Default-dispatcher merge;
                 // re-merge against the newest copy in that case.
                 val finalMerged = if (_data.value.tracks !== base.tracks ||
                     _data.value.playlists !== base.playlists
                 ) {
-                    mergeScanResult(base, found, now)
+                    mergeScanResult(base, found, authoritativeRoots, now)
                 } else {
                     merged
                 }
-                val live = finalMerged.tracks.map { it.id }.toSet()
-                val byId = finalMerged.tracks.associateBy { it.id }
+                // Rows kept only because the file exists, whose MediaStore
+                // URI is definitively dead: drop the URI so playback uses
+                // the path (ScanMerge would refill a blank from the old row).
+                val mergedTracks = if (outcome.deadUriIds.isEmpty()) {
+                    finalMerged.tracks
+                } else {
+                    finalMerged.tracks.map { track ->
+                        if (track.id in outcome.deadUriIds) track.copy(contentUri = "") else track
+                    }
+                }
+                val live = mergedTracks.map { it.id }.toSet()
+                val byId = mergedTracks.associateBy { it.id }
                 val oldQueue = _queue.value
                 val nextQueue = oldQueue.mapNotNull { queued -> byId[queued.id] }
                 // Full queue-item compare: a title-only change (rename) must
                 // reach the player/notification too, not just path changes.
                 val queueChanged = nextQueue.map { it.toQueueItem() } !=
                     oldQueue.map { it.toQueueItem() }
-                val libraryChanged = finalMerged.tracks != _data.value.tracks ||
-                    finalMerged.playlists != _data.value.playlists ||
-                    finalMerged.deletedFolderPaths != _data.value.deletedFolderPaths
+                val current = _data.value
+                val pruned = ResumeLogic.pruneOrphans(current, live, finalMerged.idRemap)
+                val libraryChanged = mergedTracks != current.tracks ||
+                    finalMerged.playlists != current.playlists ||
+                    finalMerged.deletedFolderPaths != current.deletedFolderPaths ||
+                    pruned.positions != current.positions ||
+                    pruned.lastQueueIds != current.lastQueueIds ||
+                    pruned.lastCurrentId != current.lastCurrentId
                 if (libraryChanged) {
                     updateData { d ->
+                        // Re-prune against the newest copy: edits made
+                        // during the merge keep their references.
+                        val p = ResumeLogic.pruneOrphans(d, live, finalMerged.idRemap)
                         d.copy(
-                            tracks = finalMerged.tracks,
+                            tracks = mergedTracks,
                             playlists = finalMerged.playlists,
-                            positions = d.positions.filterKeys { it in live },
+                            positions = p.positions,
+                            lastQueueIds = p.lastQueueIds,
+                            lastCurrentId = p.lastCurrentId,
+                            lastPositionMs = p.lastPositionMs,
                             deletedFolderPaths = finalMerged.deletedFolderPaths,
                         )
+                    }
+                    PlaybackStore.updateSavedPositions(_data.value.positions)
+                    // SQLite orphans go too, including rows for tracks
+                    // deleted before this version ever pruned them.
+                    launchWrite {
+                        try {
+                            positionStore.deleteOrphans(live)
+                        } catch (t: Throwable) {
+                            android.util.Log.e("PulseAppViewModel", "position orphan cleanup failed", t)
+                        }
                     }
                 }
                 // A no-op scan (e.g. the observer echo after a delete) must
@@ -1328,15 +1401,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         refreshSelectedTrack(nextQueue)
                     }
                 } else {
-                    refreshSelectedTrack(finalMerged.tracks)
+                    refreshSelectedTrack(mergedTracks)
                 }
-                _scanState.value = ScanState.Done(finalMerged.tracks.size)
+                _scanState.value = ScanState.Done(mergedTracks.size)
                 finishScan()
             } catch (t: Throwable) {
                 _scanState.value = ScanState.Failed(t.message ?: "scan failed")
                 finishScan()
             }
         }
+    }
+
+    /** Scan outcome plus ids whose contentUri is dead but file exists. */
+    private data class ProtectedScan(
+        val result: Scanner.ScanResult,
+        val deadUriIds: Set<String>,
+    )
+
+    /**
+     * Existing rows the scan did not report but that must survive it:
+     * the file verifiably still exists / cannot be proven gone.
+     * Returned as extra found rows so identity, favourite and position
+     * carry over, plus ids whose contentUri is dead (cleared post-merge
+     * so playback uses the path instead of a dead MediaStore row).
+     */
+    private fun protectedTracks(
+        ctx: Application,
+        existing: List<Track>,
+        result: Scanner.ScanResult.Success,
+    ): Pair<List<Track>, Set<String>> {
+        if (result.degraded || result.authoritativeRoots.isEmpty()) {
+            return emptyList<Track>() to emptySet()
+        }
+        val foundPaths = result.tracks.map { MediaPaths.canonicalize(it.path) }.toSet()
+        val foundUris = result.tracks.mapNotNull { it.contentUri.takeIf { u -> u.isNotBlank() } }.toSet()
+        val deadUriIds = mutableSetOf<String>()
+        val protectedRows = existing.mapNotNull { old ->
+            val path = MediaPaths.canonicalize(old.path)
+            if (path in foundPaths) return@mapNotNull null
+            if (old.contentUri.isNotBlank() && old.contentUri in foundUris) return@mapNotNull null
+            val underMounted = result.authoritativeRoots.any { MediaPaths.isUnder(path, it) }
+            if (!underMounted) return@mapNotNull null
+            when (Scanner.reachability(ctx, old)) {
+                Scanner.Reachability.GONE -> null
+                Scanner.Reachability.REACHABLE -> {
+                    // Reachable by path only, with a URI the scan no
+                    // longer reports: verify the URI itself before
+                    // trusting it for playback.
+                    if (File(path).isFile && old.contentUri.isNotBlank() &&
+                        Scanner.uriState(ctx, old.contentUri) == Scanner.Reachability.GONE
+                    ) {
+                        deadUriIds += old.id
+                    }
+                    old.copy(path = path)
+                }
+                Scanner.Reachability.UNKNOWN -> old
+            }
+        }
+        return protectedRows to deadUriIds
     }
 
     /** Honour a scan requested mid-scan, at most a short bounded chain. */
@@ -1360,6 +1482,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun mergeScanResult(
         base: LibraryData,
         found: List<Track>,
+        authoritativeRoots: List<String>,
         now: Long,
     ): ScanMerge.Merged {
         val current = _data.value
@@ -1373,18 +1496,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             found.filterNot { MediaPaths.canonicalize(it.path) in removedPaths }
         }
-        return ScanMerge.merge(current.tracks, current.playlists, usable, emptyList(), now, current.deletedFolderPaths)
+        return ScanMerge.merge(
+            current.tracks, current.playlists, usable,
+            authoritativeRoots, now, current.deletedFolderPaths,
+        )
     }
 
     /** Manual rescan (Library status screen). Bypasses the throttle. */
     fun rescanLibrary() = autoScan(force = true)
 
-    /** Manual deletion path: batch-check reachability off the UI thread, one data update. */
+    /**
+     * Manual cleanup: remove rows whose file is verifiably gone (same
+     * reachability rule as the rescan — a surviving MediaStore row no
+     * longer counts as alive). Unknown stays.
+     */
     fun cleanupMissing() {
         viewModelScope.launch {
+            val ctx = getApplication<Application>()
             val tracks = _data.value.tracks
             val missingIds = withContext(Dispatchers.IO) {
-                tracks.filter { !isTrackReachable(it) }.map { it.id }.toSet()
+                tracks
+                    .filter { Scanner.reachability(ctx, it) == Scanner.Reachability.GONE }
+                    .map { it.id }.toSet()
             }
             val present = _data.value.tracks.filter { it.id in missingIds }
             if (present.isEmpty()) {
@@ -1394,25 +1527,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val ids = present.map { it.id }.toSet()
             val cleanupNow = System.currentTimeMillis()
             updateData { d ->
+                val live = d.tracks.map { it.id }.toSet() - ids
+                val p = ResumeLogic.pruneOrphans(d, live)
                 d.copy(
                     tracks = d.tracks.filterNot { it.id in ids },
-                    playlists = d.playlists.map { p ->
-                        if (p.trackIds.any { it in ids }) {
-                            p.copy(
-                                trackIds = p.trackIds.filterNot { it in ids },
+                    playlists = d.playlists.map { playlist ->
+                        if (playlist.trackIds.any { it in ids }) {
+                            playlist.copy(
+                                trackIds = playlist.trackIds.filterNot { it in ids },
                                 updatedAt = cleanupNow,
                             )
                         } else {
-                            p
+                            playlist
                         }
                     },
-                    positions = d.positions.filterKeys { it !in ids },
-                    lastQueueIds = d.lastQueueIds.filterNot { it in ids },
-                    lastCurrentId = if (d.lastCurrentId in ids) "" else d.lastCurrentId,
-                    lastPositionMs = if (d.lastCurrentId in ids) 0L else d.lastPositionMs,
+                    positions = p.positions,
+                    lastQueueIds = p.lastQueueIds,
+                    lastCurrentId = p.lastCurrentId,
+                    lastPositionMs = p.lastPositionMs,
                 )
             }
-            launchWrite { ids.forEach { positionStore.delete(it) } }
+            PlaybackStore.updateSavedPositions(_data.value.positions)
+            launchWrite {
+                try {
+                    positionStore.deleteOrphans(_data.value.tracks.map { it.id }.toSet())
+                } catch (t: Throwable) {
+                    android.util.Log.e("PulseAppViewModel", "position orphan cleanup failed", t)
+                }
+            }
             val oldQueue = _queue.value
             if (oldQueue.any { it.id in ids }) {
                 handleQueueAfterRemoval(oldQueue, oldQueue.filterNot { it.id in ids })
@@ -1420,22 +1562,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _selectedTrack.value = null
             }
             showToast(t("cleanupDone", present.size))
-        }
-    }
-
-    private fun isTrackReachable(track: Track): Boolean {
-        if (File(track.path).exists()) return true
-        if (track.contentUri.isBlank()) return false
-        // Scoped storage can deny the raw path while the content URI still
-        // plays; only a missing MediaStore row counts as gone. Query errors
-        // keep the track rather than deleting on uncertainty.
-        return try {
-            val uri = Uri.parse(track.contentUri)
-            getApplication<Application>().contentResolver
-                .query(uri, arrayOf(MediaStore.Audio.Media._ID), null, null, null)
-                ?.use { cursor -> cursor.moveToFirst() } ?: true
-        } catch (t: Throwable) {
-            true
         }
     }
 

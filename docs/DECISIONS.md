@@ -862,3 +862,45 @@ MediaStore 時長拉伸 seek map）只涵蓋無 Xing 情況且 MediaStore
 處 Float 步進 4ms，拖曳顯示時間、放開 seek 目標、播放顯示
 三者一致；粗的是像素（手機寬度約 1 分鐘/px），拖曳時即時
 顯示目標時間供對準，精準跳轉用跳轉到時間對話框（Long 路徑）。
+
+## (bb) 重新掃描改權威全量對帳；刪檔清資料庫（1.0.23，推翻 (ak) 的永不刪除）
+
+實機回報：音檔在外部被刪掉，UI 仍留著該曲目、點播失敗，手動
+「清理失效檔案」也清不掉。根源兩層：(1) autoScan 依 (ak) 寫死
+add-only（successfulFolders 傳空），自動/ContentObserver/手動重掃
+三條路永遠不刪；(2) cleanupMissing 的 isTrackReachable 以
+「檔案存在或 MediaStore row 還在」判活，外部刪檔後 stale row 常
+留著，死曲目永遠清不掉。sky 明確指示：重新掃描應全量重新掃描，
+掃不到的資料庫條目就清掉。此指示推翻 (ak)「自動掃描永不刪除」，
+但 (ak) 擔心的誤刪（SD 未掛載、索引重建、權限被撤）以驗證守住：
+
+- Scanner.queryAllMediaStore 回 ScanResult：查詢例外/null cursor
+  是 Failure（與真空區分，全部刪光的真空可清）；每列做存在性
+  驗證（路徑檔案或 contentUri 可開，FileNotFound 為確定已刪），
+  stale row 不再加回；無法驗證的列讓該次掃描 degraded、只
+  新增/更新不刪除。selection 補 IS_PODCAST 與 m4b（有聲書
+  IS_MUSIC 未標也收）、API 30+ 過濾 is_pending/is_trashed；
+  副檔名加 m4b/mp4/amr。EXTERNAL_CONTENT_URI 涵蓋全部 external
+  volume，SD 卡列本來就在結果內。
+- 刪除權只給掛載中的 volume（mountedRoots：主儲存 +
+  getExternalFilesDirs 推導的次要 volume，Environment 狀態
+  mounted/read-only）：ScanMerge successfulFolders 傳掛載根，
+  未掛載 SD 的曲目保留。掃不到但檔案驗證還在（索引重建、
+  .nomedia、flag 翻轉）或無法證明已刪的列受保護不刪；受保護列
+  若 contentUri 已死但檔案在，合併後清 URI 改用路徑播放。
+- 刪除連帶清引用：playlist（ScanMerge 修剪）、收藏隨列消失、
+  位置（記憶體 pruneOrphans + SQLite PositionStore.deleteOrphans
+  批量清孤兒，含舊版累積孤兒）、lastQueueIds/lastCurrentId；
+  重複列位置依 idRemap 跟到 canonical 列。佇列同步沿用 (ap)
+  QueueDiff 增量與刪目前曲目跳下一首，不中斷非目前曲目播放。
+- cleanupMissing 改同一 reachability 判定（row 在不算活，
+  UNKNOWN 保留）。播放錯誤：IO_FILE_NOT_FOUND 移除死列並前進
+  （無 UI 時服務自行跳下一首，下次重掃刪列）、NO_PERMISSION/
+  READ_OUT_OF_RANGE 只跳過不刪列（權限被撤不毀歌庫）、其餘錯誤
+  維持顯示不燒佇列；連續錯誤跳過上限 10，STATE_READY 重置。
+- 代價：每次掃描對每列做一次存在性檢查（路徑 stat，必要時開
+  FD 不讀內容），大歌庫掃描略慢，換死列不再殘留；.nomedia 內
+  檔案仍掃不到（(g) 既有取捨），但已在庫的列因檔案還在受保護
+  不會被刪。迴歸測試：外部刪除→重掃→列與引用消失、全部刪光
+  清空、未掛載 volume 保留、失敗掃描不刪、孤兒修剪與 remap、
+  selection/副檔名/volume 根推導、錯誤碼與 Media3 常數對齊。

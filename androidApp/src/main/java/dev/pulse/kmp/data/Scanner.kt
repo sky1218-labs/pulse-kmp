@@ -2,14 +2,38 @@ package dev.pulse.kmp.data
 
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.MessageDigest
 
 /** MediaStore scanning. Track ids are a stable hash of the canonical path, so rescans keep playlists/favourites/positions. */
 object Scanner {
 
-    private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "wav", "aac", "ogg", "m4a", "opus")
+    // m4b/mp4/amr are audiobook/voice formats Media3 plays; without them
+    // long-form downloads in those containers never enter the library.
+    private val AUDIO_EXTENSIONS =
+        setOf("mp3", "flac", "wav", "aac", "ogg", "m4a", "m4b", "mp4", "opus", "amr")
+
+    fun isAudioExtension(path: String): Boolean =
+        path.substringAfterLast('.', "").lowercase() in AUDIO_EXTENSIONS
+
+    /**
+     * Selection for the library query. Music and podcasts are in; an m4b
+     * row is in even when the indexer left IS_MUSIC unset (audiobooks).
+     * Pending/trashed rows (API 30+) are not playable library tracks.
+     */
+    fun selectionForSdk(sdkInt: Int): String {
+        val base = "(${MediaStore.Audio.Media.IS_MUSIC} != 0" +
+            " OR ${MediaStore.Audio.Media.IS_PODCAST} != 0" +
+            " OR ${MediaStore.Audio.Media.DATA} LIKE '%.m4b'" +
+            " OR ${MediaStore.Audio.Media.DATA} LIKE '%.M4B')"
+        // Column names as literals: the constants only exist on API 30+.
+        return if (sdkInt >= 30) "$base AND is_pending = 0 AND is_trashed = 0" else base
+    }
 
     fun trackIdForPath(path: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(path.toByteArray(Charsets.UTF_8))
@@ -27,9 +51,126 @@ object Scanner {
         }
     }
 
-    /** Every music file MediaStore knows — the auto-scan source (docs/DECISIONS.md (g)). IS_MUSIC excludes ringtones/alarms. */
-    fun queryAllMediaStore(context: Context, now: Long): List<Track> {
+    /**
+     * Outcome of one MediaStore pass. A rescan is an authoritative
+     * reconciliation (docs/DECISIONS.md (bb)): on [Success] the caller
+     * deletes library rows the scan did not find, but only under
+     * [Success.authoritativeRoots] (mounted volumes). [Failure] and a
+     * degraded success (some rows could not be verified either way)
+     * must never delete anything.
+     */
+    sealed interface ScanResult {
+        data class Success(
+            val tracks: List<Track>,
+            val authoritativeRoots: List<String>,
+            val degraded: Boolean = false,
+        ) : ScanResult
+
+        data class Failure(val message: String) : ScanResult
+    }
+
+    /** Whether a library row's file is actually still there. */
+    enum class Reachability { REACHABLE, GONE, UNKNOWN }
+
+    /**
+     * A MediaStore row existing proves nothing: after an external delete
+     * the stale row often survives, which is how dead tracks stayed in
+     * the UI. Reachable means the file itself can be opened — by path,
+     * or by content URI when scoped storage denies the raw path.
+     * FileNotFound is definitive; anything else is [Reachability.UNKNOWN]
+     * and must not be treated as gone.
+     */
+    fun reachability(context: Context, track: Track): Reachability {
+        val file = File(track.path)
+        try {
+            if (file.isFile && file.length() > 0L) return Reachability.REACHABLE
+            if (file.isFile) return Reachability.GONE // zero-byte: unplayable
+        } catch (t: SecurityException) {
+            // Fall through to the content URI.
+        }
+        if (track.contentUri.isBlank()) {
+            // No URI to try: a missing path is gone, an existing-but-
+            // unreadable one was handled above.
+            return if (file.exists()) Reachability.UNKNOWN else Reachability.GONE
+        }
+        return uriState(context, track.contentUri)
+    }
+
+    /** Open the content URI itself: stale rows fail with FileNotFound. */
+    fun uriState(context: Context, contentUri: String): Reachability {
+        if (contentUri.isBlank()) return Reachability.GONE
+        return try {
+            val descriptor = context.contentResolver
+                .openFileDescriptor(Uri.parse(contentUri), "r")
+            when {
+                descriptor == null -> Reachability.UNKNOWN
+                descriptor.statSize == 0L -> {
+                    descriptor.close()
+                    Reachability.GONE
+                }
+                else -> {
+                    descriptor.close()
+                    Reachability.REACHABLE
+                }
+            }
+        } catch (t: FileNotFoundException) {
+            Reachability.GONE
+        } catch (t: Throwable) {
+            Reachability.UNKNOWN
+        }
+    }
+
+    /**
+     * Roots of currently mounted storage volumes. Only rows under a
+     * mounted root may be deleted by a rescan; an unmounted SD card's
+     * tracks survive until the card returns.
+     */
+    fun mountedRoots(context: Context): List<String> {
+        val roots = LinkedHashSet<String>()
+        try {
+            val primary = Environment.getExternalStorageDirectory()
+            if (isMounted(primary)) roots += MediaPaths.canonicalize(primary.absolutePath)
+        } catch (t: Throwable) {
+            // Primary state unknown: leave it out, deleting nothing there.
+        }
+        try {
+            // App-specific dirs exist per volume: <root>/Android/data/<pkg>/files
+            for (dir in context.getExternalFilesDirs(null)) {
+                if (dir == null) continue
+                val root = volumeRootOf(dir.absolutePath) ?: continue
+                if (isMounted(File(root))) roots += MediaPaths.canonicalize(root)
+            }
+        } catch (t: Throwable) {
+            // Secondary volumes unknown: keep their tracks.
+        }
+        return roots.toList()
+    }
+
+    private fun isMounted(dir: File): Boolean = try {
+        val state = Environment.getExternalStorageState(dir)
+        state == Environment.MEDIA_MOUNTED || state == Environment.MEDIA_MOUNTED_READ_ONLY
+    } catch (t: Throwable) {
+        false
+    }
+
+    /** "/storage/1234-ABCD/Android/data/pkg/files" -> "/storage/1234-ABCD". */
+    fun volumeRootOf(path: String): String? {
+        val marker = "/Android/data/"
+        val idx = path.indexOf(marker)
+        if (idx <= 0) return null
+        return path.substring(0, idx)
+    }
+
+    /**
+     * Every music file MediaStore knows, verified to still exist.
+     * Stale rows (file deleted externally, index not yet updated) are
+     * dropped here so they can neither re-enter nor keep a dead library
+     * row alive. Query errors are [ScanResult.Failure], never an empty
+     * success — empty success means the library really is empty.
+     */
+    fun queryAllMediaStore(context: Context, now: Long): ScanResult {
         val out = ArrayList<Track>()
+        var degraded = false
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -42,56 +183,66 @@ object Scanner {
             MediaStore.Audio.Media.SIZE,
         )
         try {
-            context.contentResolver.query(
+            val cursor = context.contentResolver.query(
                 collection,
                 projection,
-                "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+                selectionForSdk(Build.VERSION.SDK_INT),
                 null,
                 null,
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
-                val pathCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
-                val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
-                val displayNameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
-                val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
-                val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
-                val durationCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
-                val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
-                if (pathCol < 0) return out
-                while (cursor.moveToNext()) {
-                    val raw = cursor.getString(pathCol) ?: continue
+            ) ?: return ScanResult.Failure("MediaStore query returned no cursor")
+            cursor.use {
+                val idCol = it.getColumnIndex(MediaStore.Audio.Media._ID)
+                val pathCol = it.getColumnIndex(MediaStore.Audio.Media.DATA)
+                val titleCol = it.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                val displayNameCol = it.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                val artistCol = it.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                val albumCol = it.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                val durationCol = it.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                val sizeCol = it.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                if (pathCol < 0) return ScanResult.Failure("MediaStore cursor has no DATA column")
+                while (it.moveToNext()) {
+                    val raw = it.getString(pathCol) ?: continue
                     val path = MediaPaths.canonicalize(raw)
-                    val ext = path.substringAfterLast('.', "").lowercase()
-                    if (ext !in AUDIO_EXTENSIONS) continue
-                    val title = if (titleCol >= 0) cursor.getString(titleCol)?.trim().orEmpty() else ""
+                    if (!isAudioExtension(path)) continue
+                    val title = if (titleCol >= 0) it.getString(titleCol)?.trim().orEmpty() else ""
                     // DISPLAY_NAME follows an external rename immediately;
                     // TITLE (tag / stale scan value) does not (DECISIONS (ap)).
                     val displayName = if (displayNameCol >= 0) {
-                        cursor.getString(displayNameCol)?.trim().orEmpty()
+                        it.getString(displayNameCol)?.trim().orEmpty()
                     } else {
                         ""
                     }
-                    out += Track(
+                    val track = Track(
                         id = trackIdForPath(path),
                         path = path,
                         title = title.ifBlank { File(path).nameWithoutExtension },
-                        artist = if (artistCol >= 0) cursor.getString(artistCol)?.trim().orEmpty() else "",
-                        album = if (albumCol >= 0) cursor.getString(albumCol)?.trim().orEmpty() else "",
-                        durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L,
-                        fileSizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L,
+                        artist = if (artistCol >= 0) it.getString(artistCol)?.trim().orEmpty() else "",
+                        album = if (albumCol >= 0) it.getString(albumCol)?.trim().orEmpty() else "",
+                        durationMs = if (durationCol >= 0) it.getLong(durationCol) else 0L,
+                        fileSizeBytes = if (sizeCol >= 0) it.getLong(sizeCol) else 0L,
                         addedAt = now,
                         fileName = displayName.ifBlank { File(path).name },
                         contentUri = if (idCol >= 0) {
-                            android.content.ContentUris.withAppendedId(collection, cursor.getLong(idCol)).toString()
+                            android.content.ContentUris.withAppendedId(collection, it.getLong(idCol)).toString()
                         } else {
                             ""
                         },
                     )
+                    when (reachability(context, track)) {
+                        Reachability.REACHABLE -> out += track
+                        Reachability.GONE -> Unit // stale row: file is gone
+                        Reachability.UNKNOWN -> {
+                            // Cannot prove it either way: keep the row in
+                            // the result but forbid deletions this pass.
+                            degraded = true
+                            out += track
+                        }
+                    }
                 }
             }
         } catch (t: Throwable) {
-            return emptyList()
+            return ScanResult.Failure(t.message ?: "MediaStore query failed")
         }
-        return out
+        return ScanResult.Success(out, mountedRoots(context), degraded)
     }
 }

@@ -7,6 +7,10 @@ object ScanMerge {
         val tracks: List<Track>,
         val playlists: List<Playlist>,
         val deletedFolderPaths: List<String> = emptyList(),
+        /** Existing ids that did not survive, for orphan-reference cleanup. */
+        val removedIds: Set<String> = emptySet(),
+        /** Duplicate-row id -> canonical id, so references can follow. */
+        val idRemap: Map<String, String> = emptyMap(),
     )
 
     fun merge(
@@ -153,10 +157,13 @@ object ScanMerge {
                 .distinct()
             if (ids == playlist.trackIds) playlist else playlist.copy(trackIds = ids)
         }
+        val removedIds = existingTracks.map { it.id }.toSet() - liveIds - idRemap.keys
         return Merged(
             tracks,
             ensureFolderPlaylists(pruned, tracks, now, deletedFolderPaths),
             deletedFolderPaths,
+            removedIds,
+            idRemap.toMap(),
         )
     }
 
@@ -172,8 +179,9 @@ object ScanMerge {
 
     /**
      * A rename can hand the file a brand-new MediaStore row (new path, new
-     * contentUri, new id); without this the add-only auto-scan keeps the old
-     * row as a duplicate under the old name (docs/DECISIONS.md (ap)). Match
+     * contentUri, new id); without this a rescan keeps the old row as a
+     * duplicate under the old name, or deletes its identity outright
+     * (docs/DECISIONS.md (ap)/(bb)). Match
      * only an unambiguous identity: same size + duration + extension, the
      * old path absent from this scan, exactly one candidate on each side,
      * and metadata that agrees (same tag title, or both titles derived

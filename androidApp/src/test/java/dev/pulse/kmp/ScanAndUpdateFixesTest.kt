@@ -3,6 +3,7 @@ package dev.pulse.kmp
 import dev.pulse.kmp.data.MediaPaths
 import dev.pulse.kmp.data.Playlist
 import dev.pulse.kmp.data.ScanMerge
+import dev.pulse.kmp.data.Scanner
 import dev.pulse.kmp.data.Track
 import dev.pulse.kmp.ui.Updater
 import org.junit.Assert.assertEquals
@@ -138,6 +139,59 @@ class ScanAndUpdateFixesTest {
             now = 1L,
         )
         assertEquals(listOf("a"), merged.tracks.map { it.id })
+    }
+
+    @Test
+    fun scanSelectionFiltersPendingTrashedAndKeepsAudiobooks() {
+        val modern = Scanner.selectionForSdk(34)
+        assertTrue(modern.contains("is_pending = 0"))
+        assertTrue(modern.contains("is_trashed = 0"))
+        assertTrue(modern.contains("is_music"))
+        assertTrue(modern.contains("is_podcast"))
+        assertTrue(modern.contains("%.m4b"))
+        // Columns do not exist before API 30; selection must not name them.
+        val legacy = Scanner.selectionForSdk(29)
+        assertFalse(legacy.contains("is_pending"))
+        assertFalse(legacy.contains("is_trashed"))
+    }
+
+    @Test
+    fun scanExtensionsIncludeLongFormFormats() {
+        assertTrue(Scanner.isAudioExtension("/music/book.m4b"))
+        assertTrue(Scanner.isAudioExtension("/music/book.MP4"))
+        assertTrue(Scanner.isAudioExtension("/music/voice.amr"))
+        assertTrue(Scanner.isAudioExtension("/music/song.flac"))
+        assertFalse(Scanner.isAudioExtension("/music/cover.jpg"))
+        assertFalse(Scanner.isAudioExtension("/music/noext"))
+    }
+
+    @Test
+    fun volumeRootDerivation() {
+        assertEquals(
+            "/storage/1234-ABCD",
+            Scanner.volumeRootOf("/storage/1234-ABCD/Android/data/dev.pulse.kmp/files"),
+        )
+        assertEquals(
+            "/storage/emulated/0",
+            Scanner.volumeRootOf("/storage/emulated/0/Android/data/dev.pulse.kmp/files"),
+        )
+        assertEquals(null, Scanner.volumeRootOf("/storage/emulated/0/Music"))
+    }
+
+    @Test
+    fun playbackErrorCodesMatchMedia3() {
+        assertEquals(
+            androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            dev.pulse.kmp.data.PlaybackErrorLogic.IO_FILE_NOT_FOUND,
+        )
+        assertEquals(
+            androidx.media3.common.PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+            dev.pulse.kmp.data.PlaybackErrorLogic.IO_NO_PERMISSION,
+        )
+        assertEquals(
+            androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            dev.pulse.kmp.data.PlaybackErrorLogic.IO_READ_POSITION_OUT_OF_RANGE,
+        )
     }
 
     @Test

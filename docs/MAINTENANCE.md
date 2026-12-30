@@ -108,6 +108,7 @@ benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
 | CI 紅：lockfile 過期 | 升版後沒重產 lockfile | 跑 `lockfiles` job 或本地 `--write-locks` 後 commit |
 | bundleRelease 失敗 | ABI splits + 資源壓縮與 bundle 衝突 | release.yml 先 `-Ppulse.noSplits=true` 建 AAB，再 clean 建 split APK，順序不要改 |
 | 搜尋混入不相關歌曲 | 整串 contains、不比對 displayTitle | shared `TrackSearch`：空白分詞、每詞都要命中（AND） |
+| 刪檔後 UI 還留死曲目、點播失敗 | 重掃 add-only 永不刪 + cleanup 以 MediaStore row 存在判活，stale row 清不掉 | 重掃權威對帳（掛載 volume 內掃不到且檔案驗證已刪才刪，連帶清 playlist/位置/佇列引用）；存在性以檔案/contentUri 可開為準，row 在不算活（DECISIONS (bb)） |
 | launch gate 找不到 APK | artifact 多加檔案改變共同祖先目錄，APK 變子路徑 | mapping 用獨立 artifact，不要混進 APK artifact |
 
 ## 依賴升級
