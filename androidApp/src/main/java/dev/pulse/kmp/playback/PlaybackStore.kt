@@ -68,6 +68,9 @@ object PlaybackStore {
 
     private const val TAG = "PulsePlaybackStore"
 
+    /** Service-side position save cadence; worst-case loss on process death. */
+    private const val PERIODIC_PERSIST_MS = 10_000L
+
     @Volatile
     var player: ExoPlayer? = null
 
@@ -824,6 +827,51 @@ object PlaybackStore {
                 Log.e(TAG, "fallback outgoing position save failed", t)
             }
         }
+    }
+
+    private var periodicPersist: Runnable? = null
+
+    /**
+     * Service-side periodic position save (DECISIONS (ba)). The UI
+     * snapshot loop dies with the UI process, but background playback
+     * continues in the service; without this, a long background listen
+     * followed by process death left the saved position wherever the
+     * UI last saw it, and the next jump landed at that stale place.
+     * Runs while the service lives; writes go through the same
+     * outgoing-save rules (mode, near-end clear, zero never overwrites).
+     */
+    fun startPeriodicPositionPersist() {
+        if (periodicPersist != null) return
+        val runnable = object : Runnable {
+            override fun run() {
+                try {
+                    val p = player
+                    val id = p?.currentMediaItem?.mediaId
+                    if (p != null && !id.isNullOrBlank() && pendingPrompt == null &&
+                        p.playWhenReady && p.playbackState != Player.STATE_ENDED &&
+                        p.playbackState != Player.STATE_IDLE
+                    ) {
+                        val duration = p.duration
+                        persistOutgoingPosition(
+                            id,
+                            p.currentPosition.coerceAtLeast(0L),
+                            if (duration == C.TIME_UNSET) 0L else duration.coerceAtLeast(0L),
+                            ended = false,
+                        )
+                    }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "periodic position persist failed", t)
+                }
+                mainHandler.postDelayed(this, PERIODIC_PERSIST_MS)
+            }
+        }
+        periodicPersist = runnable
+        mainHandler.postDelayed(runnable, PERIODIC_PERSIST_MS)
+    }
+
+    fun stopPeriodicPositionPersist() {
+        periodicPersist?.let { mainHandler.removeCallbacks(it) }
+        periodicPersist = null
     }
 
     /** Force Media3 to repost notification (DECISIONS (t)); needed after mid-playback permission grant. */

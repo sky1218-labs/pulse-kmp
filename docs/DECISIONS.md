@@ -846,3 +846,14 @@ MediaStore 時長拉伸 seek map）只涵蓋無 Xing 情況且 MediaStore
 時 log player 時長 vs MediaStore 時長（差 >2% 警告），實機
 重現時可分辨是哪一種。待 sky 回報檔案格式、播放頁總時長與
 列表總時長是否一致、偏差約多大，再決定校正或自建索引。
+
+補充（同日，sky 提供音檔來源後實查）：該分片為 CBR
+160kbps/24kHz mono MP3，Info header 幀數 1,931,534、時長
+46,356.8 秒與 README 章節索引一致，seek map 精確到幀
+（480 bytes/24ms），extractor 不是偏差來源。真正嫌疑是存檔
+新鮮度：週期存檔只在 UI ViewModel 迴圈跑，背景長聽時 UI
+程序被殺後位置不再更新，服務端只有切歌/暫停事件存檔；程序
+死亡後跳轉就落回 UI 最後看到的舊位置。修法：服務端每 10 秒
+週期存檔（同 outgoing 規則，prompt 期間跳過），session 恢復
+改以 SQLite per-track 位置為準（session lastPositionMs 只作
+備援），回歸測試覆蓋恢復選擇與 17 小時算術。

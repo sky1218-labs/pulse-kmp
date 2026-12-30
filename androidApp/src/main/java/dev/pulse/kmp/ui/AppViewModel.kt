@@ -437,9 +437,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val foundIdx = restored.indexOfFirst { it.id == d.lastCurrentId }
                 val startIdx = foundIdx.coerceAtLeast(0)
                 // Current track gone: never apply its position to the first track.
-                val startPositionMs = if (foundIdx >= 0 && dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
-                d.settings.playbackPositionMode, d.settings.resumePlaybackOnTrackTap,
-            ).records) d.lastPositionMs else 0L
+                val startPositionMs = if (foundIdx >= 0) {
+                    dev.pulse.kmp.data.ResumeLogic.restorePositionMs(
+                        savedPositionMs = d.positions[d.lastCurrentId],
+                        sessionPositionMs = d.lastPositionMs,
+                        records = dev.pulse.kmp.data.ResumeLogic.PositionMode.fromStored(
+                            d.settings.playbackPositionMode, d.settings.resumePlaybackOnTrackTap,
+                        ).records,
+                    )
+                } else {
+                    0L
+                }
                 if (restored.isNotEmpty()) {
                     val snap = PlaybackStore.snapshot()
                     if (!ResumeLogic.sessionRestoreNeedsQueue(

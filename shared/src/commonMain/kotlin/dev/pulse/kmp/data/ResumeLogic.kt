@@ -212,6 +212,24 @@ object ResumeLogic {
      * current track (UI recreated while playback continued) must only sync
      * state — rebuilding its queue would interrupt playback.
      */
+    /**
+     * Session restore start position: the per-track saved position
+     * (SQLite authority, kept fresh by the service-side periodic save
+     * even when the UI process is gone) wins over the session file's
+     * lastPositionMs, which only the UI loop updates and can be stale
+     * after a long background listen. Falls back to the session value
+     * when no per-track position exists.
+     */
+    fun restorePositionMs(
+        savedPositionMs: Long?,
+        sessionPositionMs: Long,
+        records: Boolean,
+    ): Long {
+        if (!records) return 0L
+        val saved = savedPositionMs ?: return sessionPositionMs.coerceAtLeast(0L)
+        return saved.coerceAtLeast(0L)
+    }
+
     fun sessionRestoreNeedsQueue(
         playerBound: Boolean,
         snapshotCurrentId: String,

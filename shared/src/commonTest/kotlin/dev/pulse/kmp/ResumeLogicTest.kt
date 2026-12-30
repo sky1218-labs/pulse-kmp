@@ -343,6 +343,20 @@ class ResumeLogicTest {
     }
 
     @Test
+    fun restorePrefersSavedPositionOverStaleSession() {
+        // Long background listen with the UI process gone: the service
+        // kept the per-track position fresh, the session file did not.
+        val fresh = 12L * 3600 * 1000
+        val stale = 3L * 3600 * 1000
+        assertEquals(fresh, ResumeLogic.restorePositionMs(fresh, stale, records = true))
+        // A deliberate rewind saved per-track also wins over the session.
+        assertEquals(stale, ResumeLogic.restorePositionMs(stale, fresh, records = true))
+        assertEquals(stale, ResumeLogic.restorePositionMs(null, stale, records = true))
+        assertEquals(0L, ResumeLogic.restorePositionMs(fresh, stale, records = false))
+        assertEquals(0L, ResumeLogic.restorePositionMs(null, -5L, records = true))
+    }
+
+    @Test
     fun landingAutoplayEchoDoesNotDismissPrompt() {
         // The skip's own playWhenReady=true echo arrives right after
         // the prompt is raised; only a later deliberate play answers.

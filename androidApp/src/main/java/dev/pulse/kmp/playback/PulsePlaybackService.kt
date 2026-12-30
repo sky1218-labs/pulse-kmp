@@ -220,6 +220,7 @@ class PulsePlaybackService : MediaSessionService() {
         player.addListener(playbackListener)
         exoPlayer = player
         PlaybackStore.player = player
+        PlaybackStore.startPeriodicPositionPersist()
         PlaybackStore.applyPersistedSettings(this)
         PlaybackStore.enforceSpeed()
         PlaybackStore.setAppContext(this)
@@ -384,6 +385,7 @@ class PulsePlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        PlaybackStore.stopPeriodicPositionPersist()
         // Persist the outgoing position before the player goes away; the
         // throttled UI tick may never run again.
         try {
