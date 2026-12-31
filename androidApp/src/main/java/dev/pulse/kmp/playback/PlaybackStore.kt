@@ -544,9 +544,12 @@ object PlaybackStore {
 
     fun seekTo(positionMs: Long) {
         dismissPromptAsRestart()
-        val targetPositionMs = positionMs.coerceAtLeast(0L)
-        val trackId = snapshot().currentId
-        if (trackId.isNotBlank()) onExplicitSeek?.invoke(trackId, targetPositionMs)
+        val currentSnapshot = snapshot()
+        val targetPositionMs =
+            PlaybackGuardLogic.clampedSeekTargetMs(positionMs, currentSnapshot.durationMs)
+        if (currentSnapshot.currentId.isNotBlank()) {
+            onExplicitSeek?.invoke(currentSnapshot.currentId, targetPositionMs)
+        }
         withPlayer { it.seekTo(targetPositionMs) }
     }
 
@@ -555,7 +558,10 @@ object PlaybackStore {
         // computed from the chosen position, not the paused-at-zero landing.
         dismissPromptAsRestart()
         val currentSnapshot = snapshot()
-        val targetPositionMs = (currentSnapshot.positionMs + deltaMs).coerceAtLeast(0L)
+        val targetPositionMs = PlaybackGuardLogic.clampedSeekTargetMs(
+            currentSnapshot.positionMs + deltaMs,
+            currentSnapshot.durationMs,
+        )
         if (currentSnapshot.currentId.isNotBlank()) onExplicitSeek?.invoke(currentSnapshot.currentId, targetPositionMs)
         withPlayer { it.seekTo(targetPositionMs) }
     }
@@ -991,14 +997,19 @@ object PlaybackStore {
     }
 
     // Disk fallback cache: avoid parsing the library per track change.
+    // Reads on the caller (main) thread only consult the cache; a miss
+    // warms it in the background and refreshes the buttons when ready.
     private val favoriteDiskLock = Any()
     @Volatile private var favoriteDiskCache: Set<String>? = null
     @Volatile private var favoriteDiskStamp: Pair<Long, Long>? = null
+    @Volatile private var isFavoriteWarmInFlight = false
 
     private fun libraryFileStamp(context: Context): Pair<Long, Long> =
         File(context.filesDir, "library.json").let { it.lastModified() to it.length() }
 
-    private fun favoriteIdsFromDisk(context: Context): Set<String> = synchronized(favoriteDiskLock) {
+    // Null on load failure: caching an empty set would report every
+    // track as not favorite until the file stamp happened to change.
+    private fun favoriteIdsFromDisk(context: Context): Set<String>? = synchronized(favoriteDiskLock) {
         val stamp = libraryFileStamp(context)
         val cached = favoriteDiskCache
         if (cached != null && stamp == favoriteDiskStamp) return cached
@@ -1006,11 +1017,28 @@ object PlaybackStore {
             LibraryRepository(context.filesDir).load()
                 .tracks.filter { it.favorite }.map { it.id }.toSet()
         } catch (t: Throwable) {
-            emptySet()
+            Log.e(TAG, "favorite disk load failed", t)
+            return null
         }
         favoriteDiskCache = ids
         favoriteDiskStamp = stamp
         ids
+    }
+
+    private fun warmFavoriteCache(context: Context) {
+        synchronized(favoriteDiskLock) {
+            if (isFavoriteWarmInFlight) return
+            isFavoriteWarmInFlight = true
+        }
+        positionHandler.post {
+            try {
+                if (favoriteIdsFromDisk(context) != null) {
+                    mainHandler.post { onFavoriteStateChanged?.invoke() }
+                }
+            } finally {
+                synchronized(favoriteDiskLock) { isFavoriteWarmInFlight = false }
+            }
+        }
     }
 
     fun requestToggleFavorite(trackId: String) {
@@ -1022,10 +1050,18 @@ object PlaybackStore {
         // No UI: toggle in the persisted library, off the caller thread.
         val context = appContext ?: return
         positionHandler.post {
+            // The UI may have appeared while this sat in the queue; its
+            // in-memory library would overwrite a disk toggle on save.
+            val liveHandler = onToggleFavoriteRequest
+            if (liveHandler != null) {
+                mainHandler.post { liveHandler(trackId) }
+                return@post
+            }
             try {
                 synchronized(favoriteDiskLock) {
                     val repository = LibraryRepository(context.filesDir)
                     val libraryData = repository.load()
+                    if (libraryData.tracks.none { it.id == trackId }) return@synchronized
                     val toggledTracks = Favorites.toggle(libraryData.tracks, trackId)
                     repository.save(libraryData.copy(tracks = toggledTracks))
                     favoriteDiskCache = toggledTracks.filter { it.favorite }.map { it.id }.toSet()
@@ -1041,11 +1077,14 @@ object PlaybackStore {
     fun isFavorite(trackId: String): Boolean {
         favoriteStateProvider?.let { return it(trackId) }
         val context = appContext ?: return false
-        return try {
-            trackId in favoriteIdsFromDisk(context)
-        } catch (t: Throwable) {
-            false
+        val cached = favoriteDiskCache
+        if (cached != null && libraryFileStamp(context) == favoriteDiskStamp) {
+            return trackId in cached
         }
+        // Cache miss: never parse the library on the main thread for a
+        // button icon; show not-favorite until the warm load refreshes.
+        warmFavoriteCache(context)
+        return false
     }
 
     fun setStopAtTrackEnd(isEnabled: Boolean) {
@@ -1185,6 +1224,12 @@ object PlaybackStore {
     // only the first may act, or the sleep hold gets overwritten.
     private val sleepFireLock = Any()
 
+    // Bumped whenever the timer is set, rescheduled or fired, so a
+    // fade tick from a previous schedule can never write volume again
+    // after the alarm path already restored it.
+    @Volatile
+    private var sleepGeneration = 0L
+
     fun setAppContext(context: Context) {
         appContext = context.applicationContext
     }
@@ -1208,6 +1253,7 @@ object PlaybackStore {
     }
 
     fun setSleepTimer(deadlineMs: Long, fadeOutSeconds: Int) {
+        sleepGeneration++
         synchronized(sleepFireLock) {
             sleepDeadlineMs = if (deadlineMs > 0L) deadlineMs else 0L
             sleepFadeSeconds = fadeOutSeconds.coerceAtLeast(0)
@@ -1343,6 +1389,7 @@ object PlaybackStore {
     }
 
     private fun scheduleSleepTimer() {
+        val generation = ++sleepGeneration
         updateSleepAlarm()
         cancelSleepRunnables()
         sleepFadeBaseVolume?.let { baseVolume ->
@@ -1362,7 +1409,7 @@ object PlaybackStore {
         sleepHandler.postDelayed(fireRunnable, remaining.coerceAtMost(SLEEP_TICK_MS))
         val fadeMs = sleepFadeSeconds * 1000L
         if (fadeMs > 0L) {
-            val fadeRunnable = Runnable { onSleepFadeTick() }
+            val fadeRunnable = Runnable { onSleepFadeTick(generation) }
             sleepFadeRunnable = fadeRunnable
             sleepHandler.postDelayed(fadeRunnable, (remaining - fadeMs).coerceAtLeast(0L))
         }
@@ -1380,7 +1427,8 @@ object PlaybackStore {
         fireSleepTimer()
     }
 
-    private fun onSleepFadeTick() {
+    private fun onSleepFadeTick(generation: Long) {
+        if (generation != sleepGeneration) return
         val deadline = sleepDeadlineMs
         if (deadline <= 0L) return
         val fadeMs = sleepFadeSeconds * 1000L
@@ -1388,16 +1436,21 @@ object PlaybackStore {
         if (remaining <= 0L || fadeMs <= 0L) return
         val fadeProgress = (1.0 - remaining.toDouble() / fadeMs.toDouble()).coerceIn(0.0, 1.0)
         withPlayer { player ->
+            // Posted to main: the timer may have fired meanwhile and
+            // restored the volume; a stale tick must not undo that.
+            if (generation != sleepGeneration) return@withPlayer
             if (sleepFadeBaseVolume == null) sleepFadeBaseVolume = player.volume
             val baseVolume = sleepFadeBaseVolume ?: player.volume
             player.volume = (baseVolume * (1.0 - fadeProgress)).toFloat().coerceIn(0f, 1f)
         }
-        val fadeRunnable = Runnable { onSleepFadeTick() }
+        if (generation != sleepGeneration) return
+        val fadeRunnable = Runnable { onSleepFadeTick(generation) }
         sleepFadeRunnable = fadeRunnable
         sleepHandler.postDelayed(fadeRunnable, SLEEP_FADE_TICK_MS)
     }
 
     private fun fireSleepTimer() {
+        sleepGeneration++
         synchronized(sleepFireLock) {
             // Already fired (alarm and tick raced): the first call
             // cleared the deadline and armed the hold; do not redo it.

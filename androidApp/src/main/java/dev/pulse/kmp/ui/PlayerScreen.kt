@@ -69,7 +69,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.pulse.kmp.data.SleepRemaining
 import dev.pulse.kmp.data.TimeSeek
-import dev.pulse.kmp.playback.PlaybackSnapshot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -81,16 +80,13 @@ fun PlayerScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit) {
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     // Progress isolation (docs/DECISIONS.md (d)): position ticks must not recompose this screen.
-    val playback by remember {
+    // The play button follows intent, not audible output, so buffering
+    // still shows pause; isPlayingNow drives the artwork animation.
+    val hasPlayIntent by remember {
         viewModel.snapshot
-            .map { Triple(it.playWhenReady, it.currentId, it.hasEnded) }
+            .map { it.playWhenReady }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = Triple(false, "", false))
-    val snapshot = PlaybackSnapshot(
-        isPlaying = playback.first,
-        playWhenReady = playback.first,
-        currentId = playback.second,
-    )
+    }.collectAsStateWithLifecycle(initialValue = viewModel.snapshot.value.playWhenReady)
     val isPlayingNow by viewModel.isPlayingNow.collectAsStateWithLifecycle()
     val volume by viewModel.volume.collectAsStateWithLifecycle()
     val speed by viewModel.speed.collectAsStateWithLifecycle()
@@ -117,7 +113,7 @@ fun PlayerScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit) {
     // Playback errors are shown, never silent (docs/DECISIONS.md (i)).
     val playbackError by remember {
         viewModel.snapshot.map { it.error }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = null)
+    }.collectAsStateWithLifecycle(initialValue = viewModel.snapshot.value.error)
     val headerTint = if (ambientColor != null) Color.White.copy(alpha = 0.88f) else palette.textSecondary
 
     Box(
@@ -358,8 +354,8 @@ fun PlayerScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (snapshot.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = viewModel.translate(if (snapshot.isPlaying) "pause" else "play"),
+                            if (hasPlayIntent) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = viewModel.translate(if (hasPlayIntent) "pause" else "play"),
                             tint = palette.playFg,
                             modifier = Modifier.size(36.dp),
                         )

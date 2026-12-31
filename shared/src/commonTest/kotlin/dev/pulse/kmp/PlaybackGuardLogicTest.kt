@@ -32,6 +32,20 @@ class PlaybackGuardLogicTest {
     }
 
     @Test
+    fun clampedSeekTargetMsBoundsToKnownDuration() {
+        assertEquals(0L, PlaybackGuardLogic.clampedSeekTargetMs(-5_000L, 60_000L))
+        assertEquals(30_000L, PlaybackGuardLogic.clampedSeekTargetMs(30_000L, 60_000L))
+        assertEquals(60_000L, PlaybackGuardLogic.clampedSeekTargetMs(90_000L, 60_000L))
+    }
+
+    @Test
+    fun clampedSeekTargetMsOnlyBoundsBelowWhenDurationUnknown() {
+        assertEquals(0L, PlaybackGuardLogic.clampedSeekTargetMs(-1L, 0L))
+        assertEquals(90_000L, PlaybackGuardLogic.clampedSeekTargetMs(90_000L, 0L))
+        assertEquals(90_000L, PlaybackGuardLogic.clampedSeekTargetMs(90_000L, -1L))
+    }
+
+    @Test
     fun errorSkipBudgetSpendsOneUnitPerAdvance() {
         val budget = PlaybackGuardLogic.ErrorSkipBudget(maxSkips = 3)
         assertFalse(budget.hasReachedLimit)

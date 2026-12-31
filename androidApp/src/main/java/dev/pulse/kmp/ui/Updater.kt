@@ -454,14 +454,9 @@ object Updater {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val handlers = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        for (handler in handlers) {
-            context.grantUriPermission(
-                handler.activityInfo.packageName,
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
-        }
+        // The intent flag plus ClipData grant read access to whichever
+        // installer the system picks; granting every handler up front
+        // would leave the update readable by all of them indefinitely.
         return intent
     }
 

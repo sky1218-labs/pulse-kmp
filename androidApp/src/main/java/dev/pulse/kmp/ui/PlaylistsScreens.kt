@@ -445,6 +445,7 @@ fun PlaylistDetailScreen(viewModel: AppViewModel, playlistId: String, onNavigate
                                 isCurrent = currentPlayback.first == track.id,
                                 isPlaying = isPlayingNow && currentPlayback.first == track.id,
                                 menuLabel = viewModel.translate("menu"),
+                                nowPlayingLabel = viewModel.translate("nowPlaying"),
                                 onClick = { viewModel.playTrack(track, reorderedTracks); onOpenPlayer() },
                                 onMenu = { menuTrack = track },
                             )
@@ -528,6 +529,7 @@ fun FavoritesScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onOpenP
                         isCurrent = currentPlayback.first == track.id,
                         isPlaying = isPlayingNow && currentPlayback.first == track.id,
                         menuLabel = viewModel.translate("menu"),
+                        nowPlayingLabel = viewModel.translate("nowPlaying"),
                         modifier = Modifier.animateItem(),
                         onClick = { viewModel.playTrack(track, tracks); onOpenPlayer() },
                         onMenu = { menuTrack = track },

@@ -18,6 +18,12 @@ object PlaybackGuardLogic {
     fun clampedSkipMsFromMs(milliseconds: Long): Long =
         milliseconds.coerceIn(MIN_SKIP_SECONDS * 1_000L, MAX_SKIP_SECONDS * 1_000L)
 
+    // Seeking past the end ends the track and clears its saved
+    // position; an unknown duration only bounds the target below.
+    fun clampedSeekTargetMs(targetMs: Long, durationMs: Long): Long =
+        if (durationMs > 0L) targetMs.coerceIn(0L, durationMs)
+        else targetMs.coerceAtLeast(0L)
+
     // Playback must run this long before the error-skip budget refills;
     // a track that merely reaches READY and then errors again has not
     // proved the queue is healthy.

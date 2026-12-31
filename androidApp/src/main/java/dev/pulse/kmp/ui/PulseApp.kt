@@ -383,9 +383,19 @@ private fun UpdateFlowDialog(viewModel: AppViewModel) {
     }
     androidx.compose.runtime.LaunchedEffect(state, canInstall) {
         val downloaded = state as? UpdateState.Downloaded
-        if (downloaded != null && canInstall && installLaunchedFor != downloaded.info.version) {
-            installLaunchedFor = downloaded.info.version
-            viewModel.updateInstallIntent()?.let { context.startActivity(it) }
+        if (downloaded == null) {
+            // Leaving Downloaded (dismissed, re-checking) re-arms the
+            // auto-launch, so a fresh download of the same version can
+            // open the installer again instead of only the button.
+            installLaunchedFor = null
+        } else {
+            // File identity, not just version: a re-downloaded package
+            // counts as new even when the version string is unchanged.
+            val downloadKey = downloaded.info.version + "@" + downloaded.file.lastModified()
+            if (canInstall && installLaunchedFor != downloadKey) {
+                installLaunchedFor = downloadKey
+                viewModel.updateInstallIntent()?.let { context.startActivity(it) }
+            }
         }
     }
 
@@ -457,7 +467,7 @@ private fun UpdateFlowDialog(viewModel: AppViewModel) {
                     PulseTextButton(
                         kind = HapticKind.CONFIRM,
                         onClick = {
-                            installLaunchedFor = updateState.info.version
+                            installLaunchedFor = updateState.info.version + "@" + updateState.file.lastModified()
                             viewModel.updateInstallIntent()?.let { context.startActivity(it) }
                         },
                     ) { Text(viewModel.translate("updateInstall")) }

@@ -1,6 +1,7 @@
 package dev.pulse.kmp
 
 import android.Manifest
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
@@ -27,6 +28,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import dev.pulse.kmp.data.Track
 import dev.pulse.kmp.playback.PlaybackStore
 import dev.pulse.kmp.ui.AppViewModel
 import dev.pulse.kmp.ui.PulseApp
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
 
     private var isNotificationRequestInFlight = false
+    private var isAudioRequestInFlight = false
 
     // Detects a notification grant made in system settings while backgrounded.
     private var wasNotificationGranted = false
@@ -64,11 +67,14 @@ class MainActivity : ComponentActivity() {
         )
 
         hasAudioPermission = checkAudioPermission()
+        isAudioRequestInFlight =
+            savedInstanceState?.getBoolean(KEY_AUDIO_REQUEST_IN_FLIGHT, false) ?: false
 
         deleteLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             viewModel.onDeleteConsentResult(result.resultCode == RESULT_OK)
         }
         permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+            isAudioRequestInFlight = false
             hasAudioPermission = isGranted
             permissionPreferences.edit().putBoolean(KEY_AUDIO_ASKED, true).apply()
             if (isGranted) viewModel.autoScan() // DECISIONS (g)
@@ -92,12 +98,19 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             viewModel.deleteConsent.collectLatest { pending ->
-                if (pending != null) {
+                if (pending == null) {
+                    launchedDeleteConsent = null
+                } else if (pending !== launchedDeleteConsent) {
+                    // Rotation re-emits the same pending consent from the
+                    // surviving ViewModel; launching it again stacks a
+                    // second system dialog over the first.
+                    launchedDeleteConsent = pending
                     try {
                         deleteLauncher.launch(
                             IntentSenderRequest.Builder(pending.first.intentSender).build()
                         )
                     } catch (ignored: IntentSender.SendIntentException) {
+                        launchedDeleteConsent = null
                         viewModel.onDeleteConsentResult(false)
                     }
                 }
@@ -139,7 +152,7 @@ class MainActivity : ComponentActivity() {
             this, audioPermission(),
         )
         if (PermissionPolicy.shouldAutoRequestAudio(hasAudioPermission, hasAskedAudio, shouldShowRationale)) {
-            permissionLauncher.launch(audioPermission())
+            launchAudioPermissionRequest()
         } else {
             maybeRequestNotificationPermission()
         }
@@ -165,10 +178,20 @@ class MainActivity : ComponentActivity() {
             this, audioPermission(),
         )
         when (PermissionPolicy.settingsAction(hasAskedAudio, shouldShowRationale)) {
-            PermissionPolicy.SettingsAction.REQUEST_DIALOG ->
-                permissionLauncher.launch(audioPermission())
+            PermissionPolicy.SettingsAction.REQUEST_DIALOG -> launchAudioPermissionRequest()
             PermissionPolicy.SettingsAction.OPEN_SYSTEM_SETTINGS -> openAppSettings()
         }
+    }
+
+    private fun launchAudioPermissionRequest() {
+        if (isAudioRequestInFlight) return
+        isAudioRequestInFlight = true
+        permissionLauncher.launch(audioPermission())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_AUDIO_REQUEST_IN_FLIGHT, isAudioRequestInFlight)
     }
 
     private fun openAppSettings() {
@@ -228,6 +251,11 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val PERMISSION_PREFS_NAME = "pulse"
         private const val KEY_AUDIO_ASKED = "audioPermissionAsked"
+        private const val KEY_AUDIO_REQUEST_IN_FLIGHT = "audioRequestInFlight"
+
+        // Process-local, survives rotation with the ViewModel's pending
+        // consent; cleared when the pending value clears.
+        private var launchedDeleteConsent: Pair<PendingIntent, Track>? = null
 
         // Do not reuse the old key: it was set before launch, leaving some
         // upgraders flagged-but-never-asked.

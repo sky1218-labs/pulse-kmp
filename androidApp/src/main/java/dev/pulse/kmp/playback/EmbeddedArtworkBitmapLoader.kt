@@ -13,6 +13,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Media-session artwork from embedded pictures only. The artwork URI is
@@ -26,6 +27,11 @@ class EmbeddedArtworkBitmapLoader(context: Context) : BitmapLoader {
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "pulse-artwork-loader").apply { isDaemon = true }
     }
+
+    // Latest wins: fast track switches queue stale extractions ahead
+    // of the current cover on the single thread; superseded requests
+    // complete with null instead of running.
+    private val latestRequestId = AtomicLong(0L)
 
     override fun supportsMimeType(mimeType: String): Boolean =
         mimeType.startsWith("image/")
@@ -50,8 +56,13 @@ class EmbeddedArtworkBitmapLoader(context: Context) : BitmapLoader {
 
     private fun loadAsync(load: () -> Bitmap?): ListenableFuture<Bitmap> {
         val future = SettableFuture.create<Bitmap>()
+        val requestId = latestRequestId.incrementAndGet()
         try {
             executor.execute {
+                if (requestId != latestRequestId.get()) {
+                    future.set(null)
+                    return@execute
+                }
                 // A decode failure must still complete the future, or
                 // the session waits on artwork that will never arrive.
                 val bitmap = try {

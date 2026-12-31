@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.27 — second audit batch: favorites, seek bounds, accessibility (2027-01-01)
+
+- **Notification favorite stays correct.** Toggling favorite from the
+  notification while the app UI is closed no longer races the UI, the
+  heart icon no longer reads the whole library on the main thread,
+  and a failed library read no longer sticks as "not favorite".
+- **Seeking past the end no longer ends the track.** Fast-forward
+  clamps to the track duration instead of jumping past it and
+  clearing the saved position.
+- **Permission and delete dialogs do not stack** when the screen
+  rotates while they are showing.
+- **Artwork keeps up with fast skipping**: stale cover requests are
+  dropped instead of queueing ahead of the current track.
+- **Sleep fade cannot fight the alarm**: an old fade tick no longer
+  overwrites the volume the alarm path restored.
+- **Update installer access narrowed**: only the installer the system
+  picks can read the downloaded update, not every app that handles
+  APK files. Cancelling an install and downloading again now offers
+  the installer again.
+- **Accessibility**: track rows read as one TalkBack stop with a
+  "now playing" state, sliders announce time or percent instead of
+  raw numbers, and the wheel picker announces and follows its value.
+- **Slider drags survive a second finger** and a duration change
+  mid-drag.
+
 ## 1.0.26 — audit fixes: safer updates, steadier playback (2026-12-31)
 
 - **Update downloads are verified before installing.** A downloaded

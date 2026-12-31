@@ -1007,3 +1007,23 @@ add-only（successfulFolders 傳空），自動/ContentObserver/手動重掃
 - 待實機確認：通知/藍牙 seek 秒數、壞檔佇列會停、
   stop-at-end＋壞檔、ASK prompt＋外部 seek、更新安裝預檢、
   快速切歌封面、睡眠淡出到期。
+
+## (bf) 2027-01-01 第二批審計修復（1.0.27）
+
+- 播放：無 UI 收藏 toggle 執行前再查 handler 改派、不存在 trackId
+  不整庫 save、favoriteIdsFromDisk 失敗不 cache 空集合；
+  refreshMediaButtons 只讀 cache＋背景預熱；seekTo/seekBy 以
+  PlaybackGuardLogic.clampedSeekTargetMs clamp（+2 測試）；
+  MainActivity 音訊權限 in-flight guard 跨旋轉、deleteConsent
+  同一 pending 不重複 launch；封面 loader latest-wins（被取代
+  以 null 完成）；睡眠 fade 帶 generation，alarm 還原音量後
+  舊 tick 不覆寫。
+- UI：PlayerScreen 改 hasPlayIntent 語意＋initialValue 現值；
+  installIntent 移除逐 handler grantUriPermission（只留 intent
+  flag＋ClipData，OEM 待實機驗）；PulseThinSlider 綁 down
+  pointer id、valueRange 變更不重啟手勢；TrackRow/slider/
+  WheelPicker 無障礙語意；同版本取消安裝後重下再跳安裝器。
+- 資料層＋CI/文件待議清單（be）本次仍未實作：該實作線被系統
+  安全檢查中止且不得重跑，清單保留待議，不假裝完成。
+- 待實機確認：通知愛心冷啟動、權限/刪檔對話框旋轉、快速切歌
+  通知封面、TalkBack 播報、slider 多指、更新安裝授權收窄。

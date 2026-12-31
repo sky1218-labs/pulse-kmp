@@ -119,6 +119,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 
 private const val MAX_ARTWORK_PX = 512
 private const val MAX_ARTWORK_CACHE_ENTRIES = 256
@@ -472,6 +473,7 @@ fun TrackRow(
     isCurrent: Boolean,
     isPlaying: Boolean = false,
     menuLabel: String = "menu",
+    nowPlayingLabel: String = "",
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onMenu: () -> Unit,
@@ -486,28 +488,45 @@ fun TrackRow(
             .padding(horizontal = PulseTokens.Space4),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ArtworkImage(track.playableUri, PulseTokens.TrackArtSize.value.toInt())
-        Spacer(Modifier.width(PulseTokens.Space3))
-        Column(Modifier.weight(1f)) {
-            Text(
-                track.displayTitle,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isCurrent) pulsePalette.accentLight else pulsePalette.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                listOf(track.artist, formatDuration(track.durationMs)).filter { it.isNotBlank() }.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall.tabular,
-                color = pulsePalette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (isCurrent && isPlaying) {
-            EqualizerBars(PulseTokens.Accent)
-            Spacer(Modifier.width(PulseTokens.Space2))
+        // One TalkBack stop for the track itself; the menu button stays
+        // a separate stop outside this merged region.
+        Row(
+            Modifier
+                .weight(1f)
+                .semantics(mergeDescendants = true) {
+                    this.contentDescription = listOf(
+                        track.displayTitle,
+                        track.artist,
+                        formatDuration(track.durationMs),
+                        if (isCurrent && isPlaying) nowPlayingLabel else "",
+                    ).filter { it.isNotBlank() }.joinToString(", ")
+                    this.selected = isCurrent
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ArtworkImage(track.playableUri, PulseTokens.TrackArtSize.value.toInt())
+            Spacer(Modifier.width(PulseTokens.Space3))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.displayTitle,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isCurrent) pulsePalette.accentLight else pulsePalette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    listOf(track.artist, formatDuration(track.durationMs)).filter { it.isNotBlank() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.tabular,
+                    color = pulsePalette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isCurrent && isPlaying) {
+                EqualizerBars(PulseTokens.Accent)
+                Spacer(Modifier.width(PulseTokens.Space2))
+            }
         }
         PulseIconButton(onClick = { onMenu() }) {
             Icon(Icons.Filled.MoreVert, contentDescription = menuLabel, tint = pulsePalette.textMuted)
@@ -536,12 +555,24 @@ fun WheelPicker(
             .distinctUntilChanged()
             .collect { index ->
                 if (index in 0..maxValue) {
-                    // Initial emission is not a user move — stay silent.
-                    if (!isFirstEmission) haptics.sliderTick()
-                    isFirstEmission = false
-                    onValueChange(index)
+                    // Initial emission is not a user move: no tick, and
+                    // never write the initial index back over the caller.
+                    if (isFirstEmission) {
+                        isFirstEmission = false
+                    } else {
+                        haptics.sliderTick()
+                        onValueChange(index)
+                    }
                 }
             }
+    }
+    // External value changes roll the wheel to match; user scrolls
+    // already agree with value, so this does not fight the gesture.
+    LaunchedEffect(value) {
+        val target = value.coerceIn(0, maxValue)
+        if (!listState.isScrollInProgress && listState.firstVisibleItemIndex != target) {
+            listState.scrollToItem(target)
+        }
     }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -569,6 +600,10 @@ fun WheelPicker(
                     val isSelected = index == value
                     Box(
                         Modifier.fillMaxWidth().height(itemHeight)
+                            .semantics {
+                                this.selected = isSelected
+                                this.contentDescription = label + " " + index.toString()
+                            }
                             // Tap a visible value to roll to it; detent ticks fire as it passes.
                             .pulseClickable(kind = HapticKind.SLIDER_TICK) {
                                 scope.launch { listState.animateScrollToItem(index) }
@@ -636,6 +671,9 @@ fun PulseSeekBar(
     )
 }
 
+// Ranges wider than this are millisecond seek bars, spoken as time.
+private const val SEEK_RANGE_THRESHOLD = 10f
+
 /**
  * Thin-line slider core (DECISIONS (q), (r)) on foundation gestures, since
  * M3 Slider APIs are deprecated/drifting. Commit-on-release; TalkBack via semantics.
@@ -655,10 +693,13 @@ private fun PulseThinSlider(
     // Tick on grab/release only — never while scrubbing.
     val haptics = rememberPulseHaptics()
     val hapticsState = androidx.compose.runtime.rememberUpdatedState(haptics)
-    // Gesture is keyed only by valueRange; latest callbacks avoid stale captures.
+    // Gesture is unkeyed; latest callbacks and range avoid stale captures.
     val onValueChangeState = androidx.compose.runtime.rememberUpdatedState(onValueChange)
     val onFinishedState = androidx.compose.runtime.rememberUpdatedState(onValueChangeFinished)
     val onCancelledState = androidx.compose.runtime.rememberUpdatedState(onValueChangeCancelled)
+    // Range read through updated state so a duration change mid-drag
+    // does not restart the gesture and cancel the scrub.
+    val valueRangeState = androidx.compose.runtime.rememberUpdatedState(valueRange)
     var isDragging by remember { mutableStateOf(false) }
     val trackHeight by animateDpAsState(
         targetValue = if (isDragging) PulseTokens.SeekTrackHeightActive else PulseTokens.SeekTrackHeight,
@@ -685,6 +726,12 @@ private fun PulseThinSlider(
             .height(PulseTokens.MinTouchTarget)
             .semantics {
                 if (contentDescription != null) this.contentDescription = contentDescription
+                // Speak time or percent, not raw milliseconds/floats.
+                this.stateDescription = if (rangeSpan > SEEK_RANGE_THRESHOLD) {
+                    formatDuration(value.toLong()) + " / " + formatDuration(valueRange.endInclusive.toLong())
+                } else {
+                    (fraction * 100f).toInt().toString() + "%"
+                }
                 progressBarRangeInfo = ProgressBarRangeInfo(
                     current = value.coerceIn(valueRange.start, valueRange.endInclusive),
                     range = valueRange,
@@ -704,13 +751,15 @@ private fun PulseThinSlider(
                 if (!enabled) {
                     Modifier
                 } else {
-                    Modifier.pointerInput(valueRange) {
+                    Modifier.pointerInput(Unit) {
                         fun report(x: Float) {
                             // Map x via thumb-centre travel so thumb tracks finger.
                             val thumbPx = PulseTokens.SeekThumbSizeActive.toPx()
                             val usableWidthPx = (size.width - thumbPx).coerceAtLeast(1f)
                             val fraction = ((x - thumbPx / 2f) / usableWidthPx).coerceIn(0f, 1f)
-                            onValueChangeState.value(rangeStart + fraction * rangeSpan)
+                            val latestRange = valueRangeState.value
+                            val latestSpan = (latestRange.endInclusive - latestRange.start).coerceAtLeast(0.0001f)
+                            onValueChangeState.value(latestRange.start + fraction * latestSpan)
                         }
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -723,7 +772,7 @@ private fun PulseThinSlider(
                                 var change = down
                                 while (!hasStarted) {
                                     val event = awaitPointerEvent()
-                                    change = event.changes.firstOrNull() ?: return@awaitEachGesture
+                                    change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                                     if (change.changedToUpIgnoreConsumed() && change.isConsumed) {
                                         // System cancelled: no tap report, no finished callback.
                                         return@awaitEachGesture
@@ -753,7 +802,7 @@ private fun PulseThinSlider(
                                 if (change.pressed) {
                                     while (true) {
                                         val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull() ?: break
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                         if (change.changedToUpIgnoreConsumed() && change.isConsumed) {
                                             isCancelled = true
                                             break
