@@ -15,6 +15,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import dev.pulse.kmp.data.Favorites
 import dev.pulse.kmp.data.LibraryRepository
@@ -792,6 +793,7 @@ object PlaybackStore {
     @Volatile var skipBackwardMs: Long = 10_000L
         private set
 
+    @OptIn(UnstableApi::class)
     fun updateSkipPreferences(forwardSeconds: Int, backwardSeconds: Int) {
         skipForwardMs = PlaybackGuardLogic.clampedSkipMs(forwardSeconds)
         skipBackwardMs = PlaybackGuardLogic.clampedSkipMs(backwardSeconds)
