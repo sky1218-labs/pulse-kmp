@@ -74,6 +74,7 @@ data class PlaybackSnapshot(
 
 // Process-local playback state. The sleep deadline is enforced here
 // (persisted + AlarmManager), never on a UI timer.
+@OptIn(UnstableApi::class)
 object PlaybackStore {
 
     private const val TAG = "PulsePlaybackStore"
@@ -793,7 +794,6 @@ object PlaybackStore {
     @Volatile var skipBackwardMs: Long = 10_000L
         private set
 
-    @OptIn(UnstableApi::class)
     fun updateSkipPreferences(forwardSeconds: Int, backwardSeconds: Int) {
         skipForwardMs = PlaybackGuardLogic.clampedSkipMs(forwardSeconds)
         skipBackwardMs = PlaybackGuardLogic.clampedSkipMs(backwardSeconds)
