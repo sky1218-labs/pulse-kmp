@@ -44,12 +44,12 @@ class FixtureSeederTest {
         assertEquals("fmt ", bytes.decodeToString(12, 16))
         assertEquals("data", bytes.decodeToString(36, 40))
         assertEquals(36 + expectedDataBytes, readLittleEndianInt(bytes, 4))
-        assertEquals(1, readLittleEndianShort(bytes, 20)) // PCM
-        assertEquals(1, readLittleEndianShort(bytes, 22)) // mono
+        assertEquals(1, readLittleEndianShort(bytes, 20).toInt()) // PCM
+        assertEquals(1, readLittleEndianShort(bytes, 22).toInt()) // mono
         assertEquals(FixtureSeeder.SAMPLE_RATE_HZ, readLittleEndianInt(bytes, 24))
         assertEquals(FixtureSeeder.SAMPLE_RATE_HZ * 2, readLittleEndianInt(bytes, 28)) // byte rate
-        assertEquals(2, readLittleEndianShort(bytes, 32)) // block align
-        assertEquals(16, readLittleEndianShort(bytes, 34)) // bits per sample
+        assertEquals(2, readLittleEndianShort(bytes, 32).toInt()) // block align
+        assertEquals(16, readLittleEndianShort(bytes, 34).toInt()) // bits per sample
         assertEquals(expectedDataBytes, readLittleEndianInt(bytes, 40))
     }
 

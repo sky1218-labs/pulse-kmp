@@ -117,7 +117,7 @@ agent_ok seed_fixtures
 for attempt in $(seq 1 18); do
   agent_ok scan
   sleep 5
-  if agent state && python3 -c "import json,sys; d=json.load(open('agent-last.json')); sys.exit(0 if d.get('trackCount',0) >= 5 else 1)"; then
+  if agent --es cmd state && python3 -c "import json,sys; d=json.load(open('agent-last.json')); sys.exit(0 if d.get('trackCount',0) >= 5 else 1)"; then
     break
   fi
   [ "$attempt" = 18 ] && fail "trackCount>=5 after seed+scan"
