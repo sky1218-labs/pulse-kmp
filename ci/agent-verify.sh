@@ -45,7 +45,12 @@ code, data = match.group(1), match.group(2)
 payload = {}
 if data:
     try:
-        payload = json.loads(json.loads("\"" + data + "\""))
+        # am prints resultData unescaped inside data="..."; some
+        # versions escape it, so accept both shapes.
+        try:
+            payload = json.loads(data)
+        except Exception:
+            payload = json.loads(json.loads("\"" + data + "\""))
     except Exception as error:
         sys.stderr.write("bad resultData JSON: %s\nraw: %s\n" % (error, raw))
         print("parse-error")

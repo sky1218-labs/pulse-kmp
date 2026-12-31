@@ -7,14 +7,16 @@ import org.junit.Test
 class AgentCommandParserTest {
 
     private fun parsed(cmd: String?, extras: Map<String, Any?> = emptyMap()): AgentCommand {
-        val result = AgentCommandParser.parse(cmd, extras)
-        assertTrue(result is AgentCommandParser.Result.Success, "expected success for $cmd, got $result")
-        return result.command
+        return when (val result = AgentCommandParser.parse(cmd, extras)) {
+            is AgentCommandParser.Result.Success -> result.command
+            is AgentCommandParser.Result.Failure ->
+                throw AssertionError("expected success for $cmd, got $result")
+        }
     }
 
     private fun rejected(cmd: String?, extras: Map<String, Any?> = emptyMap()) {
         val result = AgentCommandParser.parse(cmd, extras)
-        assertTrue(result is AgentCommandParser.Result.Failure, "expected failure for $cmd, got $result")
+        assertTrue("expected failure for $cmd, got $result", result is AgentCommandParser.Result.Failure)
     }
 
     @Test
