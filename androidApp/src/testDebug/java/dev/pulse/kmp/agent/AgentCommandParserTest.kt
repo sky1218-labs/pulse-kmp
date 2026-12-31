@@ -22,6 +22,7 @@ class AgentCommandParserTest {
     @Test
     fun simpleCommandsParse() {
         assertEquals(AgentCommand.Ping, parsed("ping"))
+        assertEquals(AgentCommand.Help, parsed("help"))
         assertEquals(AgentCommand.Back, parsed("back"))
         assertEquals(AgentCommand.Play, parsed("play"))
         assertEquals(AgentCommand.Pause, parsed("pause"))
@@ -55,6 +56,13 @@ class AgentCommandParserTest {
         rejected("nav", mapOf("screen" to "admin"))
         rejected("nav", mapOf("screen" to 3))
         rejected("nav", mapOf("screen" to ""))
+        assertEquals(
+            AgentCommand.Navigate("playlist:p_123_ab-cd"),
+            parsed("nav", mapOf("screen" to "playlist:p_123_ab-cd")),
+        )
+        rejected("nav", mapOf("screen" to "playlist:"))
+        rejected("nav", mapOf("screen" to "playlist:../etc"))
+        rejected("nav", mapOf("screen" to "playlist:a b"))
     }
 
     @Test
@@ -142,10 +150,126 @@ class AgentCommandParserTest {
             AgentCommand.SetSetting("stop_at_track_end", true),
             parsed("set_setting", mapOf("key" to "stop_at_track_end", "value" to true)),
         )
-        rejected("set_setting", mapOf("key" to "locale", "value" to "en"))
+        assertEquals(
+            AgentCommand.SetSetting("locale", "en"),
+            parsed("set_setting", mapOf("key" to "locale", "value" to "en")),
+        )
+        assertEquals(
+            AgentCommand.SetSetting("locale", "zh-CN"),
+            parsed("set_setting", mapOf("key" to "locale", "value" to "zh-CN")),
+        )
+        rejected("set_setting", mapOf("key" to "locale", "value" to "fr"))
+        rejected("set_setting", mapOf("key" to "locale", "value" to 3))
+        assertEquals(
+            AgentCommand.SetSetting("dark_mode", true),
+            parsed("set_setting", mapOf("key" to "dark_mode", "value" to true)),
+        )
+        assertEquals(
+            AgentCommand.SetSetting("dark_mode", "system"),
+            parsed("set_setting", mapOf("key" to "dark_mode", "value" to "system")),
+        )
+        rejected("set_setting", mapOf("key" to "dark_mode", "value" to "auto"))
+        assertEquals(
+            AgentCommand.SetSetting("default_speed", 1.5f),
+            parsed("set_setting", mapOf("key" to "default_speed", "value" to 1.5f)),
+        )
+        assertEquals(
+            AgentCommand.SetSetting("default_speed", 2.0f),
+            parsed("set_setting", mapOf("key" to "default_speed", "value" to 99f)),
+        )
+        rejected("set_setting", mapOf("key" to "default_speed", "value" to "fast"))
+        assertEquals(
+            AgentCommand.SetSetting("default_volume", 0.25f),
+            parsed("set_setting", mapOf("key" to "default_volume", "value" to 0.25)),
+        )
+        assertEquals(
+            AgentCommand.SetSetting("default_volume", 1.0f),
+            parsed("set_setting", mapOf("key" to "default_volume", "value" to 7)),
+        )
+        assertEquals(
+            AgentCommand.SetSetting("sleep_fade_out", false),
+            parsed("set_setting", mapOf("key" to "sleep_fade_out", "value" to "false")),
+        )
+        rejected("set_setting", mapOf("key" to "sleep_fade_out", "value" to 1))
+        assertEquals(
+            AgentCommand.SetSetting("sleep_fade_seconds", 30),
+            parsed("set_setting", mapOf("key" to "sleep_fade_seconds", "value" to 999)),
+        )
+        assertEquals(
+            AgentCommand.SetSetting("sleep_fade_seconds", 0),
+            parsed("set_setting", mapOf("key" to "sleep_fade_seconds", "value" to -3)),
+        )
         rejected("set_setting", mapOf("key" to "skip_forward_seconds", "value" to "soon"))
         rejected("set_setting", mapOf("key" to "auto_resume", "value" to 1))
         rejected("set_setting", mapOf("value" to 1))
+    }
+
+    @Test
+    fun queueAndPlaylistManagementCommandsValidate() {
+        assertEquals(
+            AgentCommand.PlayNext(trackId = "t1"),
+            parsed("play_next", mapOf("track_id" to "t1")),
+        )
+        assertEquals(
+            AgentCommand.PlayNext(title = "Song"),
+            parsed("play_next", mapOf("title" to "Song")),
+        )
+        rejected("play_next")
+        rejected("play_next", mapOf("track_id" to "t1", "title" to "Song"))
+        rejected("play_next", mapOf("track_id" to ""))
+        assertEquals(
+            AgentCommand.QueueAdd(trackId = "t2"),
+            parsed("queue_add", mapOf("track_id" to "t2")),
+        )
+        assertEquals(
+            AgentCommand.QueueAdd(title = "Song"),
+            parsed("queue_add", mapOf("title" to "Song")),
+        )
+        rejected("queue_add")
+        rejected("queue_add", mapOf("title" to "  "))
+        assertEquals(
+            AgentCommand.PlaylistRename("p1", "New"),
+            parsed("playlist_rename", mapOf("playlist_id" to "p1", "name" to "New")),
+        )
+        rejected("playlist_rename", mapOf("playlist_id" to "p1"))
+        rejected("playlist_rename", mapOf("playlist_id" to "p1", "name" to " "))
+        assertEquals(
+            AgentCommand.PlaylistDelete("p1"),
+            parsed("playlist_delete", mapOf("playlist_id" to "p1")),
+        )
+        rejected("playlist_delete")
+        assertEquals(
+            AgentCommand.PlaylistRemove("p1", "t1"),
+            parsed("playlist_remove", mapOf("playlist_id" to "p1", "track_id" to "t1")),
+        )
+        rejected("playlist_remove", mapOf("playlist_id" to "p1"))
+        assertEquals(AgentCommand.AnswerResume(true), parsed("answer_resume", mapOf("jump" to true)))
+        assertEquals(
+            AgentCommand.AnswerResume(false),
+            parsed("answer_resume", mapOf("jump" to "false")),
+        )
+        rejected("answer_resume")
+        rejected("answer_resume", mapOf("jump" to "yes"))
+        assertEquals(AgentCommand.JumpQueue(3), parsed("jump_queue", mapOf("index" to 3)))
+        rejected("jump_queue", mapOf("index" to -1))
+        rejected("jump_queue", mapOf("index" to "x"))
+        rejected("jump_queue")
+    }
+
+    @Test
+    fun helpListsEveryCommandName() {
+        assertEquals(36, AgentCommandParser.COMMAND_NAMES.size)
+        assertEquals(
+            AgentCommandParser.COMMAND_NAMES.size,
+            AgentCommandParser.COMMAND_NAMES.toSet().size,
+        )
+        for (name in AgentCommandParser.COMMAND_NAMES) {
+            assertTrue("help name must parse or fail on params only: $name",
+                AgentCommandParser.parse(name, emptyMap()).let {
+                    it is AgentCommandParser.Result.Success ||
+                        (it is AgentCommandParser.Result.Failure && !it.message.startsWith("unknown cmd"))
+                })
+        }
     }
 
     @Test

@@ -35,12 +35,30 @@ object AgentStateDump {
             "speed" to viewModel.speed.value,
             "volume" to viewModel.volume.value,
             "favoriteCount" to tracks.count { it.favorite },
+            "hasResumePrompt" to (viewModel.resumePrompt.value != null),
+            "queueTrackIds" to queue.take(MAX_QUEUE_TRACK_IDS).map { it.id },
+            "settings" to AgentJson.Raw(
+                AgentJson.obj(
+                    "skipForwardSeconds" to settings.skipForwardSeconds,
+                    "skipBackwardSeconds" to settings.skipBackwardSeconds,
+                    "darkMode" to (settings.darkMode ?: "system"),
+                    "locale" to settings.locale,
+                    "autoResume" to settings.autoResume,
+                    "hapticsEnabled" to settings.hapticsEnabled,
+                    "defaultSpeed" to settings.defaultPlaybackSpeed,
+                    "defaultVolume" to settings.defaultVolume,
+                    "sleepFadeOutEnabled" to settings.sleepTimerFadeOutEnabled,
+                    "sleepFadeOutSeconds" to settings.sleepTimerFadeOutSeconds,
+                ),
+            ),
             "playlistCount" to viewModel.playlists.value.size,
             "sleepDeadlineMs" to viewModel.sleepDeadline.value,
             "scanState" to scanStateName(viewModel.scanState.value),
             "error" to snapshot.error,
         )
     }
+
+    private const val MAX_QUEUE_TRACK_IDS = 100
 
     fun scanStateName(scanState: ScanState): String = when (scanState) {
         is ScanState.Idle -> "idle"

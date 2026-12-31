@@ -3,6 +3,7 @@ package dev.pulse.kmp.agent
 /** One validated agent command; the receiver only ever executes these. */
 sealed interface AgentCommand {
     data object Ping : AgentCommand
+    data object Help : AgentCommand
     data class Navigate(val screen: String) : AgentCommand
     data object Back : AgentCommand
     data object Play : AgentCommand
@@ -27,6 +28,13 @@ sealed interface AgentCommand {
     data object Playlists : AgentCommand
     data class PlaylistCreate(val name: String) : AgentCommand
     data class PlaylistAdd(val playlistId: String, val trackId: String) : AgentCommand
+    data class PlayNext(val trackId: String? = null, val title: String? = null) : AgentCommand
+    data class QueueAdd(val trackId: String? = null, val title: String? = null) : AgentCommand
+    data class PlaylistRename(val playlistId: String, val name: String) : AgentCommand
+    data class PlaylistDelete(val playlistId: String) : AgentCommand
+    data class PlaylistRemove(val playlistId: String, val trackId: String) : AgentCommand
+    data class AnswerResume(val isJump: Boolean) : AgentCommand
+    data class JumpQueue(val index: Int) : AgentCommand
     data class SetSetting(val key: String, val value: Any) : AgentCommand
     data class SleepTimer(val minutes: Int) : AgentCommand
     data object Scan : AgentCommand
@@ -56,6 +64,22 @@ object AgentCommandParser {
         "stop_at_track_end",
         "auto_resume",
         "haptics",
+        "dark_mode",
+        "locale",
+        "default_speed",
+        "default_volume",
+        "sleep_fade_out",
+        "sleep_fade_seconds",
+    )
+    val LOCALES = setOf("zh-TW", "zh-CN", "en")
+    val COMMAND_NAMES = listOf(
+        "ping", "help", "nav", "back", "play", "pause", "toggle", "next", "prev",
+        "play_track", "seek_to", "seek_by", "set_repeat", "set_shuffle",
+        "set_speed", "set_volume", "queue", "favorite_toggle", "favorites",
+        "playlists", "playlist_create", "playlist_add", "play_next", "queue_add",
+        "playlist_rename", "playlist_delete", "playlist_remove", "answer_resume",
+        "jump_queue", "set_setting", "sleep_timer", "scan", "seed_fixtures",
+        "clear_fixtures", "state", "reset_state",
     )
     val RESET_SCOPES = setOf("positions", "favorites")
 
@@ -65,11 +89,13 @@ object AgentCommandParser {
     const val MAX_SKIP_SECONDS = 120
     const val MIN_SPEED = 0.5f
     const val MAX_SPEED = 2.0f
+    const val MAX_SLEEP_FADE_SECONDS = 30
 
     fun parse(cmd: String?, extras: Map<String, Any?>): Result {
         if (cmd.isNullOrBlank()) return failure("missing cmd")
         return when (cmd) {
             "ping" -> success(AgentCommand.Ping)
+            "help" -> success(AgentCommand.Help)
             "back" -> success(AgentCommand.Back)
             "play" -> success(AgentCommand.Play)
             "pause" -> success(AgentCommand.Pause)
@@ -110,6 +136,22 @@ object AgentCommandParser {
                 ?.let { success(AgentCommand.PlaylistCreate(it)) }
                 ?: failure("playlist_create needs non-blank name")
             "playlist_add" -> parsePlaylistAdd(extras)
+            "play_next" -> parseTrackSelector(extras, "play_next") { id, title ->
+                AgentCommand.PlayNext(id, title)
+            }
+            "queue_add" -> parseTrackSelector(extras, "queue_add") { id, title ->
+                AgentCommand.QueueAdd(id, title)
+            }
+            "playlist_rename" -> parsePlaylistRename(extras)
+            "playlist_delete" -> stringExtra(extras, "playlist_id")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { success(AgentCommand.PlaylistDelete(it)) }
+                ?: failure("playlist_delete needs playlist_id")
+            "playlist_remove" -> parsePlaylistRemove(extras)
+            "answer_resume" -> booleanExtra(extras, "jump")
+                ?.let { success(AgentCommand.AnswerResume(it)) }
+                ?: failure("answer_resume needs boolean jump")
+            "jump_queue" -> parseJumpQueue(extras)
             "set_setting" -> parseSetSetting(extras)
             "sleep_timer" -> parseSleepTimer(extras)
             "reset_state" -> stringExtra(extras, "scope")
@@ -122,11 +164,57 @@ object AgentCommandParser {
 
     private fun parseNavigate(extras: Map<String, Any?>): Result {
         val screen = stringExtra(extras, "screen")
-        return if (screen != null && screen in SCREENS) {
+        // Playlist detail routes as playlist:<id>; ids are p_<...>
+        // with word characters and dashes only.
+        val isPlaylistDetail = screen != null &&
+            screen.startsWith("playlist:") &&
+            screen.removePrefix("playlist:").matches(Regex("[A-Za-z0-9_-]+"))
+        return if (screen != null && (screen in SCREENS || isPlaylistDetail)) {
             success(AgentCommand.Navigate(screen))
         } else {
-            failure("nav screen must be one of $SCREENS")
+            failure("nav screen must be one of $SCREENS or playlist:<id>")
         }
+    }
+
+    private fun parseTrackSelector(
+        extras: Map<String, Any?>,
+        commandName: String,
+        build: (String?, String?) -> AgentCommand,
+    ): Result {
+        val trackId = stringExtra(extras, "track_id")
+        val title = stringExtra(extras, "title")
+        val selectorCount = listOf(trackId != null, title != null).count { it }
+        if (selectorCount != 1) return failure("$commandName needs exactly one of track_id/title")
+        if (trackId != null && trackId.isBlank()) return failure("$commandName track_id must be non-blank")
+        if (title != null && title.isBlank()) return failure("$commandName title must be non-blank")
+        return success(build(trackId, title))
+    }
+
+    private fun parsePlaylistRename(extras: Map<String, Any?>): Result {
+        val playlistId = stringExtra(extras, "playlist_id")
+        val name = stringExtra(extras, "name")
+        return if (!playlistId.isNullOrBlank() && !name.isNullOrBlank()) {
+            success(AgentCommand.PlaylistRename(playlistId, name))
+        } else {
+            failure("playlist_rename needs playlist_id and non-blank name")
+        }
+    }
+
+    private fun parsePlaylistRemove(extras: Map<String, Any?>): Result {
+        val playlistId = stringExtra(extras, "playlist_id")
+        val trackId = stringExtra(extras, "track_id")
+        return if (!playlistId.isNullOrBlank() && !trackId.isNullOrBlank()) {
+            success(AgentCommand.PlaylistRemove(playlistId, trackId))
+        } else {
+            failure("playlist_remove needs playlist_id and track_id")
+        }
+    }
+
+    private fun parseJumpQueue(extras: Map<String, Any?>): Result {
+        val index = longExtra(extras, "index")
+            ?: return failure("jump_queue needs numeric index")
+        if (index < 0 || index > Int.MAX_VALUE) return failure("jump_queue index out of range")
+        return success(AgentCommand.JumpQueue(index.toInt()))
     }
 
     private fun parsePlayTrack(extras: Map<String, Any?>): Result {
@@ -170,6 +258,40 @@ object AgentCommandParser {
             ?: return failure("set_setting needs key")
         if (key !in SETTING_KEYS) return failure("set_setting key must be one of $SETTING_KEYS")
         return when (key) {
+            "locale" -> {
+                val locale = stringExtra(extras, "value")
+                if (locale != null && locale in LOCALES) {
+                    success(AgentCommand.SetSetting(key, locale))
+                } else {
+                    failure("set_setting locale must be one of $LOCALES")
+                }
+            }
+            "dark_mode" -> {
+                // Boolean forces dark/light; "system" clears the override.
+                val isDark = booleanExtra(extras, "value")
+                when {
+                    isDark != null -> success(AgentCommand.SetSetting(key, isDark))
+                    stringExtra(extras, "value") == "system" ->
+                        success(AgentCommand.SetSetting(key, "system"))
+                    else -> failure("set_setting dark_mode needs boolean value or system")
+                }
+            }
+            "default_speed" -> floatExtra(extras, "value")
+                ?.let { success(AgentCommand.SetSetting(key, it.coerceIn(MIN_SPEED, MAX_SPEED))) }
+                ?: failure("set_setting default_speed needs numeric value")
+            "default_volume" -> floatExtra(extras, "value")
+                ?.let { success(AgentCommand.SetSetting(key, it.coerceIn(0f, 1f))) }
+                ?: failure("set_setting default_volume needs numeric value")
+            "sleep_fade_seconds" -> {
+                val seconds = longExtra(extras, "value")
+                    ?: return failure("set_setting sleep_fade_seconds needs numeric value")
+                success(
+                    AgentCommand.SetSetting(
+                        key,
+                        seconds.coerceIn(0L, MAX_SLEEP_FADE_SECONDS.toLong()).toInt(),
+                    ),
+                )
+            }
             "skip_forward_seconds", "skip_backward_seconds" -> {
                 val seconds = longExtra(extras, "value")
                     ?: return failure("set_setting $key needs numeric value")

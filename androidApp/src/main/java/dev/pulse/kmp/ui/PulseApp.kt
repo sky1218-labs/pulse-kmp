@@ -162,7 +162,9 @@ fun PulseApp(
                 "favorites" -> Screen.Favorites
                 "scanner" -> Screen.Scanner
                 "settings" -> Screen.Settings
-                else -> null
+                else -> name.removePrefix("playlist:")
+                    .takeIf { name.startsWith("playlist:") && it.isNotBlank() }
+                    ?.let { Screen.PlaylistDetail(it) }
             }
             if (target == null) {
                 false

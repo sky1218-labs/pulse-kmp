@@ -1058,3 +1058,10 @@ add-only（successfulFolders 傳空），自動/ContentObserver/手動重掃
   斷言、release 裝上送 ping 必須無反應（正反對照）。
 - 本變更不升版號（debug-only＋行為中性 testTag），下個
   release 自然帶入；release 只多 seam/testTag 極小 delta，發版時核對。
+- 2027-01-01 全面覆蓋擴充（sky 明示）：指令 28→36（help/
+  play_next/queue_add/jump_queue/playlist_rename/delete/remove/
+  answer_resume，nav 支援 playlist:<id>，set_setting 白名單
+  擴至 11 key，state 加 settings 摘要/resumePrompt/佇列 ids）；
+  agent-verify 改為每指令至少實送一次＋斷言＋負向測試，
+  結尾 COVERAGE 計數缺任一即紅燈；testTag 補歌單/設定/
+  scanner/player 收藏。

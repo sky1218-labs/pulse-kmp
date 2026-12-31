@@ -301,7 +301,8 @@ fun PlayerScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit) {
                         onClick = { viewModel.toggleFavorite(track.id) },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .size(PulseTokens.MinTouchTarget),
+                            .size(PulseTokens.MinTouchTarget)
+                            .testTag("player_favorite"),
                     ) {
                         Icon(
                             if (libraryTrack.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,

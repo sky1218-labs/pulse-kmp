@@ -177,10 +177,13 @@ currentTitle/isPlaying/positionMs/durationMs/favoriteCount
 
 | 指令 | 參數 | 說明 |
 |---|---|---|
-| `ping` | — | 健康檢查（版本、目前 screen） |
-| `nav` / `back` | `screen=home\|player\|playlists\|favorites\|scanner\|settings` | 切介面／返回 |
+| `ping` / `help` | — | 健康檢查／全部指令清單 |
+| `answer_resume` | `jump`（boolean） | 回答 resume 提示（無提示回明確結果） |
+| `nav` / `back` | `screen=home\|player\|playlists\|favorites\|scanner\|settings\|playlist:<id>` | 切介面（含歌單詳情）／返回 |
 | `play`/`pause`/`toggle`/`next`/`prev` | — | 播放控制 |
-| `play_track` | `index`（int） | 播曲庫第 index 首 |
+| `play_track` | `index`／`id`／`title` 三選一 | 播指定曲目 |
+| `jump_queue` | `index`（int） | 跳到佇列第 index 首 |
+| `play_next` / `queue_add` | `index`／`id`／`title` 三選一 | 下一首播／加入佇列尾 |
 | `seek_to` / `seek_by` | `position_ms` / `delta_ms`（long） | 跳轉／相對跳轉（clamp） |
 | `set_repeat` | `mode=off\|all\|one` | 循環模式 |
 | `set_shuffle` | `enabled`（boolean） | 隨機播放 |
@@ -188,7 +191,8 @@ currentTitle/isPlaying/positionMs/durationMs/favoriteCount
 | `queue` | — | 佇列 dump |
 | `favorite_toggle` / `favorites` | `id`（可選，預設目前曲目）／— | 切收藏／收藏清單 |
 | `playlists` / `playlist_create` / `playlist_add` | —／`name`／`playlist_id`+`track_id` | 歌單查詢／建立／加歌 |
-| `set_setting` | `key`+`value`（白名單 key） | 改設定 |
+| `playlist_rename` / `playlist_remove` / `playlist_delete` | `playlist_id`+`name`／`playlist_id`+`track_id`／`playlist_id` | 歌單改名／移歌／刪除 |
+| `set_setting` | `key`+`value`（白名單：skip_forward_seconds/skip_backward_seconds/stop_at_track_end/auto_resume/haptics 等，以 `help` 為準） | 改設定 |
 | `sleep_timer` | `minutes`（int，0=取消） | 睡眠定時 |
 | `scan` | — | 觸發媒體掃描（非同步，poll `state`） |
 | `seed_fixtures` / `clear_fixtures` | — | 生成／清除假媒體庫（真音檔走真管線） |
@@ -201,8 +205,10 @@ currentTitle/isPlaying/positionMs/durationMs/favoriteCount
   androidApp/shared/ci 或手動 dispatch）：Pixel 6 API 34
   模擬器裝 debug 版，`ci/agent-verify.sh` 用指令逐介面
   nav + `state` 斷言 + 每頁截圖 `screen-<name>.png`
-  （artifact 保留 14 天），再跑播放/seek/收藏/佇列/模式
-  斷言；最後卸 debug、裝 release，送 `ping` 必須
+  （artifact 保留 14 天），**全部 36 個指令逐一實送並斷言**
+  （含歌單全流程、set_setting 每個白名單 key、未知指令/
+  非法參數負向測試必須回 `result=2`），結尾印
+  `COVERAGE: N/36`，缺任一指令即紅燈；最後卸 debug、裝 release，送 `ping` 必須
   `result=0` 無 data，證明 release 無後門。截圖工作流
   同理：`seed_fixtures` → `nav` 到目標頁 → `screencap`，
   畫面狀態確定可重現。

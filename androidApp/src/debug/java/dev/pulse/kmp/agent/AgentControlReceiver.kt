@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import dev.pulse.kmp.BuildConfig
+import dev.pulse.kmp.data.Track
 import dev.pulse.kmp.ui.AppViewModel
 
 /**
@@ -40,6 +41,18 @@ class AgentControlReceiver : BroadcastReceiver() {
 
     private fun execute(context: Context, cmd: String?, command: AgentCommand) {
         val viewModel = DebugControlSeam.viewModel
+        if (command is AgentCommand.Help) {
+            reply(
+                cmd,
+                ok = true,
+                AgentJson.obj(
+                    "ok" to true,
+                    "commandCount" to AgentCommandParser.COMMAND_NAMES.size,
+                    "commands" to AgentCommandParser.COMMAND_NAMES,
+                ),
+            )
+            return
+        }
         if (command is AgentCommand.Ping) {
             reply(
                 cmd,
@@ -105,7 +118,7 @@ class AgentControlReceiver : BroadcastReceiver() {
 
     private fun dispatch(context: Context, viewModel: AppViewModel, command: AgentCommand): String {
         when (command) {
-            is AgentCommand.Ping -> Unit // handled in execute
+            is AgentCommand.Ping, is AgentCommand.Help -> Unit // handled in execute
             is AgentCommand.Navigate -> {
                 val navigate = DebugControlSeam.onNavigateToScreen
                     ?: throw AgentCommandException("navigation not attached")
@@ -154,10 +167,30 @@ class AgentControlReceiver : BroadcastReceiver() {
             is AgentCommand.PlaylistAdd -> {
                 val track = viewModel.tracks.value.firstOrNull { it.id == command.trackId }
                     ?: throw AgentCommandException("track not found: ${command.trackId}")
-                if (viewModel.playlists.value.none { it.id == command.playlistId }) {
-                    throw AgentCommandException("playlist not found: ${command.playlistId}")
-                }
+                requirePlaylist(viewModel, command.playlistId)
                 viewModel.addToPlaylist(command.playlistId, track)
+            }
+            is AgentCommand.PlayNext ->
+                viewModel.playNext(findTrack(viewModel, command.trackId, command.title))
+            is AgentCommand.QueueAdd ->
+                viewModel.addToQueue(findTrack(viewModel, command.trackId, command.title))
+            is AgentCommand.PlaylistRename -> {
+                requirePlaylist(viewModel, command.playlistId)
+                viewModel.renamePlaylist(command.playlistId, command.name)
+            }
+            is AgentCommand.PlaylistDelete -> {
+                requirePlaylist(viewModel, command.playlistId)
+                viewModel.deletePlaylist(command.playlistId)
+            }
+            is AgentCommand.PlaylistRemove -> {
+                requirePlaylist(viewModel, command.playlistId)
+                viewModel.removeFromPlaylist(command.playlistId, command.trackId)
+            }
+            is AgentCommand.AnswerResume -> viewModel.answerResumePrompt(command.isJump)
+            is AgentCommand.JumpQueue -> {
+                val track = viewModel.queue.value.getOrNull(command.index)
+                    ?: throw AgentCommandException("queue index out of range: ${command.index}")
+                viewModel.jumpToQueueTrack(track)
             }
             is AgentCommand.SetSetting -> setSetting(viewModel, command)
             is AgentCommand.SleepTimer ->
@@ -186,6 +219,26 @@ class AgentControlReceiver : BroadcastReceiver() {
             }
         } ?: throw AgentCommandException("track not found")
         viewModel.playTrack(track, tracks)
+    }
+
+    private fun findTrack(
+        viewModel: AppViewModel,
+        trackId: String?,
+        title: String?,
+    ): Track =
+        viewModel.tracks.value.firstOrNull { track ->
+            if (trackId != null) {
+                track.id == trackId
+            } else {
+                track.displayTitle.equals(title, ignoreCase = true) ||
+                    track.title.equals(title, ignoreCase = true)
+            }
+        } ?: throw AgentCommandException("track not found")
+
+    private fun requirePlaylist(viewModel: AppViewModel, playlistId: String) {
+        if (viewModel.playlists.value.none { it.id == playlistId }) {
+            throw AgentCommandException("playlist not found: $playlistId")
+        }
     }
 
     private fun setRepeat(viewModel: AppViewModel, mode: String) {
@@ -219,6 +272,19 @@ class AgentControlReceiver : BroadcastReceiver() {
                 viewModel.updateSettings { it.copy(autoResume = command.value as Boolean) }
             "haptics" ->
                 viewModel.updateSettings { it.copy(hapticsEnabled = command.value as Boolean) }
+            "dark_mode" -> viewModel.updateSettings {
+                it.copy(darkMode = (command.value as? Boolean))
+            }
+            "locale" ->
+                viewModel.updateSettings { it.copy(locale = command.value as String) }
+            "default_speed" ->
+                viewModel.updateSettings { it.copy(defaultPlaybackSpeed = command.value as Float) }
+            "default_volume" ->
+                viewModel.updateSettings { it.copy(defaultVolume = command.value as Float) }
+            "sleep_fade_out" ->
+                viewModel.updateSettings { it.copy(sleepTimerFadeOutEnabled = command.value as Boolean) }
+            "sleep_fade_seconds" ->
+                viewModel.updateSettings { it.copy(sleepTimerFadeOutSeconds = command.value as Int) }
             // Stop-at-track-end is the sleep end-of-track mode, not a
             // persisted setting; drive it through the same ViewModel
             // entry points the sleep dialog uses.

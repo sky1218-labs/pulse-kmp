@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -211,6 +212,7 @@ fun PlaylistsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onOpenP
                         val interaction = remember { MutableInteractionSource() }
                         Column(
                             Modifier
+                                .testTag("playlist_row")
                                 .pressScale(interaction, pressedScale = 0.98f)
                                 .pulseClickable(interactionSource = interaction, indication = null) { onOpenPlaylist(playlist.id) },
                         ) {
@@ -280,6 +282,7 @@ fun PlaylistsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onOpenP
         PulseFab(
             onClick = { newPlaylistName = ""; isCreateDialogVisible = true },
             modifier = Modifier.align(Alignment.BottomEnd)
+                .testTag("playlists_create")
                 .padding(end = PulseTokens.Space4, bottom = PulseTokens.MiniPlayerClearance + PulseTokens.Space2),
         ) { Icon(Icons.Filled.Add, contentDescription = viewModel.translate("createPlaylist")) }
     }

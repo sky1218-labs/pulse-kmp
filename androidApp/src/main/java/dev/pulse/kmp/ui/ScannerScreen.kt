@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -68,7 +69,7 @@ fun ScannerScreen(
             PulseButton(
                 onClick = { viewModel.rescanLibrary() },
                 enabled = hasAudioPermission && scanState !is ScanState.Scanning,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("scanner_rescan"),
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null)
                 Text(" ${viewModel.translate("rescan")}")

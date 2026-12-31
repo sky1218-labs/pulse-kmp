@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -92,6 +93,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
         val isSystemDarkTheme = isSystemInDarkTheme()
         SwitchRow(
             title = viewModel.translate("darkMode"),
+            testTag = "settings_dark_mode",
             description = viewModel.translate("darkModeDesc"),
             isChecked = settings.darkMode ?: isSystemDarkTheme,
             onToggle = { viewModel.updateSettings { it.copy(darkMode = !(it.darkMode ?: isSystemDarkTheme)) } },
@@ -135,6 +137,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
         )
         SwitchRow(
             title = viewModel.translate("shuffle"),
+            testTag = "settings_shuffle",
             description = "",
             isChecked = settings.shuffleEnabled,
             onToggle = { viewModel.toggleShuffle() },
@@ -142,6 +145,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
         ActionRow(
             icon = Icons.Filled.Repeat,
             title = viewModel.translate("repeatMode"),
+            testTag = "settings_repeat",
             description = when (settings.repeatMode) {
                 "one" -> viewModel.translate("repeatOne")
                 "off" -> viewModel.translate("repeatOff")
@@ -192,6 +196,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
         }
         SwitchRow(
             title = viewModel.translate("autoResume"),
+            testTag = "settings_auto_resume",
             description = viewModel.translate("autoResumeDesc"),
             isChecked = settings.autoResume,
             onToggle = { viewModel.updateSettings { it.copy(autoResume = !it.autoResume) } },
@@ -224,6 +229,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
         SettingsSectionTitle(viewModel.translate("features"))
         SwitchRow(
             title = viewModel.translate("haptics"),
+            testTag = "settings_haptics",
             description = viewModel.translate("hapticsDesc"),
             isChecked = settings.hapticsEnabled,
             onToggle = {
@@ -235,6 +241,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
         )
         SwitchRow(
             title = viewModel.translate("sleepFade"),
+            testTag = "settings_sleep_fade",
             description = viewModel.translate("sleepFadeDesc"),
             isChecked = settings.sleepTimerFadeOutEnabled,
             onToggle = { viewModel.updateSettings { it.copy(sleepTimerFadeOutEnabled = !it.sleepTimerFadeOutEnabled) } },
@@ -251,6 +258,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
         }
         SwitchRow(
             title = viewModel.translate("autoUpdate"),
+            testTag = "settings_auto_update",
             description = viewModel.translate("autoUpdateDesc"),
             isChecked = settings.autoUpdateEnabled,
             onToggle = { viewModel.updateSettings { it.copy(autoUpdateEnabled = !it.autoUpdateEnabled) } },
@@ -509,13 +517,14 @@ private fun PositionModeRow(title: String, description: String, isSelected: Bool
 }
 
 @Composable
-private fun SwitchRow(title: String, description: String, isChecked: Boolean, onToggle: () -> Unit) {
+private fun SwitchRow(title: String, description: String, isChecked: Boolean, testTag: String? = null, onToggle: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = PulseTokens.Space2)
             .clip(RoundedCornerShape(PulseTokens.Radius2))
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .semantics(mergeDescendants = true) {
                 toggleableState = if (isChecked) ToggleableState.On else ToggleableState.Off
             }
@@ -546,6 +555,7 @@ private fun ActionRow(
     title: String,
     description: String,
     isDanger: Boolean = false,
+    testTag: String? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -554,6 +564,7 @@ private fun ActionRow(
             .fillMaxWidth()
             .padding(horizontal = PulseTokens.Space2)
             .clip(RoundedCornerShape(PulseTokens.Radius2))
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .semantics(mergeDescendants = true) {}
             .pressScale(interaction, pressedScale = 0.99f)
             .pulseClickable(
