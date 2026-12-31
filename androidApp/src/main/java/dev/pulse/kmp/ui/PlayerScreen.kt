@@ -82,11 +82,12 @@ fun PlayerScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit) {
     // Progress isolation (docs/DECISIONS.md (d)): position ticks must not recompose this screen.
     // The play button follows intent, not audible output, so buffering
     // still shows pause; isPlayingNow drives the artwork animation.
+    val initialSnapshot = remember { viewModel.snapshot.value }
     val hasPlayIntent by remember {
         viewModel.snapshot
             .map { it.playWhenReady }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = viewModel.snapshot.value.playWhenReady)
+    }.collectAsStateWithLifecycle(initialValue = initialSnapshot.playWhenReady)
     val isPlayingNow by viewModel.isPlayingNow.collectAsStateWithLifecycle()
     val volume by viewModel.volume.collectAsStateWithLifecycle()
     val speed by viewModel.speed.collectAsStateWithLifecycle()
@@ -113,7 +114,7 @@ fun PlayerScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit) {
     // Playback errors are shown, never silent (docs/DECISIONS.md (i)).
     val playbackError by remember {
         viewModel.snapshot.map { it.error }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = viewModel.snapshot.value.error)
+    }.collectAsStateWithLifecycle(initialValue = initialSnapshot.error)
     val headerTint = if (ambientColor != null) Color.White.copy(alpha = 0.88f) else palette.textSecondary
 
     Box(
