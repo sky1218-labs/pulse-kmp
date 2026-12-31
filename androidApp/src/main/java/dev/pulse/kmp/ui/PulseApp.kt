@@ -10,8 +10,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,17 +23,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -46,9 +40,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,12 +53,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chrisbanes.haze.HazeInput
@@ -70,6 +73,9 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import dev.pulse.kmp.BuildConfig
+import dev.pulse.kmp.agent.DebugControlSeam
+import kotlinx.coroutines.delay
 
 private fun Screen.stableKey(): String = when (this) {
     Screen.Home -> "home"
@@ -145,6 +151,46 @@ fun PulseApp(
         backStack.removeAt(backStack.lastIndex)
     }
 
+    // Debug agent seam: inert in release (nothing calls these there).
+    SideEffect { DebugControlSeam.currentScreenName = screen.stableKey() }
+    DisposableEffect(Unit) {
+        val navigate: (String) -> Boolean = { name ->
+            val target = when (name) {
+                "home" -> Screen.Home
+                "player" -> Screen.Player
+                "playlists" -> Screen.Playlists
+                "favorites" -> Screen.Favorites
+                "scanner" -> Screen.Scanner
+                "settings" -> Screen.Settings
+                else -> null
+            }
+            if (target == null) {
+                false
+            } else {
+                push(target)
+                true
+            }
+        }
+        val back: () -> Boolean = {
+            if (backStack.size <= 1) {
+                false
+            } else {
+                pop()
+                true
+            }
+        }
+        DebugControlSeam.onNavigateToScreen = navigate
+        DebugControlSeam.onNavigateBack = back
+        onDispose {
+            if (DebugControlSeam.onNavigateToScreen === navigate) {
+                DebugControlSeam.onNavigateToScreen = null
+            }
+            if (DebugControlSeam.onNavigateBack === back) {
+                DebugControlSeam.onNavigateBack = null
+            }
+        }
+    }
+
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     // Resume-to-player must never yank the user out of Settings/Scanner
     // (permission/installer flows return via ON_RESUME) or stack a second Player.
@@ -168,7 +214,10 @@ fun PulseApp(
             // Inside the provider so the Settings haptics switch gates it too.
             val backHaptics = rememberPulseHaptics()
             BackHandler(enabled = backStack.size > 1) { backHaptics.tap(); pop() }
-            Surface(Modifier.fillMaxSize(), color = pulsePalette.bg) {
+            Surface(
+                Modifier.fillMaxSize().semantics { testTagsAsResourceId = BuildConfig.DEBUG },
+                color = pulsePalette.bg,
+            ) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                     AnimatedContent(
                         targetState = screen,
@@ -306,6 +355,7 @@ private fun MiniPlayer(
     }
     Box(
         modifier = modifier
+            .testTag("mini_player")
             .fillMaxWidth()
             .padding(PulseTokens.MiniPlayerMargin)
             .height(PulseTokens.MiniPlayerHeight)

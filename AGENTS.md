@@ -147,11 +147,13 @@ Structure:
   release-apk; lockfiles on manual dispatch). CI red: read the
   failing job log, fix the cause, push again — never weaken a
   guard test to go green.
-- **No emulator CI (user standing rule, DECISIONS (at)):**
-  CI/CD contains no emulator or UI-touch jobs; only necessary
-  simple validation runs. Performance measurement stays and is
-  done with benchmarks/ADB on a real device, not UI automation.
-  Do not re-add emulator gates without the user's approval.
+- **Emulator CI (DECISIONS (at), amended (bg)):**
+  `agent-verify.yml` runs the debug agent backdoor on an
+  emulator (push paths + manual dispatch) per the user's
+  explicit 2027-01-01 instruction; `final-verify.yml` stays
+  manual pre-release. No other emulator/UI-touch jobs without
+  the user's approval. Performance measurement stays on a
+  real device with benchmarks/ADB.
 - i18n: every string key exists in all three locales
   (zh-TW/en/zh-CN) with identical format specifiers; `%%` is a
   literal percent. `StringsTest` enforces parity.

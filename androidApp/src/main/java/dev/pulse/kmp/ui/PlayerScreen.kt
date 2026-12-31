@@ -54,6 +54,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -337,13 +338,14 @@ fun PlayerScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit) {
                     }
                     PulseIconButton(
                         onClick = { viewModel.previous() },
-                        modifier = Modifier.size(PulseTokens.MinTouchTarget),
+                        modifier = Modifier.size(PulseTokens.MinTouchTarget).testTag("player_previous"),
                     ) {
                         Icon(Icons.Filled.SkipPrevious, contentDescription = viewModel.translate("previous"), tint = palette.text, modifier = Modifier.size(26.dp))
                     }
                     val playInteraction = remember { MutableInteractionSource() }
                     Box(
                         Modifier
+                            .testTag("player_play_pause")
                             .size(PulseTokens.PlayButtonSize)
                             .clip(CircleShape)
                             .background(palette.playBg)
@@ -363,7 +365,7 @@ fun PlayerScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit) {
                     }
                     PulseIconButton(
                         onClick = { viewModel.next() },
-                        modifier = Modifier.size(PulseTokens.MinTouchTarget),
+                        modifier = Modifier.size(PulseTokens.MinTouchTarget).testTag("player_next"),
                     ) {
                         Icon(Icons.Filled.SkipNext, contentDescription = viewModel.translate("next"), tint = palette.text, modifier = Modifier.size(26.dp))
                     }

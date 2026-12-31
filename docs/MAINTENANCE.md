@@ -135,6 +135,83 @@ benchmark/ADB 實機量測見 `docs/PERFORMANCE.md`。
 滑桿拖動顯示草稿、放開才提交；封面解碼在背景執行緒；背景計時
 在服務不在 UI。
 
+## Debug agent 後門（ADB 指令操控）
+
+給 agent 用的驗證介面，不是給人用的功能：debug 版內建
+BroadcastReceiver，ADB 一行指令就能切介面、控制播放、查
+完整狀態（JSON 回傳），不用座標點螢幕猜。深度測試、截圖
+工作流、GitHub Actions 模擬器驗證都走這條。
+
+安全四層（缺一不可）：
+
+1. **物理隔離**：receiver 與指令實作只在 `androidApp/src/debug/`，
+   release APK 無此 class、無 manifest 條目、無 action 字串；
+   main 只留 `DebugControlSeam` 空殼入口（release 無人呼叫）。
+2. **權限門檻**：receiver `exported=true` +
+   `android:permission="android.permission.DUMP"`，只有 adb
+   shell/root/system 能送，一般 App 被系統拒絕；receiver 內
+   再驗 `BuildConfig.DEBUG`。
+3. **指令白名單**：只接受下表指令與列舉參數（screen/setting
+   key 列舉、數值 clamp），無任意反射/intent 轉發/檔案路徑。
+4. **破壞性閘控**：`reset_state`/`clear_fixtures` 只清 App
+   sandbox 與 fixture 目錄，永不刪使用者真實音樂；不提供
+   觸發更新下載/安裝的指令。debug APK 不公開散布。
+
+用法（先裝 debug 版並啟動 App）：
+
+```bash
+adb shell am broadcast -a dev.pulse.kmp.AGENT -p dev.pulse.kmp \
+  --es cmd ping
+# Broadcast completed: result=1, data="{\"ok\":true,...}"
+adb shell am broadcast -a dev.pulse.kmp.AGENT -p dev.pulse.kmp \
+  --es cmd nav --es screen settings
+adb shell am broadcast -a dev.pulse.kmp.AGENT -p dev.pulse.kmp \
+  --es cmd seek_to --el position_ms 3000
+```
+
+result code：`1`=ok、`2`=error，`data` 是跳脫過的 JSON
+（`ok` 欄位 + 指令結果；`state` 含 screen/trackCount/
+currentTitle/isPlaying/positionMs/durationMs/favoriteCount
+等）。extras 型別：`--es` 字串、`--ei` int、`--el` long、
+`--ef` float、`--ez` boolean。
+
+| 指令 | 參數 | 說明 |
+|---|---|---|
+| `ping` | — | 健康檢查（版本、目前 screen） |
+| `nav` / `back` | `screen=home\|player\|playlists\|favorites\|scanner\|settings` | 切介面／返回 |
+| `play`/`pause`/`toggle`/`next`/`prev` | — | 播放控制 |
+| `play_track` | `index`（int） | 播曲庫第 index 首 |
+| `seek_to` / `seek_by` | `position_ms` / `delta_ms`（long） | 跳轉／相對跳轉（clamp） |
+| `set_repeat` | `mode=off\|all\|one` | 循環模式 |
+| `set_shuffle` | `enabled`（boolean） | 隨機播放 |
+| `set_speed` / `set_volume` | `speed` / `volume`（float） | 速度／音量 |
+| `queue` | — | 佇列 dump |
+| `favorite_toggle` / `favorites` | `id`（可選，預設目前曲目）／— | 切收藏／收藏清單 |
+| `playlists` / `playlist_create` / `playlist_add` | —／`name`／`playlist_id`+`track_id` | 歌單查詢／建立／加歌 |
+| `set_setting` | `key`+`value`（白名單 key） | 改設定 |
+| `sleep_timer` | `minutes`（int，0=取消） | 睡眠定時 |
+| `scan` | — | 觸發媒體掃描（非同步，poll `state`） |
+| `seed_fixtures` / `clear_fixtures` | — | 生成／清除假媒體庫（真音檔走真管線） |
+| `state` | — | 完整狀態 JSON dump |
+| `reset_state` | `scope=positions\|favorites` | 清播放位置／收藏（只清 sandbox） |
+
+驗證工作流：
+
+- `.github/workflows/agent-verify.yml`（push 改到
+  androidApp/shared/ci 或手動 dispatch）：Pixel 6 API 34
+  模擬器裝 debug 版，`ci/agent-verify.sh` 用指令逐介面
+  nav + `state` 斷言 + 每頁截圖 `screen-<name>.png`
+  （artifact 保留 14 天），再跑播放/seek/收藏/佇列/模式
+  斷言；最後卸 debug、裝 release，送 `ping` 必須
+  `result=0` 無 data，證明 release 無後門。截圖工作流
+  同理：`seed_fixtures` → `nav` 到目標頁 → `screencap`，
+  畫面狀態確定可重現。
+- `ci.yml` 的 `release-apk` job 內含隔離檢查（不用模擬器）：
+  aapt2 dump release manifest grep `agent` 必須空；掃
+  release APK dex/resources 與 strings，
+  `dev.pulse.kmp.AGENT`/`PulseAgent`/`seed_fixtures`/
+  `AgentControlReceiver` 必須不存在，紅燈擋合併。
+
 ## 待實機確認
 
 模擬器驗不了的，累積在這裡等實機回報：

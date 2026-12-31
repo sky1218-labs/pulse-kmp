@@ -197,6 +197,45 @@ jobs:
             -Ppulse.keyPassword=ci-test-pass --stacktrace
           ls -la androidApp/build/outputs/apk/release/
 
+      # Debug agent backdoor isolation: the debug-only
+      # BroadcastReceiver (action dev.pulse.kmp.AGENT) must be
+      # physically absent from the release APK — no manifest entry,
+      # no sentinel strings in dex/resources. DebugControlSeam in
+      # main is allowed and deliberately not a sentinel.
+      - name: Release agent-backdoor isolation check
+        run: |
+          APK="$(ls androidApp/build/outputs/apk/release/*universal*.apk | head -1)"
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          if "$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml | grep -i agent; then
+            echo "::error::agent entry found in release AndroidManifest.xml"
+            exit 1
+          fi
+          echo "release manifest: no agent entry"
+          python3 - "$APK" <<'PYEOF'
+          import sys, zipfile
+          sentinels = [b"dev.pulse.kmp.AGENT", b"PulseAgent",
+                       b"seed_fixtures", b"AgentControlReceiver"]
+          leaks = []
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              for name in apk.namelist():
+                  if name.endswith(".dex") or name in ("resources.arsc", "AndroidManifest.xml"):
+                      data = apk.read(name)
+                      for sentinel in sentinels:
+                          if sentinel in data:
+                              leaks.append("%s in %s" % (sentinel.decode(), name))
+          if leaks:
+              print("::error::agent backdoor leaked into release APK: " + ", ".join(leaks))
+              sys.exit(1)
+          print("release dex/resources: no agent sentinels")
+          PYEOF
+          for sentinel in "dev.pulse.kmp.AGENT" "PulseAgent" "seed_fixtures" "AgentControlReceiver"; do
+            if strings "$APK" | grep -qF "$sentinel"; then
+              echo "::error::sentinel $sentinel found in release APK strings"
+              exit 1
+            fi
+          done
+          echo "agent backdoor isolation OK"
+
       # APK size gate + PERF summary: fail when the arm64 release APK
       # grows past the committed baseline by more than max(2%, 200KB).
       # Update ci/apk-size-baseline.txt at each release (arm64 asset

@@ -28,6 +28,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import dev.pulse.kmp.agent.DebugControlSeam
 import dev.pulse.kmp.data.Track
 import dev.pulse.kmp.playback.PlaybackStore
 import dev.pulse.kmp.ui.AppViewModel
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DebugControlSeam.viewModel = viewModel
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 Color.TRANSPARENT,
@@ -228,6 +230,15 @@ class MainActivity : ComponentActivity() {
         }
         viewModel.setUiForeground(false) // DECISIONS (u)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        // Only clear our own registration; a recreated activity may have
+        // already registered its ViewModel.
+        if (DebugControlSeam.viewModel === viewModel) {
+            DebugControlSeam.viewModel = null
+        }
+        super.onDestroy()
     }
 
     override fun onResume() {

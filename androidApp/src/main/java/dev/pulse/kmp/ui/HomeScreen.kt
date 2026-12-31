@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -114,7 +115,7 @@ fun HomeScreen(
                     Text(viewModel.translate("musicLibrary"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     Text(viewModel.translate("exploreYourMusic"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                PulseIconButton(onClick = { onNavigateToSettings() }) { Icon(Icons.Filled.Settings, contentDescription = viewModel.translate("settings")) }
+                PulseIconButton(onClick = { onNavigateToSettings() }, modifier = Modifier.testTag("home_settings")) { Icon(Icons.Filled.Settings, contentDescription = viewModel.translate("settings")) }
                 Box {
                     PulseIconButton(onClick = { isHomeMenuVisible = true }) { Icon(Icons.Filled.MoreHoriz, contentDescription = viewModel.translate("menu")) }
                     DropdownMenu(
@@ -166,7 +167,7 @@ fun HomeScreen(
         item(key = "header-actions") {
             Row(Modifier.fillMaxWidth().padding(horizontal = PulseTokens.Space4), horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space3)) {
                 PulseButton(onClick = { onNavigateToScanner() }, modifier = Modifier.weight(1f)) { Text(viewModel.translate("scanMusic")) }
-                PulseOutlinedButton(onClick = { onNavigateToPlaylists() }, modifier = Modifier.weight(1f)) { Text(viewModel.translate("playlist")) }
+                PulseOutlinedButton(onClick = { onNavigateToPlaylists() }, modifier = Modifier.weight(1f).testTag("home_playlists")) { Text(viewModel.translate("playlist")) }
             }
         }
 
@@ -232,7 +233,7 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                PulseIconButton(kind = HapticPolicy.kindForToggleState(!isFavoritesOnly), onClick = { isFavoritesOnly = !isFavoritesOnly }) {
+                PulseIconButton(kind = HapticPolicy.kindForToggleState(!isFavoritesOnly), onClick = { isFavoritesOnly = !isFavoritesOnly }, modifier = Modifier.testTag("home_favorites")) {
                     Icon(
                         if (isFavoritesOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = viewModel.translate("favorites"),

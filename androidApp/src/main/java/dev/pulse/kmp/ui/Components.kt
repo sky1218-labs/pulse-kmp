@@ -76,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -481,6 +482,7 @@ fun TrackRow(
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
+            .testTag("home_track_row")
             .fillMaxWidth()
             .height(PulseTokens.TrackRowHeight)
             .pressScale(interaction, pressedScale = 0.99f)

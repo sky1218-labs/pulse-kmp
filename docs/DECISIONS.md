@@ -1027,3 +1027,34 @@ add-only（successfulFolders 傳空），自動/ContentObserver/手動重掃
   安全檢查中止且不得重跑，清單保留待議，不假裝完成。
 - 待實機確認：通知愛心冷啟動、權限/刪檔對話框旋轉、快速切歌
   通知封面、TalkBack 播報、slider 多指、更新安裝授權收窄。
+
+## (bg) 2027-01-01 Debug agent 後門＋agent 驗證工作流
+
+- sky 明示：App 不只給人操作，debug 版要給 agent 用 ADB 指令
+  操控每個介面與功能，方便深度測試與 GitHub Actions 模擬器
+  驗證；測試/截圖工作流改成 agent 適用。此為 DECISIONS (at)
+  「CI 無模擬器」常設規則的明示例外（agent-verify 掛 push
+  paths 觸發），final-verify 仍為手動 release 驗證。
+- 架構（查外部推薦後定案）：`src/debug/` BroadcastReceiver
+  指令介面（action `dev.pulse.kmp.AGENT`，27 指令：導航/播放/
+  seek/佇列/收藏/歌單/設定白名單/睡眠/掃描/fixture/state
+  dump/reset）＋ fixture 假媒體庫（真 WAV 走真管線，含損壞檔）
+  ＋ testTag（`testTagsAsResourceId` 只在 DEBUG 開）。指令一律
+  走 AppViewModel 既有 API，不直捅 ExoPlayer；state dump 同讀
+  PlaybackStore snapshot 抓雙真相分歧。main 只留
+  DebugControlSeam（viewModel/導航 callback/screen 名），無人
+  呼叫時零行為影響。
+- 安全四層：debug source set 物理隔離（release 無 receiver/
+  action/指令字串）；receiver `android.permission.DUMP` 門檻
+  （adb shell 可送、一般 App 被系統拒；自訂 signature 權限會
+  擋住 shell 故不用）；receiver 內再驗 BuildConfig.DEBUG；
+  指令/參數白名單＋clamp，無任意反射/intent/路徑，不提供
+  更新下載指令，reset 只碰 positions/favorites；clear 只刪
+  `Music/PulseAgentFixtures/` 目錄內容（該目錄視為 agent 專屬，
+  使用者勿放真實音樂）。
+- 驗證：parser/fixture 單元測試（testDebug）；ci.yml release
+  隔離機械檢查（manifest＋dex 字串哨兵）；agent-verify.yml
+  模擬器逐介面 nav＋截圖 artifact、播放/seek/收藏/佇列/設定
+  斷言、release 裝上送 ping 必須無反應（正反對照）。
+- 本變更不升版號（debug-only＋行為中性 testTag），下個
+  release 自然帶入；release 只多 seam/testTag 極小 delta，發版時核對。

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug-only agent control surface; this manifest merges into
+             debug builds only, so release has no receiver at all.
+             DUMP is held by the adb shell UID but not by third-party
+             apps, which is exactly the sender set we want. -->
+        <receiver
+            android:name="dev.pulse.kmp.agent.AgentControlReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.pulse.kmp.AGENT" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
