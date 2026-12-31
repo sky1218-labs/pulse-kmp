@@ -3,7 +3,9 @@ package dev.pulse.kmp.ui
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
@@ -49,6 +51,9 @@ object Updater {
     private const val MAX_REDIRECTS = 5
     private const val SLOW_SOURCE_WINDOW_MS = 8_000L
     private const val SLOW_SOURCE_MIN_BYTES = 256 * 1024
+    private const val MAX_DOWNLOAD_BYTES = 200L * 1024 * 1024
+    private const val MAX_HTTP_BODY_BYTES = 2L * 1024 * 1024
+    private val KNOWN_ABIS = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
     private val userAgent: String get() = "Pulse/$CURRENT_VERSION (Android)"
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -57,13 +62,19 @@ object Updater {
         assets: List<ReleaseAsset>,
         preferredAbis: List<String> = listOf("arm64-v8a", "armeabi-v7a"),
     ): ReleaseAsset? {
-        val apks = assets.filter { it.name.endsWith(".apk") && !it.name.contains("debug") }
-        for (abi in preferredAbis) {
-            apks.firstOrNull { it.name.contains(abi) }?.let { return it }
+        val apks = assets.filter {
+            val lowerName = it.name.lowercase()
+            lowerName.endsWith(".apk") && !lowerName.contains("debug")
         }
+        for (abi in preferredAbis) {
+            apks.firstOrNull { it.name.contains(abi, ignoreCase = true) }?.let { return it }
+        }
+        // Fallback is universal-only: an APK for another ABI must never be
+        // offered to a device that cannot install it.
         return apks.firstOrNull { asset ->
-            !asset.name.contains("arm64-v8a") && !asset.name.contains("armeabi-v7a")
-        } ?: apks.firstOrNull()
+            val lowerName = asset.name.lowercase()
+            lowerName.contains("universal") && KNOWN_ABIS.none { lowerName.contains(it) }
+        }
     }
 
     /** APKs are zip files. A GitHub HTML page saved as .apk must not be installed. */
@@ -86,17 +97,34 @@ object Updater {
     fun downloadExceeded(totalBytes: Long, downloadedBytes: Long): Boolean =
         totalBytes > 0L && downloadedBytes > totalBytes
 
-    /** Reuse a downloaded APK only if size/SHA-256 match the metadata; never install a truncated or swapped file. */
+    /**
+     * Reuse a downloaded APK only if size and SHA-256 both match the metadata.
+     * Without a digest there is nothing to verify a cached file against, so it
+     * is never reused; the fresh download then comes from GitHub directly.
+     */
     fun existingTargetValid(
         fileSizeBytes: Long,
         expectedSizeBytes: Long,
         sha256Matches: Boolean?,
     ): Boolean {
         if (fileSizeBytes <= 0L) return false
-        if (expectedSizeBytes > 0L && fileSizeBytes != expectedSizeBytes) return false
-        if (sha256Matches == false) return false
-        return true
+        if (expectedSizeBytes <= 0L || fileSizeBytes != expectedSizeBytes) return false
+        return sha256Matches == true
     }
+
+    /** Pure install precheck: same package, newer versionCode, identical signing certificates. */
+    fun archiveMatchesInstalled(
+        archivePackageName: String?,
+        installedPackageName: String,
+        archiveVersionCode: Long,
+        installedVersionCode: Long,
+        archiveCertificateDigests: Set<String>,
+        installedCertificateDigests: Set<String>,
+    ): Boolean =
+        archivePackageName == installedPackageName &&
+            archiveVersionCode > installedVersionCode &&
+            archiveCertificateDigests.isNotEmpty() &&
+            archiveCertificateDigests == installedCertificateDigests
 
     fun parseRelease(body: String): Pair<String, List<ReleaseAsset>>? {
         return try {
@@ -124,6 +152,10 @@ object Updater {
         val (version, assets) = parseRelease(body) ?: return@withContext UpdateLookup.Failed
         if (VersionCompare.compare(version, CURRENT_VERSION) <= 0) return@withContext UpdateLookup.UpToDate
         val asset = selectAsset(assets, preferredAbis) ?: return@withContext UpdateLookup.Failed
+        // Unknown or implausible size: nothing bounds the download, so refuse it.
+        if (asset.sizeBytes <= 0L || asset.sizeBytes > MAX_DOWNLOAD_BYTES) {
+            return@withContext UpdateLookup.Failed
+        }
         UpdateLookup.Update(ReleaseInfo(version, asset, parseReleaseNotes(body)))
     }
 
@@ -168,7 +200,23 @@ object Updater {
         return try {
             val connection = openFollowingRedirects(url)
             try {
-                if (connection.responseCode != 200) null else connection.inputStream.bufferedReader().readText()
+                if (connection.responseCode != 200) {
+                    null
+                } else {
+                    // Release metadata is small; cap the body so a hostile or
+                    // broken endpoint cannot exhaust memory with readText().
+                    val bodyBytes = java.io.ByteArrayOutputStream()
+                    connection.inputStream.use { input ->
+                        val buffer = ByteArray(BUFFER_SIZE_BYTES)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (bodyBytes.size().toLong() + read > MAX_HTTP_BODY_BYTES) return null
+                            bodyBytes.write(buffer, 0, read)
+                        }
+                    }
+                    bodyBytes.toString(Charsets.UTF_8.name())
+                }
             } finally {
                 connection.disconnect()
             }
@@ -179,14 +227,20 @@ object Updater {
 
     /**
      * GitHub direct first, then public mirrors (prefix + full GitHub URL) for
-     * regions where downloads stall. Mirrors are never trusted: the SHA-256
-     * from official API metadata must match, and metadata is never mirrored.
+     * regions where downloads stall. Mirrors are never trusted, so they are
+     * only offered when official API metadata carries a SHA-256 to verify
+     * against; without a digest the download stays on GitHub direct.
      */
-    fun downloadSources(assetUrl: String): List<String> = listOf(
-        assetUrl,
-        "https://gh-proxy.com/$assetUrl",
-        "https://ghfast.top/$assetUrl",
-    )
+    fun downloadSources(assetUrl: String, expectedSha256: String?): List<String> =
+        if (expectedSha256.isNullOrBlank()) {
+            listOf(assetUrl)
+        } else {
+            listOf(
+                assetUrl,
+                "https://gh-proxy.com/$assetUrl",
+                "https://ghfast.top/$assetUrl",
+            )
+        }
 
     /** Follow GitHub's 302s manually: HttpURLConnection can return the release HTML page instead of the APK. */
     private fun openFollowingRedirects(url: String, rangeFrom: Long = 0L): HttpURLConnection {
@@ -225,6 +279,7 @@ object Updater {
             val partial = File(target.parentFile, target.name + ".part")
             try {
                 val totalBytes = info.asset.sizeBytes
+                if (totalBytes <= 0L || totalBytes > MAX_DOWNLOAD_BYTES) return@withContext null
                 if (target.exists() && looksLikeApk(target)) {
                     val expectedSha256 = info.asset.sha256
                     val shaMatches = if (expectedSha256.isNullOrBlank()) {
@@ -233,15 +288,20 @@ object Updater {
                         sha256Hex(target) == expectedSha256.lowercase()
                     }
                     if (existingTargetValid(target.length(), totalBytes, shaMatches)) {
-                        return@withContext target
+                        if (isInstallableArchive(context, target)) return@withContext target
+                        target.delete()
+                        return@withContext null
                     }
                     target.delete()
                 }
-                if (totalBytes > 0 && partial.length() > totalBytes) partial.delete()
+                if (partial.length() > totalBytes) partial.delete()
+                // Without a digest a leftover partial cannot be verified and
+                // may hold mirror bytes; restart from GitHub direct instead.
+                if (info.asset.sha256.isNullOrBlank()) partial.delete()
                 // Try each source in turn, resuming via Range; a crawling or
                 // stalled source is abandoned for the next (last source exempt).
-                val sources = downloadSources(info.asset.url)
-                var isComplete = totalBytes > 0 && partial.length() == totalBytes
+                val sources = downloadSources(info.asset.url, info.asset.sha256)
+                var isComplete = partial.length() == totalBytes
                 for ((index, source) in sources.withIndex()) {
                     if (isComplete) break
                     val isLastSource = index == sources.lastIndex
@@ -267,14 +327,14 @@ object Updater {
                                         if (read < 0) break
                                         output.write(buffer, 0, read)
                                         downloadedBytes += read
-                                        if (downloadExceeded(totalBytes, downloadedBytes)) {
+                                        if (downloadedBytes > MAX_DOWNLOAD_BYTES ||
+                                            downloadExceeded(totalBytes, downloadedBytes)
+                                        ) {
                                             throw IllegalStateException(
                                                 "download larger than release metadata",
                                             )
                                         }
-                                        if (totalBytes > 0) {
-                                            onProgress(((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100))
-                                        }
+                                        onProgress(((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100))
                                         if (!isLastSource &&
                                             System.currentTimeMillis() - windowStartedAtMs > SLOW_SOURCE_WINDOW_MS
                                         ) {
@@ -290,14 +350,14 @@ object Updater {
                         }
                     } catch (error: Throwable) {
                         if (error is kotlinx.coroutines.CancellationException) throw error
-                        if (downloadExceeded(totalBytes, partial.length())) partial.delete()
+                        if (partial.length() > MAX_DOWNLOAD_BYTES ||
+                            downloadExceeded(totalBytes, partial.length())
+                        ) {
+                            partial.delete()
+                        }
                         // Fall through to the next source, keeping the partial.
                     }
-                    isComplete = if (totalBytes > 0) {
-                        partial.length() == totalBytes
-                    } else {
-                        partial.length() > 0 && looksLikeApk(partial)
-                    }
+                    isComplete = partial.length() == totalBytes
                 }
                 if (!isComplete || !looksLikeApk(partial)) return@withContext null
                 val expectedSha256 = info.asset.sha256
@@ -309,6 +369,12 @@ object Updater {
                 if (!partial.renameTo(target)) {
                     partial.copyTo(target, overwrite = true)
                     partial.delete()
+                }
+                // Last gate before the installer: package, versionCode and
+                // signing certificate must match this app, digest or not.
+                if (!isInstallableArchive(context, target)) {
+                    target.delete()
+                    return@withContext null
                 }
                 target
             } catch (error: Throwable) {
@@ -325,6 +391,56 @@ object Updater {
         } catch (error: Throwable) {
             false
         }
+    }
+
+    /**
+     * Verify a downloaded APK really is a newer build of this app signed with
+     * the same certificate, instead of trusting size/digest alone.
+     */
+    @Suppress("DEPRECATION")
+    fun isInstallableArchive(context: Context, file: File): Boolean {
+        return try {
+            val packageManager = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= 28) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val archiveInfo = packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+                ?: return false
+            val installedInfo = packageManager.getPackageInfo(context.packageName, flags)
+            archiveMatchesInstalled(
+                archivePackageName = archiveInfo.packageName,
+                installedPackageName = context.packageName,
+                archiveVersionCode = versionCodeOf(archiveInfo),
+                installedVersionCode = versionCodeOf(installedInfo),
+                archiveCertificateDigests = certificateDigestsOf(archiveInfo),
+                installedCertificateDigests = certificateDigestsOf(installedInfo),
+            )
+        } catch (error: Throwable) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun versionCodeOf(packageInfo: PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= 28) {
+            packageInfo.longVersionCode
+        } else {
+            packageInfo.versionCode.toLong()
+        }
+
+    @Suppress("DEPRECATION")
+    private fun certificateDigestsOf(packageInfo: PackageInfo): Set<String> {
+        val signatures: Array<Signature>? = if (Build.VERSION.SDK_INT >= 28) {
+            packageInfo.signingInfo?.apkContentsSigners
+        } else {
+            packageInfo.signatures
+        }
+        return signatures.orEmpty().map { signature ->
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            digest.digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     fun canInstall(context: Context): Boolean =

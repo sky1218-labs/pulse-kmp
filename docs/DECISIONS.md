@@ -978,3 +978,32 @@ add-only（successfulFolders 傳空），自動/ContentObserver/手動重掃
 - 文件/build/CI 分區未產出可用結果，本條目於 1.0.25 發布時補；
   未用 PulseTokens 因 COLOR_PALETTE 有記載保留，近重複測試保留。
   sky 要求 build 1.0.25 實機確認功能與 1.0.24 一致。
+
+## (be) 1.0.26 全面審計修復：播放/更新器/UI（2026-12-31）
+
+- sky 指示多 agent 平行審計（播放、UI/更新器、資料、CI/文件）
+  後修復並發版。本版修：更新器無 digest 不走鏡像、安裝前
+  package/versionCode/簽章憑證預檢、下載大小未知或過大拒絕、
+  http 回應上限、asset 選擇大小寫與 ABI fallback 收緊；
+  播放 error skip 單一計數＋達上限暫停＋持續播放才歸零、
+  collapsed queue URI 修復與 error 前進、skip 秒數 clamp＋
+  runtime 更新 seek increment、snapshot timeout 回 cache、
+  applyPersistedSettings 不覆寫 live UI 偏好、封面 loader
+  例外完成 future 並 shutdown、ASK prompt 外部 seek 不被
+  timeout 拉回、sleep fire 防雙觸發、withPlayer 身分檢查、
+  onDestroy 只清自己 instance；UI 播放清單 stale id 保留與
+  首數一致、Home debounce 一致、settings toggle 用 lambda 值、
+  更新檢查防時鐘倒退、切歌封面重置、switch 單一 toggle。
+  新增 PlaybackGuardLogic 純邏輯與測試，更新器/清單測試擴充。
+- 審計收錄但本版未修（下一版優先）：資料層 playback-state.json
+  無 last-good 且損壞後 session 永久 block、改名救援可能偷走
+  未掛載 SD 曲目身分、contentUri row id 重用誤併、
+  metadataAgrees 只看標題、legacy folder playlist 認領過寬、
+  短曲目 resume 自相矛盾、deleteOrphans 空集合刪光、
+  PositionStore onDowngrade；CI/文件 release preflight 斷言
+  （CHANGELOG/資產數/package/versionCode/憑證指紋）、簽名
+  密碼改 env 注入、文件與程式不一致數處。資料/CI 實作線
+  本次被系統安全檢查中止，未重跑，列待議不假裝完成。
+- 待實機確認：通知/藍牙 seek 秒數、壞檔佇列會停、
+  stop-at-end＋壞檔、ASK prompt＋外部 seek、更新安裝預檢、
+  快速切歌封面、睡眠淡出到期。

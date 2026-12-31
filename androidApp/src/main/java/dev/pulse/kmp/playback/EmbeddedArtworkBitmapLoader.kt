@@ -50,8 +50,26 @@ class EmbeddedArtworkBitmapLoader(context: Context) : BitmapLoader {
 
     private fun loadAsync(load: () -> Bitmap?): ListenableFuture<Bitmap> {
         val future = SettableFuture.create<Bitmap>()
-        executor.execute { future.set(load()) }
+        try {
+            executor.execute {
+                // A decode failure must still complete the future, or
+                // the session waits on artwork that will never arrive.
+                val bitmap = try {
+                    load()
+                } catch (ignored: Throwable) {
+                    null
+                }
+                future.set(bitmap)
+            }
+        } catch (ignored: Throwable) {
+            // Executor already shut down with the service.
+            future.set(null)
+        }
         return future
+    }
+
+    fun shutdown() {
+        executor.shutdown()
     }
 
     private fun extractEmbedded(uri: Uri): Bitmap? {

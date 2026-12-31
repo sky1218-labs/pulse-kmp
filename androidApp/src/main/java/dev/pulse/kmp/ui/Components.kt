@@ -60,7 +60,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -316,8 +315,16 @@ fun ArtworkImage(
     val density = LocalDensity.current
     val targetPx = with(density) { sizeDp.dp.roundToPx() }
     val bucketPx = artworkBucketPx(targetPx)
-    val bitmap by produceState<Bitmap?>(initialValue = artworkCachePeek("$path@$bucketPx"), path, bucketPx) {
-        value = artworkBitmap(context, path, bucketPx)
+    // Keyed by path so a track change resets to the cache peek/placeholder
+    // instead of showing the previous track's artwork while loading.
+    var bitmap by remember(path, bucketPx) {
+        mutableStateOf(artworkCachePeek("$path@$bucketPx"))
+    }
+    val currentPath by androidx.compose.runtime.rememberUpdatedState(path)
+    LaunchedEffect(path, bucketPx) {
+        val loadedBitmap = artworkBitmap(context, path, bucketPx)
+        // A slow load for the previous track must not overwrite the new one.
+        if (currentPath == path) bitmap = loadedBitmap
     }
     Box(
         modifier = modifier

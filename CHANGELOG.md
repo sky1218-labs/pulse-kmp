@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.26 — audit fixes: safer updates, steadier playback (2026-12-31)
+
+- **Update downloads are verified before installing.** A downloaded
+  update must now match this app's package, be a newer version and
+  carry the same signing certificate, or it is deleted instead of
+  handed to the installer. When GitHub does not provide a checksum,
+  the download only uses the direct GitHub link, never a mirror.
+  Downloads with unknown or absurd sizes are refused.
+- **Broken files no longer trap playback.** A queue full of damaged
+  files stops instead of skipping forever or getting stuck, a moved
+  file can be repaired even in "stop after this track" mode, and
+  pausing while a missing file is being checked is respected.
+- **Skip seconds apply immediately.** Changing fast-forward/rewind
+  seconds now updates notification and Bluetooth controls right
+  away instead of after restarting playback.
+- **Playlists keep temporarily missing tracks.** Sorting or
+  reordering a playlist while its SD card is unmounted no longer
+  permanently removes the missing tracks, and track counts agree
+  between the overview and detail screens.
+- **Sleep timer and resume prompt behave under races.** The sleep
+  timer cannot fire twice and lose its hold, and seeking from the
+  notification during the jump-or-restart prompt is no longer
+  undone by the prompt timing out.
+- **Small fixes.** Search counts match the list while typing,
+  switching tracks no longer flashes the previous cover, settings
+  switches toggle once, and a clock change cannot freeze the
+  update check.
+
 ## 1.0.25 — maintenance: codebase cleanup, no behavior change (2026-12-31)
 
 - **Internal cleanup only.** Comments, naming and duplicated code

@@ -25,13 +25,18 @@ object UpdateChecker {
             .edit().putString("dismissed", version).apply()
     }
 
+    /** A future timestamp means the clock moved backwards; the cache is not fresh. */
+    fun isCacheFresh(lastCheckedAtMs: Long, nowMs: Long): Boolean =
+        lastCheckedAtMs > 0L && lastCheckedAtMs <= nowMs &&
+            nowMs - lastCheckedAtMs < CHECK_INTERVAL_MS
+
     /** The version to hint about, or null. Never throws. */
     suspend fun check(context: Context): String? {
         val prefs = context.getSharedPreferences(UPDATE_CHECK_PREFS_NAME, Context.MODE_PRIVATE)
         val dismissed = prefs.getString("dismissed", null)
         val lastCheckedAtMs = prefs.getLong("checkedAt", 0L)
         val cached = prefs.getString("latest", null)
-        if (System.currentTimeMillis() - lastCheckedAtMs < CHECK_INTERVAL_MS && lastCheckedAtMs > 0L) {
+        if (isCacheFresh(lastCheckedAtMs, System.currentTimeMillis())) {
             return hintVersion(cached, dismissed)
         }
         val latest = Updater.fetchLatestVersion()

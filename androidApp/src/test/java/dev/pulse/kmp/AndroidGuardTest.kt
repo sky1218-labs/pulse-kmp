@@ -49,7 +49,7 @@ class AndroidGuardTest {
         assertFalse(Updater.downloadExceeded(totalBytes = 100L, downloadedBytes = 100L))
         assertFalse(Updater.downloadExceeded(totalBytes = 0L, downloadedBytes = 999L))
         assertTrue(Updater.existingTargetValid(100L, 100L, sha256Matches = true))
-        assertTrue(Updater.existingTargetValid(100L, 0L, sha256Matches = null))
+        assertFalse(Updater.existingTargetValid(100L, 0L, sha256Matches = null))
         assertFalse(Updater.existingTargetValid(99L, 100L, sha256Matches = true))
         assertFalse(Updater.existingTargetValid(100L, 100L, sha256Matches = false))
         assertFalse(Updater.existingTargetValid(0L, 0L, sha256Matches = null))

@@ -70,6 +70,31 @@ import dev.pulse.kmp.data.TrackSearch
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
+/**
+ * Merge a reorder/sort of the resolvable tracks back into the persisted id
+ * list. Unresolved (stale) ids keep their relative slots instead of being
+ * permanently deleted by a drag or sort they were never shown in.
+ */
+internal fun mergePlaylistTrackIds(
+    persistedIds: List<String>,
+    reorderedResolvedIds: List<String>,
+    resolvedIds: Set<String>,
+): List<String> {
+    val resolvedQueue = ArrayDeque(reorderedResolvedIds)
+    val merged = mutableListOf<String>()
+    for (id in persistedIds) {
+        if (id !in resolvedIds) {
+            merged.add(id)
+        } else if (resolvedQueue.isNotEmpty()) {
+            merged.add(resolvedQueue.removeFirst())
+        }
+        // A resolved id missing from the reorder was removed on purpose: drop its slot.
+    }
+    // Ids added while reordering have no persisted slot yet; append them.
+    merged.addAll(resolvedQueue)
+    return merged
+}
+
 @Composable
 fun PlaylistsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onOpenPlaylist: (String) -> Unit, onOpenFavorites: () -> Unit) {
     val haptics = rememberPulseHaptics()
@@ -243,7 +268,11 @@ fun PlaylistsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onOpenP
                                 }
                             }
                             Spacer(Modifier.height(PulseTokens.Space2))
-                            PlaylistCardText(playlist.name, viewModel.translate("songsCount", playlist.trackIds.size))
+                            // Count resolvable tracks only, matching the detail screen.
+                            PlaylistCardText(
+                                playlist.name,
+                                viewModel.translate("songsCount", playlist.trackIds.count { it in tracksById }),
+                            )
                         }
                     }
                 }
@@ -356,12 +385,19 @@ fun PlaylistDetailScreen(viewModel: AppViewModel, playlistId: String, onNavigate
             if (!reorderState.isAnyItemDragging) reorderedTracks = tracks
         }
         // Leaving mid-drag must not lose the local order, so commit on dispose.
+        // Merging keeps stale ids the detail list never showed.
         val reorderedIdsState = rememberUpdatedState(reorderedTracks.map { it.id })
         val persistedIdsState = rememberUpdatedState(playlist.trackIds)
+        val resolvedIdsState = rememberUpdatedState(tracksById.keys)
         DisposableEffect(playlist.id) {
             onDispose {
-                if (reorderedIdsState.value != persistedIdsState.value) {
-                    viewModel.setPlaylistTrackIds(playlist.id, reorderedIdsState.value)
+                val mergedIds = mergePlaylistTrackIds(
+                    persistedIdsState.value,
+                    reorderedIdsState.value,
+                    resolvedIdsState.value,
+                )
+                if (mergedIds != persistedIdsState.value) {
+                    viewModel.setPlaylistTrackIds(playlist.id, mergedIds)
                 }
             }
         }
@@ -380,7 +416,14 @@ fun PlaylistDetailScreen(viewModel: AppViewModel, playlistId: String, onNavigate
                         if (isDragging && !wasDraggingItem) haptics.dragStart()
                         if (!isDragging && wasDraggingItem) {
                             haptics.dragEnd()
-                            viewModel.setPlaylistTrackIds(playlist.id, reorderedTracks.map { it.id })
+                            viewModel.setPlaylistTrackIds(
+                                playlist.id,
+                                mergePlaylistTrackIds(
+                                    playlist.trackIds,
+                                    reorderedTracks.map { it.id },
+                                    tracksById.keys,
+                                ),
+                            )
                         }
                         wasDraggingItem = isDragging
                     }
@@ -439,7 +482,10 @@ fun PlaylistDetailScreen(viewModel: AppViewModel, playlistId: String, onNavigate
             onSelect = { key ->
                 val sortDirection = settings.playlistTrackSortDir
                 val sortedTracks = SortTracks.sort(tracks, key, sortDirection)
-                viewModel.setPlaylistTrackIds(playlist.id, sortedTracks.map { it.id })
+                viewModel.setPlaylistTrackIds(
+                    playlist.id,
+                    mergePlaylistTrackIds(playlist.trackIds, sortedTracks.map { it.id }, tracksById.keys),
+                )
                 isTrackSortDialogVisible = false
                 viewModel.showToast(viewModel.translate("sortApplied"))
             },

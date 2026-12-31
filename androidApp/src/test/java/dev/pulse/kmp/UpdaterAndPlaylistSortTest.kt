@@ -6,7 +6,9 @@ import dev.pulse.kmp.data.VersionCompare
 import dev.pulse.kmp.ui.ReleaseAsset
 import dev.pulse.kmp.ui.UpdateChecker
 import dev.pulse.kmp.ui.Updater
+import dev.pulse.kmp.ui.mergePlaylistTrackIds
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,7 +46,133 @@ class UpdaterAndPlaylistSortTest {
         val url = "https://github.com/sky1218-labs/pulse-kmp/releases/download/v1.0.15/pulse-android-arm64-v8a.apk"
         assertEquals(
             listOf(url, "https://gh-proxy.com/$url", "https://ghfast.top/$url"),
-            Updater.downloadSources(url),
+            Updater.downloadSources(url, expectedSha256 = "abc123"),
+        )
+    }
+
+    @Test
+    fun downloadSourcesSkipMirrorsWithoutDigest() {
+        val url = "https://github.com/sky1218-labs/pulse-kmp/releases/download/v1.0.15/pulse-android-arm64-v8a.apk"
+        assertEquals(listOf(url), Updater.downloadSources(url, expectedSha256 = null))
+        assertEquals(listOf(url), Updater.downloadSources(url, expectedSha256 = ""))
+        assertEquals(listOf(url), Updater.downloadSources(url, expectedSha256 = "  "))
+    }
+
+    @Test
+    fun selectAssetIsCaseInsensitive() {
+        val assets = listOf(
+            asset("PULSE-ANDROID-ARMEABI-V7A.APK"),
+            asset("Pulse-Android-ARM64-V8A.Apk"),
+            asset("pulse-android-arm64-v8a-DEBUG.apk"),
+        )
+        assertEquals("Pulse-Android-ARM64-V8A.Apk", Updater.selectAsset(assets)?.name)
+    }
+
+    @Test
+    fun selectAssetFallbackAcceptsUniversalOnly() {
+        val universal = listOf(
+            asset("pulse-android-x86_64.apk"),
+            asset("pulse-android-universal.apk"),
+        )
+        assertEquals(
+            "pulse-android-universal.apk",
+            Updater.selectAsset(universal, listOf("arm64-v8a"))?.name,
+        )
+        // Another ABI alone is not a fallback, and neither is a plain APK
+        // with no universal marker.
+        assertNull(Updater.selectAsset(listOf(asset("pulse-android-x86_64.apk")), listOf("arm64-v8a")))
+        assertNull(Updater.selectAsset(listOf(asset("pulse-android.apk")), listOf("arm64-v8a")))
+        assertNull(
+            Updater.selectAsset(
+                listOf(asset("pulse-android-universal-arm64-v8a.apk")),
+                listOf("armeabi-v7a"),
+            ),
+        )
+    }
+
+    @Test
+    fun archiveMatchesInstalledRequiresPackageNewerVersionAndSameCertificate() {
+        val certificate = setOf("aa11")
+        assertTrue(
+            Updater.archiveMatchesInstalled(
+                "dev.pulse.kmp", "dev.pulse.kmp", 28L, 27L, certificate, certificate,
+            ),
+        )
+        assertFalse(
+            Updater.archiveMatchesInstalled(
+                "dev.other.app", "dev.pulse.kmp", 28L, 27L, certificate, certificate,
+            ),
+        )
+        assertFalse(
+            Updater.archiveMatchesInstalled(
+                "dev.pulse.kmp", "dev.pulse.kmp", 27L, 27L, certificate, certificate,
+            ),
+        )
+        assertFalse(
+            Updater.archiveMatchesInstalled(
+                "dev.pulse.kmp", "dev.pulse.kmp", 26L, 27L, certificate, certificate,
+            ),
+        )
+        assertFalse(
+            Updater.archiveMatchesInstalled(
+                "dev.pulse.kmp", "dev.pulse.kmp", 28L, 27L, setOf("bb22"), certificate,
+            ),
+        )
+        assertFalse(
+            Updater.archiveMatchesInstalled(
+                "dev.pulse.kmp", "dev.pulse.kmp", 28L, 27L, emptySet(), certificate,
+            ),
+        )
+        assertFalse(
+            Updater.archiveMatchesInstalled(
+                null, "dev.pulse.kmp", 28L, 27L, certificate, certificate,
+            ),
+        )
+    }
+
+    @Test
+    fun existingTargetValidRequiresDigestMatch() {
+        assertTrue(Updater.existingTargetValid(100L, 100L, sha256Matches = true))
+        assertFalse(Updater.existingTargetValid(100L, 100L, sha256Matches = null))
+        assertFalse(Updater.existingTargetValid(100L, 0L, sha256Matches = true))
+        assertFalse(Updater.existingTargetValid(100L, 100L, sha256Matches = false))
+    }
+
+    @Test
+    fun updateCheckCacheIsNotFreshAfterClockMovesBackwards() {
+        val nowMs = 1_000_000_000L
+        assertTrue(UpdateChecker.isCacheFresh(nowMs - 60_000L, nowMs))
+        assertFalse(UpdateChecker.isCacheFresh(nowMs + 60_000L, nowMs))
+        assertFalse(UpdateChecker.isCacheFresh(0L, nowMs))
+        assertFalse(UpdateChecker.isCacheFresh(nowMs - 7 * 60 * 60 * 1000L, nowMs))
+    }
+
+    @Test
+    fun mergePlaylistTrackIdsKeepsStaleIdsInRelativeSlots() {
+        val resolved = setOf("a", "b", "c")
+        assertEquals(
+            listOf("c", "stale", "a", "b"),
+            mergePlaylistTrackIds(
+                persistedIds = listOf("a", "stale", "b", "c"),
+                reorderedResolvedIds = listOf("c", "a", "b"),
+                resolvedIds = resolved,
+            ),
+        )
+        // No reorder: stale ids survive a plain write-back untouched.
+        assertEquals(
+            listOf("a", "stale", "b"),
+            mergePlaylistTrackIds(listOf("a", "stale", "b"), listOf("a", "b"), resolved),
+        )
+        // A resolved id dropped from the reorder stays dropped; stale stays
+        // in its slot while surviving resolved ids fill the resolved slots.
+        assertEquals(
+            listOf("b", "stale"),
+            mergePlaylistTrackIds(listOf("a", "stale", "b"), listOf("b"), resolved),
+        )
+        // Newly added resolved ids append after the persisted slots.
+        assertEquals(
+            listOf("a", "stale", "c"),
+            mergePlaylistTrackIds(listOf("a", "stale"), listOf("a", "c"), resolved),
         )
     }
 

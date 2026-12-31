@@ -19,9 +19,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import dev.pulse.kmp.data.Favorites
 import dev.pulse.kmp.data.LibraryRepository
 import dev.pulse.kmp.data.MediaPaths
+import dev.pulse.kmp.data.PlaybackGuardLogic
 import dev.pulse.kmp.data.PositionStore
 import dev.pulse.kmp.data.QueueDiff
 import dev.pulse.kmp.data.ResumeLogic
+import dev.pulse.kmp.data.Settings
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -108,29 +110,44 @@ object PlaybackStore {
         val startIndex: Int,
         val startPositionMs: Long,
         val autoplay: Boolean,
+        // Suppression is time-boxed, so it starts when the queue is
+        // applied, not when it is parked before the service exists.
+        val suppressPrompt: Boolean = false,
     )
 
     @Volatile
     var isStopAtTrackEndEnabled: Boolean = false
 
+    @Volatile
     private var repeatModePreference: String = "all"
+
+    @Volatile
     private var isShuffleEnabled: Boolean = false
+
+    // Set when the UI pushes its preferences; persisted defaults must
+    // not overwrite live values the user may have just changed.
+    @Volatile
+    private var hasLiveUiPreferences: Boolean = false
 
     // Off / ask / auto (DECISIONS (as)).
     @Volatile
     private var positionModePreference: ResumeLogic.PositionMode =
         ResumeLogic.PositionMode.AUTO
 
-    // Mirror so skip/resume decisions need no disk read.
+    // Mirror so skip/resume decisions need no disk read. Read-modify-
+    // write paths (UI replace vs background fallback) share one lock.
     @Volatile
     private var savedPositions: Map<String, Long> = emptyMap()
 
+    private val savedPositionsLock = Any()
+
     fun updatePositionModePreference(mode: ResumeLogic.PositionMode) {
+        hasLiveUiPreferences = true
         positionModePreference = mode
     }
 
     fun updateSavedPositions(positions: Map<String, Long>) {
-        savedPositions = positions
+        synchronized(savedPositionsLock) { savedPositions = positions }
     }
 
     // Jump-or-restart prompt (DECISIONS (as)): timeout/default restarts,
@@ -166,6 +183,7 @@ object PlaybackStore {
     var promptRaisedAtMs: Long = 0L
         private set
 
+    @Volatile
     private var promptTimeout: Runnable? = null
 
     // Next landing must not prompt (session restore, delete successor).
@@ -316,14 +334,17 @@ object PlaybackStore {
         autoplay: Boolean,
         suppressPrompt: Boolean = false,
     ) {
-        if (suppressPrompt) suppressNextPrompt()
         if (autoplay) clearSleepHold()
         fullQueue = items
         val currentPlayer = player
         if (currentPlayer == null) {
-            pendingQueue = PendingQueue(items, startIndex, startPositionMs, autoplay)
+            pendingQueue = PendingQueue(
+                items, startIndex, startPositionMs, autoplay,
+                suppressPrompt = suppressPrompt,
+            )
             return
         }
+        if (suppressPrompt) suppressNextPrompt()
         withPlayer { applyQueueInternal(it, items, startIndex, startPositionMs, autoplay, preserve = false) }
     }
 
@@ -387,7 +408,7 @@ object PlaybackStore {
     }
 
     // Refresh a renamed file's item before it becomes current.
-    private fun refreshItemIfStale(player: ExoPlayer, index: Int) {
+    fun refreshItemIfStale(player: ExoPlayer, index: Int) {
         if (isQueueCollapsed || index !in 0 until player.mediaItemCount) return
         val desiredItem = fullQueue.getOrNull(index) ?: return
         val currentItem = player.getMediaItemAt(index)
@@ -550,7 +571,7 @@ object PlaybackStore {
 
     fun enforceSpeed() {
         val currentPlayer = player ?: return
-        val run = { enforceSpeedOn(currentPlayer) }
+        val run = { if (player === currentPlayer) enforceSpeedOn(currentPlayer) }
         if (Looper.myLooper() == Looper.getMainLooper()) run() else mainHandler.post(run)
     }
 
@@ -559,6 +580,7 @@ object PlaybackStore {
         mainHandler.postDelayed({ enforceSpeed() }, SPEED_RECHECK_DELAY_MS)
     }
 
+    @Volatile
     private var isEnforcingSpeed = false
 
     private fun enforceSpeedOn(player: ExoPlayer) {
@@ -588,6 +610,7 @@ object PlaybackStore {
             player.clearMediaItems()
         }
         isQueueCollapsed = false
+        lastSuccessfulSnapshot = null
         onSleepStateCleared?.invoke()
     }
 
@@ -598,38 +621,59 @@ object PlaybackStore {
         pendingQueue = null
         isQueueCollapsed = false
         isStopAtTrackEndEnabled = false
+        lastError = null
+        lastSuccessfulSnapshot = null
+        hasAppliedPersistedSettings = false
+        cachedPersistedSettings = null
         onSleepStateCleared?.invoke()
     }
 
-    // Service-only starts (resumption/headset) must honour persisted preferences.
+    @Volatile
+    private var hasAppliedPersistedSettings: Boolean = false
+
+    @Volatile
+    private var cachedPersistedSettings: Settings? = null
+
+    // Service-only starts (resumption/headset) must honour persisted
+    // preferences. The service calls this before building the player
+    // (seek increments) and again after; the library is parsed and the
+    // preferences applied only once, the second call just pushes the
+    // already-decided values into the new player. Live UI preferences
+    // are never overwritten by the persisted copy.
     fun applyPersistedSettings(context: Context) {
         setAppContext(context)
         try {
-            val settings = LibraryRepository(context.filesDir).load().settings
-            // Live UI state wins over persisted defaults; only the seek
-            // increments (not livePlayer state) still update.
-            positionModePreference = ResumeLogic.PositionMode.fromStored(
-                settings.playbackPositionMode, settings.resumePlaybackOnTrackTap,
-            )
-            val livePlayer = player
-            if (livePlayer != null && livePlayer.mediaItemCount > 0) {
-                updateSkipPreferences(settings.skipForwardSeconds, settings.skipBackwardSeconds)
-                return
+            val settings = cachedPersistedSettings
+                ?: LibraryRepository(context.filesDir).load().settings
+                    .also { cachedPersistedSettings = it }
+            if (!hasAppliedPersistedSettings) {
+                hasAppliedPersistedSettings = true
+                if (!hasLiveUiPreferences) {
+                    positionModePreference = ResumeLogic.PositionMode.fromStored(
+                        settings.playbackPositionMode, settings.resumePlaybackOnTrackTap,
+                    )
+                    repeatModePreference = settings.repeatMode
+                    isShuffleEnabled = settings.shuffleEnabled
+                    // Seed the resume cache for service-only starts.
+                    try {
+                        val positions = PositionStore.getInstance(context).getAll()
+                        synchronized(savedPositionsLock) { savedPositions = positions }
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "load saved positions failed", t)
+                    }
+                    updateSkipPreferences(
+                        settings.skipForwardSeconds, settings.skipBackwardSeconds,
+                    )
+                    desiredPlaybackSpeed = settings.defaultPlaybackSpeed
+                        .coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
+                }
             }
-            repeatModePreference = settings.repeatMode
-            isShuffleEnabled = settings.shuffleEnabled
-            // Seed the resume cache for service-only starts.
-            try {
-                savedPositions = PositionStore.getInstance(context).getAll()
-            } catch (t: Throwable) {
-                Log.e(TAG, "load saved positions failed", t)
-            }
-            updateSkipPreferences(settings.skipForwardSeconds, settings.skipBackwardSeconds)
-            desiredPlaybackSpeed = settings.defaultPlaybackSpeed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
             withPlayer { player ->
                 if (!isStopAtTrackEndEnabled) player.repeatMode = repeatModeConstant()
                 player.shuffleModeEnabled = isShuffleEnabled
-                player.volume = settings.defaultVolume.coerceIn(0f, 1f)
+                if (!hasLiveUiPreferences) {
+                    player.volume = settings.defaultVolume.coerceIn(0f, 1f)
+                }
                 enforceSpeedOn(player)
             }
         } catch (t: Throwable) {
@@ -651,6 +695,7 @@ object PlaybackStore {
         // From onCreate: never throw; a bad queue is dropped.
         val pendingSnapshot = pendingQueue ?: return
         pendingQueue = null
+        if (pendingSnapshot.suppressPrompt) suppressNextPrompt()
         try {
             applyQueueInternal(
                 player, pendingSnapshot.items, pendingSnapshot.startIndex,
@@ -711,6 +756,10 @@ object PlaybackStore {
                 player.prepare()
                 player.playWhenReady = wasPlayWhenReady
                 isQueueCollapsed = true
+            } else {
+                // Nothing to collapse; a stale flag would make queue
+                // sync and error advance treat this as a collapsed queue.
+                isQueueCollapsed = false
             }
         } else {
             player.repeatMode = repeatModeConstant()
@@ -726,11 +775,13 @@ object PlaybackStore {
     }
 
     fun updateRepeatModePreference(mode: String) {
+        hasLiveUiPreferences = true
         repeatModePreference = mode
         withPlayer { player -> if (!isStopAtTrackEndEnabled) player.repeatMode = repeatModeConstant() }
     }
 
     fun updateShufflePreference(enabled: Boolean) {
+        hasLiveUiPreferences = true
         isShuffleEnabled = enabled
         withPlayer { player -> player.shuffleModeEnabled = enabled }
     }
@@ -742,8 +793,41 @@ object PlaybackStore {
         private set
 
     fun updateSkipPreferences(forwardSeconds: Int, backwardSeconds: Int) {
-        skipForwardMs = forwardSeconds * 1000L
-        skipBackwardMs = backwardSeconds * 1000L
+        skipForwardMs = PlaybackGuardLogic.clampedSkipMs(forwardSeconds)
+        skipBackwardMs = PlaybackGuardLogic.clampedSkipMs(backwardSeconds)
+        // The system seek buttons read the player's increments, so a
+        // settings change must reach the live player, not just ours.
+        withPlayer { player ->
+            player.setSeekForwardIncrementMs(skipForwardMs)
+            player.setSeekBackIncrementMs(skipBackwardMs)
+        }
+    }
+
+    val isCollapsedQueue: Boolean
+        get() = isQueueCollapsed
+
+    // Error advance while collapsed: the next track lives only in the
+    // logical queue. False when there is nowhere to advance to.
+    fun advanceToLogicalNextAfterError(): Boolean {
+        if (!isQueueCollapsed) return false
+        val currentPlayer = player ?: return false
+        val queue = fullQueue
+        val currentIndex = queue.indexOfFirst {
+            it.id == currentPlayer.currentMediaItem?.mediaId
+        }
+        if (currentIndex < 0 || queue.size <= 1) return false
+        val nextIndex = when {
+            currentIndex + 1 in queue.indices -> currentIndex + 1
+            repeatModePreference == "off" -> return false
+            else -> 0
+        }
+        // Rebuilding from the logical queue also refreshes a renamed
+        // next item, so no stale URI is handed to the player.
+        val autoplay = currentPlayer.playWhenReady
+        withPlayer { player ->
+            applyQueueInternal(player, queue, nextIndex, 0L, autoplay, preserve = false)
+        }
+        return true
     }
 
     // Service-UI bridges; null without UI (disk fallbacks apply).
@@ -778,12 +862,21 @@ object PlaybackStore {
     }
 
     // Swap the dead URI for the file path, retry at the same position.
-    fun repairCurrentUri(trackId: String, path: String) {
+    // Both queues are searched by id: while collapsed the player index
+    // is always 0 and says nothing about the logical position.
+    fun repairCurrentUri(trackId: String, path: String): Boolean {
         fullQueue = fullQueue.map { if (it.id == trackId) it.copy(uri = path) else it }
+        val item = fullQueue.firstOrNull { it.id == trackId } ?: return false
+        val currentPlayer = player ?: return false
+        val index = try {
+            (0 until currentPlayer.mediaItemCount).firstOrNull {
+                currentPlayer.getMediaItemAt(it).mediaId == trackId
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "repairCurrentUri lookup failed", t)
+            null
+        } ?: return false
         withPlayer { player ->
-            val index = player.currentMediaItemIndex
-            val item = fullQueue.getOrNull(index) ?: return@withPlayer
-            if (item.id != trackId || index !in 0 until player.mediaItemCount) return@withPlayer
             val positionMs = player.currentPosition.coerceAtLeast(0L)
             val wasPlayWhenReady = player.playWhenReady
             player.replaceMediaItem(index, item.toMediaItem())
@@ -793,6 +886,7 @@ object PlaybackStore {
             enforceSpeedOn(player)
         }
         notifyChanged()
+        return true
     }
 
     fun playWhenReady(): Boolean = player?.playWhenReady == true
@@ -826,11 +920,15 @@ object PlaybackStore {
                 when (ResumeLogic.outgoingAction(positionMs, durationMs, hasEnded)) {
                     ResumeLogic.OutgoingAction.SAVE -> {
                         store.upsert(trackId, positionMs)
-                        savedPositions = savedPositions + (trackId to positionMs)
+                        synchronized(savedPositionsLock) {
+                            savedPositions = savedPositions + (trackId to positionMs)
+                        }
                     }
                     ResumeLogic.OutgoingAction.CLEAR -> {
                         store.delete(trackId)
-                        savedPositions = savedPositions - trackId
+                        synchronized(savedPositionsLock) {
+                            savedPositions = savedPositions - trackId
+                        }
                     }
                     ResumeLogic.OutgoingAction.SKIP -> Unit
                 }
@@ -964,6 +1062,12 @@ object PlaybackStore {
         }
     }
 
+    // Last snapshot actually read from the player. A timed-out read
+    // returns this instead of a fabricated empty state, which callers
+    // would mistake for an empty queue or a stopped player.
+    @Volatile
+    private var lastSuccessfulSnapshot: PlaybackSnapshot? = null
+
     fun snapshot(): PlaybackSnapshot {
         // Still binding: report the intended item, not a blank snapshot.
         val currentPlayer = player ?: run {
@@ -982,7 +1086,14 @@ object PlaybackStore {
                 PlaybackSnapshot(error = lastError, isPlayerBound = false)
             }
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) return readSnapshot(currentPlayer)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return try {
+                readSnapshot(currentPlayer)
+            } catch (t: Throwable) {
+                lastSuccessfulSnapshot
+                    ?: PlaybackSnapshot(error = lastError, isPlayerBound = false)
+            }
+        }
         val snapshotLatch = CountDownLatch(1)
         var snapshotResult: PlaybackSnapshot? = null
         mainHandler.post {
@@ -991,15 +1102,17 @@ object PlaybackStore {
         }
         return try {
             snapshotLatch.await(SNAPSHOT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            snapshotResult ?: PlaybackSnapshot()
+            snapshotResult ?: lastSuccessfulSnapshot
+                ?: PlaybackSnapshot(error = lastError, isPlayerBound = false)
         } catch (t: Throwable) {
-            PlaybackSnapshot()
+            lastSuccessfulSnapshot
+                ?: PlaybackSnapshot(error = lastError, isPlayerBound = false)
         }
     }
 
     private fun readSnapshot(player: ExoPlayer): PlaybackSnapshot {
         val durationMs = player.duration
-        return PlaybackSnapshot(
+        val snapshot = PlaybackSnapshot(
             isPlayerBound = true,
             isPlaying = player.isPlaying,
             playWhenReady = player.playWhenReady,
@@ -1010,6 +1123,8 @@ object PlaybackStore {
             volume = player.volume,
             error = lastError,
         )
+        lastSuccessfulSnapshot = snapshot
+        return snapshot
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1022,10 +1137,14 @@ object PlaybackStore {
     fun withPlayer(block: (ExoPlayer) -> Unit) {
         val currentPlayer = player ?: return
         val run: () -> Unit = {
-            try {
-                block(currentPlayer)
-            } catch (t: Throwable) {
-                Log.e(TAG, "player op failed", t)
+            // A queued operation must not run against a player that a
+            // rebuilt service has already replaced.
+            if (player === currentPlayer) {
+                try {
+                    block(currentPlayer)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "player op failed", t)
+                }
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) run() else mainHandler.post(run)
@@ -1051,9 +1170,18 @@ object PlaybackStore {
     @Volatile
     private var sleepFadeSeconds: Int = 0
 
+    @Volatile
     private var sleepFadeBaseVolume: Float? = null
+
+    @Volatile
     private var sleepFireRunnable: Runnable? = null
+
+    @Volatile
     private var sleepFadeRunnable: Runnable? = null
+
+    // The alarm and the tick thread can both reach fireSleepTimer;
+    // only the first may act, or the sleep hold gets overwritten.
+    private val sleepFireLock = Any()
 
     fun setAppContext(context: Context) {
         appContext = context.applicationContext
@@ -1078,9 +1206,11 @@ object PlaybackStore {
     }
 
     fun setSleepTimer(deadlineMs: Long, fadeOutSeconds: Int) {
-        sleepDeadlineMs = if (deadlineMs > 0L) deadlineMs else 0L
-        sleepFadeSeconds = fadeOutSeconds.coerceAtLeast(0)
-        persistSleepTimer()
+        synchronized(sleepFireLock) {
+            sleepDeadlineMs = if (deadlineMs > 0L) deadlineMs else 0L
+            sleepFadeSeconds = fadeOutSeconds.coerceAtLeast(0)
+            persistSleepTimer()
+        }
         mainHandler.post { scheduleSleepTimer() }
     }
 
@@ -1266,21 +1396,27 @@ object PlaybackStore {
     }
 
     private fun fireSleepTimer() {
-        // Hold only if the timer actually stopped playback; otherwise it
-        // would swallow the user's next explicit play.
-        val wasPlaying = snapshot().let { it.isPlaying || it.playWhenReady }
-        isSleepHoldArmed = wasPlaying
-        sleepHoldUntilMs = if (wasPlaying) System.currentTimeMillis() + SLEEP_HOLD_MS else 0L
-        cancelSleepAlarm()
-        cancelSleepRunnables()
-        val baseVolume = sleepFadeBaseVolume
-        sleepFadeBaseVolume = null
-        sleepDeadlineMs = 0L
-        persistSleepTimer()
-        withPlayer { player ->
-            player.pause()
-            player.playWhenReady = false
-            if (baseVolume != null) player.volume = baseVolume
+        synchronized(sleepFireLock) {
+            // Already fired (alarm and tick raced): the first call
+            // cleared the deadline and armed the hold; do not redo it.
+            if (sleepDeadlineMs <= 0L) return
+            // Hold only if the timer actually stopped playback; otherwise
+            // it would swallow the user's next explicit play.
+            val wasPlaying = snapshot().let { it.isPlaying || it.playWhenReady }
+            isSleepHoldArmed = wasPlaying
+            sleepHoldUntilMs =
+                if (wasPlaying) System.currentTimeMillis() + SLEEP_HOLD_MS else 0L
+            cancelSleepAlarm()
+            cancelSleepRunnables()
+            val baseVolume = sleepFadeBaseVolume
+            sleepFadeBaseVolume = null
+            sleepDeadlineMs = 0L
+            persistSleepTimer()
+            withPlayer { player ->
+                player.pause()
+                player.playWhenReady = false
+                if (baseVolume != null) player.volume = baseVolume
+            }
         }
         notifyChanged()
     }

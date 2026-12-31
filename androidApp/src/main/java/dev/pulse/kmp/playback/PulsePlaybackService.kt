@@ -28,6 +28,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import dev.pulse.kmp.data.LibraryRepository
 import dev.pulse.kmp.data.MediaPaths
 import dev.pulse.kmp.data.PlaybackErrorLogic
+import dev.pulse.kmp.data.PlaybackGuardLogic
 import dev.pulse.kmp.data.PositionStore
 import dev.pulse.kmp.data.ResumeLogic
 import dev.pulse.kmp.data.Scanner
@@ -49,24 +50,79 @@ class PulsePlaybackService : MediaSessionService() {
 
     private var exoPlayer: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    private var artworkLoader: EmbeddedArtworkBitmapLoader? = null
 
-    private var consecutiveErrorSkips = 0
+    private val errorSkipBudget = PlaybackGuardLogic.ErrorSkipBudget(MAX_ERROR_SKIPS)
 
-    private fun advanceToNextOrPause(player: ExoPlayer, playWhenReady: Boolean) {
-        if (player.hasNextMediaItem()) {
-            player.seekToNextMediaItem()
-            player.prepare()
-            player.playWhenReady = playWhenReady
-        } else {
-            player.pause()
+    // Refills the budget only after sustained real playback; reaching
+    // READY proves nothing about the next track. One Handler instance:
+    // removeCallbacks only matches messages posted through itself.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var playingSinceMs: Long = 0L
+
+    private val errorSkipResetRunnable = Runnable {
+        val playedContinuouslyMs = System.currentTimeMillis() - playingSinceMs
+        if (exoPlayer?.isPlaying == true &&
+            PlaybackGuardLogic.shouldResetErrorSkips(playedContinuouslyMs)
+        ) {
+            errorSkipBudget.reset()
+        }
+    }
+
+    private fun scheduleErrorSkipReset() {
+        playingSinceMs = System.currentTimeMillis()
+        mainHandler.removeCallbacks(errorSkipResetRunnable)
+        mainHandler.postDelayed(
+            errorSkipResetRunnable,
+            PlaybackGuardLogic.SUSTAINED_PLAYBACK_RESET_MS,
+        )
+    }
+
+    private fun cancelErrorSkipReset() {
+        mainHandler.removeCallbacks(errorSkipResetRunnable)
+    }
+
+    // Play intent is re-read here, at act time: the user may have
+    // paused or resumed while a missing file was being verified.
+    private fun advanceToNextOrPause(player: ExoPlayer) {
+        val playWhenReady = player.playWhenReady
+        when {
+            PlaybackStore.isCollapsedQueue -> {
+                if (!PlaybackStore.advanceToLogicalNextAfterError()) {
+                    player.pause()
+                    player.playWhenReady = false
+                }
+            }
+            player.hasNextMediaItem() -> {
+                // A renamed next file must not be handed over with its
+                // stale URI still in the player queue.
+                PlaybackStore.refreshItemIfStale(player, player.nextMediaItemIndex)
+                player.seekToNextMediaItem()
+                player.prepare()
+                player.playWhenReady = playWhenReady
+            }
+            else -> {
+                player.pause()
+                player.playWhenReady = false
+            }
         }
         PlaybackStore.notifyChanged()
     }
 
+    private fun stopAtErrorSkipLimit(player: ExoPlayer) {
+        player.pause()
+        player.playWhenReady = false
+        PlaybackStore.notifyChanged()
+    }
+
+    // One budget unit per actual advance; at the limit playback stops
+    // instead of wedging on the errored track.
     private fun skipAfterError(player: ExoPlayer) {
-        if (consecutiveErrorSkips >= MAX_ERROR_SKIPS) return
-        consecutiveErrorSkips++
-        advanceToNextOrPause(player, player.playWhenReady)
+        if (!errorSkipBudget.tryConsume()) {
+            stopAtErrorSkipLimit(player)
+            return
+        }
+        advanceToNextOrPause(player)
     }
 
     private fun persistCurrentPosition(player: ExoPlayer) {
@@ -84,12 +140,10 @@ class PulsePlaybackService : MediaSessionService() {
     // FILE_NOT_FOUND is not proof of deletion (dead URI / unmounted SD
     // look the same): verify off-thread before removing the row (bb).
     private fun verifyMissingThenAct(player: ExoPlayer, currentId: String) {
-        if (currentId.isBlank() || consecutiveErrorSkips >= MAX_ERROR_SKIPS) {
+        if (currentId.isBlank()) {
             skipAfterError(player)
             return
         }
-        consecutiveErrorSkips++
-        val playWhenReady = player.playWhenReady
         Thread {
             val missingFileDecision = try {
                 val track = LibraryRepository(filesDir).load()
@@ -123,23 +177,30 @@ class PulsePlaybackService : MediaSessionService() {
                 when (action) {
                     PlaybackErrorLogic.MissingFileAction.REMOVE_AND_ADVANCE -> {
                         val missingFileHandler = PlaybackStore.onTrackFileMissing
-                        if (missingFileHandler != null) {
-                            missingFileHandler(currentId)
-                        } else {
-                            skipAfterError(currentPlayer)
+                        when {
+                            missingFileHandler == null -> skipAfterError(currentPlayer)
+                            // The removal advances the queue, so it spends
+                            // the same single budget unit as a skip.
+                            !errorSkipBudget.tryConsume() ->
+                                stopAtErrorSkipLimit(currentPlayer)
+                            else -> missingFileHandler(currentId)
                         }
                     }
                     PlaybackErrorLogic.MissingFileAction.REPAIR_URI_AND_RETRY -> {
-                        if (track != null) {
+                        // A successful repair retries in place and spends
+                        // no budget; only a failed one becomes a skip.
+                        val repaired = track != null &&
                             PlaybackStore.repairCurrentUri(currentId, track.path)
+                        if (repaired) {
                             PlaybackStore.onTrackUriDead?.invoke(currentId)
                         } else {
                             skipAfterError(currentPlayer)
                         }
                     }
-                    // Keep the row; advance with the original intent.
+                    // Keep the row and advance; play intent is re-read
+                    // inside skipAfterError, not captured before verify.
                     PlaybackErrorLogic.MissingFileAction.SKIP ->
-                        advanceToNextOrPause(currentPlayer, playWhenReady)
+                        skipAfterError(currentPlayer)
                 }
             }
         }.apply { isDaemon = true }.start()
@@ -211,6 +272,11 @@ class PulsePlaybackService : MediaSessionService() {
                 // External seek: re-arm the resume guard to the target.
                 val seekId = newPosition.mediaItem?.mediaId
                 if (!seekId.isNullOrBlank() && newPosition.positionMs > 0L) {
+                    // Seeking the prompted track answers the prompt as
+                    // restart; the timeout must not drag it back to 0.
+                    if (PlaybackStore.pendingPrompt?.trackId == seekId) {
+                        PlaybackStore.dismissPromptAsRestart()
+                    }
                     PlaybackStore.onExternalSeek?.invoke(
                         seekId, newPosition.positionMs.coerceAtLeast(0L),
                     )
@@ -251,7 +317,9 @@ class PulsePlaybackService : MediaSessionService() {
             if (isPlaying) {
                 PlaybackStore.pauseIfSleepHeld()
                 PlaybackStore.clearError()
+                scheduleErrorSkipReset()
             } else {
+                cancelErrorSkipReset()
                 // Pause from any controller: force-save, not the next tick.
                 exoPlayer?.let { persistCurrentPosition(it) }
             }
@@ -260,7 +328,6 @@ class PulsePlaybackService : MediaSessionService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             Log.i(TAG, "playbackState=$playbackState")
-            if (playbackState == Player.STATE_READY) consecutiveErrorSkips = 0
             if (playbackState == Player.STATE_ENDED) {
                 PlaybackStore.onStopAtTrackEndEnded()
             }
@@ -270,6 +337,7 @@ class PulsePlaybackService : MediaSessionService() {
         override fun onPlayerError(error: PlaybackException) {
             // Never fail silently (DECISIONS (i)); a deleted file must not
             // wedge the queue, bounded so an all-dead queue stops (bb).
+            cancelErrorSkipReset()
             PlaybackStore.reportError(error)
             val currentPlayer = exoPlayer ?: return
             val currentId = currentPlayer.currentMediaItem?.mediaId.orEmpty()
@@ -323,8 +391,12 @@ class PulsePlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             // Exact seeks for precise resume in very long files (DECISIONS (l)).
             .setSeekParameters(SeekParameters.EXACT)
-            .setSeekBackIncrementMs(PlaybackStore.skipBackwardMs)
-            .setSeekForwardIncrementMs(PlaybackStore.skipForwardMs)
+            .setSeekBackIncrementMs(
+                PlaybackGuardLogic.clampedSkipMsFromMs(PlaybackStore.skipBackwardMs),
+            )
+            .setSeekForwardIncrementMs(
+                PlaybackGuardLogic.clampedSkipMsFromMs(PlaybackStore.skipForwardMs),
+            )
             // External previous always means the neighbouring item: Media3's
             // default restart past 3s would overwrite the saved position
             // after an auto-jump landing (DECISIONS (as)).
@@ -338,8 +410,10 @@ class PulsePlaybackService : MediaSessionService() {
         PlaybackStore.enforceSpeed()
         PlaybackStore.setAppContext(this)
 
+        val loader = EmbeddedArtworkBitmapLoader(this)
+        artworkLoader = loader
         val session = MediaSession.Builder(this, player)
-            .setBitmapLoader(EmbeddedArtworkBitmapLoader(this))
+            .setBitmapLoader(loader)
             .setMediaButtonPreferences(mediaButtonPreferences())
             .setCallback(object : MediaSession.Callback {
                 // onConnectAsync, NOT deprecated onConnect: empty commands
@@ -512,19 +586,26 @@ class PulsePlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        PlaybackStore.stopPeriodicPositionPersist()
+        cancelErrorSkipReset()
         // The throttled UI tick may never run again.
         try {
             exoPlayer?.let { persistCurrentPosition(it) }
         } catch (error: Throwable) {
             Log.e(TAG, "outgoing save on destroy failed", error)
         }
-        PlaybackStore.onFavoriteStateChanged = null
-        PlaybackStore.onRefreshNotificationRequest = null
-        if (PlaybackStore.player === exoPlayer) {
+        // Only the service that still owns the store player may clear
+        // the shared callbacks and queue; a rebuilt service may already
+        // have taken over while this instance was being destroyed.
+        val ownsStorePlayer = exoPlayer != null && PlaybackStore.player === exoPlayer
+        if (ownsStorePlayer) {
+            PlaybackStore.stopPeriodicPositionPersist()
+            PlaybackStore.onFavoriteStateChanged = null
+            PlaybackStore.onRefreshNotificationRequest = null
             PlaybackStore.player = null
+            PlaybackStore.onServiceDestroyed()
         }
-        PlaybackStore.onServiceDestroyed()
+        artworkLoader?.shutdown()
+        artworkLoader = null
         mediaSession?.let { session ->
             session.player.release()
             session.release()

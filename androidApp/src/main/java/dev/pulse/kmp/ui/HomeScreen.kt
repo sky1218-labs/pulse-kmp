@@ -185,7 +185,7 @@ fun HomeScreen(
             }
         }
 
-        if (query.isBlank() && !isFavoritesOnly && recentTracks.isNotEmpty()) {
+        if (debouncedQuery.isBlank() && !isFavoritesOnly && recentTracks.isNotEmpty()) {
             item(key = "header-recent-title") {
                 Text(
                     viewModel.translate("recentlyAdded"),
@@ -227,7 +227,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    if (query.isBlank()) "${visibleTracks.size}" else "${viewModel.translate("results")} · ${visibleTracks.size}",
+                    if (debouncedQuery.isBlank()) "${visibleTracks.size}" else "${viewModel.translate("results")} · ${visibleTracks.size}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -271,7 +271,7 @@ fun HomeScreen(
             }
             visibleTracks.isEmpty() -> item(key = "no-results") {
                 HomeEmptyState {
-                    if (isFavoritesOnly && query.isBlank()) {
+                    if (isFavoritesOnly && debouncedQuery.isBlank()) {
                         Text(viewModel.translate("favoritesEmpty"), style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(PulseTokens.Space2))
                         Text(
@@ -282,7 +282,7 @@ fun HomeScreen(
                         Text(viewModel.translate("noResults"), style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(PulseTokens.Space2))
                         Text(
-                            if (query.isBlank()) viewModel.translate("tryOtherKeywords") else viewModel.translate("noResultsFor", query.trim()),
+                            if (debouncedQuery.isBlank()) viewModel.translate("tryOtherKeywords") else viewModel.translate("noResultsFor", debouncedQuery.trim()),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

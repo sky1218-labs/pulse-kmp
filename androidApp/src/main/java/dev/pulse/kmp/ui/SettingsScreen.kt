@@ -94,7 +94,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
             title = viewModel.translate("darkMode"),
             description = viewModel.translate("darkModeDesc"),
             isChecked = settings.darkMode ?: isSystemDarkTheme,
-            onToggle = { viewModel.updateSettings { it.copy(darkMode = !(settings.darkMode ?: isSystemDarkTheme)) } },
+            onToggle = { viewModel.updateSettings { it.copy(darkMode = !(it.darkMode ?: isSystemDarkTheme)) } },
         )
         Row(Modifier.padding(horizontal = PulseTokens.Space4), horizontalArrangement = Arrangement.spacedBy(PulseTokens.Space2)) {
             for ((code, label) in listOf("zh-TW" to "繁體中文", "zh-CN" to "简体中文", "en" to "English")) {
@@ -194,13 +194,13 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
             title = viewModel.translate("autoResume"),
             description = viewModel.translate("autoResumeDesc"),
             isChecked = settings.autoResume,
-            onToggle = { viewModel.updateSettings { it.copy(autoResume = !settings.autoResume) } },
+            onToggle = { viewModel.updateSettings { it.copy(autoResume = !it.autoResume) } },
         )
         SwitchRow(
             title = viewModel.translate("navigateToPlayerOnResume"),
             description = viewModel.translate("navigateToPlayerOnResumeDesc"),
             isChecked = settings.navigateToPlayerOnResume,
-            onToggle = { viewModel.updateSettings { it.copy(navigateToPlayerOnResume = !settings.navigateToPlayerOnResume) } },
+            onToggle = { viewModel.updateSettings { it.copy(navigateToPlayerOnResume = !it.navigateToPlayerOnResume) } },
         )
 
         SettingsSectionTitle(viewModel.translate("skipSettings"))
@@ -227,15 +227,17 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
             description = viewModel.translate("hapticsDesc"),
             isChecked = settings.hapticsEnabled,
             onToggle = {
-                if (!settings.hapticsEnabled) haptics.perform(HapticKind.CONFIRM, force = true)
-                viewModel.updateSettings { it.copy(hapticsEnabled = !settings.hapticsEnabled) }
+                viewModel.updateSettings {
+                    if (!it.hapticsEnabled) haptics.perform(HapticKind.CONFIRM, force = true)
+                    it.copy(hapticsEnabled = !it.hapticsEnabled)
+                }
             },
         )
         SwitchRow(
             title = viewModel.translate("sleepFade"),
             description = viewModel.translate("sleepFadeDesc"),
             isChecked = settings.sleepTimerFadeOutEnabled,
-            onToggle = { viewModel.updateSettings { it.copy(sleepTimerFadeOutEnabled = !settings.sleepTimerFadeOutEnabled) } },
+            onToggle = { viewModel.updateSettings { it.copy(sleepTimerFadeOutEnabled = !it.sleepTimerFadeOutEnabled) } },
         )
         AnimatedVisibility(visible = settings.sleepTimerFadeOutEnabled) {
             SettingsSlider(
@@ -251,7 +253,7 @@ fun SettingsScreen(viewModel: AppViewModel, onNavigateBack: () -> Unit, onNaviga
             title = viewModel.translate("autoUpdate"),
             description = viewModel.translate("autoUpdateDesc"),
             isChecked = settings.autoUpdateEnabled,
-            onToggle = { viewModel.updateSettings { it.copy(autoUpdateEnabled = !settings.autoUpdateEnabled) } },
+            onToggle = { viewModel.updateSettings { it.copy(autoUpdateEnabled = !it.autoUpdateEnabled) } },
         )
         ActionRow(
             icon = Icons.Filled.Refresh,
@@ -533,7 +535,8 @@ private fun SwitchRow(title: String, description: String, isChecked: Boolean, on
                 Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        PulseSwitch(checked = isChecked, onCheckedChange = { onToggle() })
+        // Display only: the row owns the toggle, so a tap cannot fire twice.
+        PulseSwitch(checked = isChecked, onCheckedChange = null)
     }
 }
 
