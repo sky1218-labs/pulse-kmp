@@ -793,7 +793,7 @@ object PlaybackStore {
     @Volatile var skipBackwardMs: Long = 10_000L
         private set
 
-    @androidx.annotation.OptIn(markerClass = UnstableApi::class)
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     fun updateSkipPreferences(forwardSeconds: Int, backwardSeconds: Int) {
         skipForwardMs = PlaybackGuardLogic.clampedSkipMs(forwardSeconds)
         skipBackwardMs = PlaybackGuardLogic.clampedSkipMs(backwardSeconds)
